@@ -10,4 +10,4 @@
 
 跨仓入口：同级 NPEduTools 的 `scripts/test-npep-n3.ps1 -Database`，同时验证实际网页请求与后端 Schema、共享样例、桌面执行与互联回归及真实隔离数据库。
 
-网页、后端与桌面本轮源码均未推送部署。需要后端 N3 迁移及配套桌面版本才能现场控制。完整记录见 `NPEduTools/docs/npep/NPEP-N3-WEB-DELIVERY-20260926.md`。
+网页、后端与桌面本轮源码均未推送部署。需要后端 N3 迁移及配套桌面版本才能现场控制。完整记录见 `NPEduTools/docs/archive/npep/NPEP-N3-WEB-DELIVERY-20260926.md`。

@@ -14,6 +14,6 @@
 
 启动前先应用 KV 的 `20260930000000_npep_noise` 迁移；桌面保存麦克风并保持同一绑定，然后网页开始／停止。统计为 dBFS，不是已校准声压级；不上传录音。
 
-统一验收：相邻 NPEduTools 仓库 `scripts/test-npep-noise.ps1 -Browser -Database`。完整任务卡：`NPEduTools/docs/npep/N4.2-NOISE-TAKEOVER.md`。本轮未推送、未部署，真实麦克风待人工验收。
+统一验收：相邻 NPEduTools 仓库 `scripts/test-npep-noise.ps1 -Browser -Database`。完整任务卡：`NPEduTools/docs/archive/npep/N4.2-NOISE-TAKEOVER.md`。本轮未推送、未部署，真实麦克风待人工验收。
 
 报告共用 `NoiseReportList.vue`，由 `noiseReportSources.js` 按 0.6 报告会话编号关联 0.7 排程来源，显示学校时段及历史规则提示；未匹配时标为“来源未确认”，不假定手动。排程及来源统一测试使用 `scripts/test-npep-noise-schedules.ps1 -Browser`，兼容 PowerShell 5.1。
