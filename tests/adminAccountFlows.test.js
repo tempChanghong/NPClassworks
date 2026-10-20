@@ -93,6 +93,56 @@ test("disable undo retains the original school; failed writes offer no undo", as
   assert.deepEqual(writes().at(-1).body, {disabled: false});
 });
 
+for (const outcome of ["success", "failure"]) test(`an older undo's ${outcome} does not dismiss a later account operation's undo`, async () => {
+  const {state: s} = await open(), started = deferred(), release = deferred();
+  let restoring = false;
+  h.routes.set(`PATCH ${base}/local-accounts/other`, async (req, reply) => {
+    if (restoring && req.body.disabled === false) {
+      started.resolve(); await release.promise;
+      return reply(outcome === "success" ? {} : {message: "原撤销失败"}, outcome === "success" ? 200 : 409);
+    }
+    reply({});
+  });
+  h.routes.set(`PATCH ${base}/local-accounts/second`, (_req, reply) => reply({}));
+  await settle(s.setAccountDisabled(account, true), true);
+  restoring = true;
+  const undo = s.undoAdminOperation(); await started.promise;
+  try {
+    await settle(s.setAccountDisabled({...account, id: "second", name: "教师乙"}, true), true);
+    assert.match(s.undoOffer.value?.message, /教师乙/);
+  } finally { release.resolve(); await undo; }
+  assert.match(s.undoOffer.value?.message, /教师乙/);
+  assert.equal(s.undoBusy.value, false);
+  await s.undoAdminOperation();
+  assert.equal(writes().at(-1).path, `${base}/local-accounts/second`);
+  assert.deepEqual(writes().at(-1).body, {disabled: false});
+});
+
+test("an old school's disable refresh cannot replace the new school's undo", async () => {
+  const {state: s} = await open(), started = deferred(), release = deferred();
+  h.routes.set(`PATCH ${base}/local-accounts/other`, (_req, reply) => reply({}));
+  h.routes.set(`GET ${base}/local-accounts`, async (_req, reply) => {
+    started.resolve(); await release.promise; reply([account]);
+  });
+  const nextBase = "/api/v2/admin/schools/other-school";
+  for (const [suffix, data] of [["local-accounts", [account]], ["classroom-screens", []], ["homework-settings", {}]])
+    h.routes.set(`GET ${nextBase}/${suffix}`, (_req, reply) => reply(data));
+  h.routes.set(`PATCH ${nextBase}/local-accounts/other`, (_req, reply) => reply({}));
+  const pending = s.setAccountDisabled(account, true);
+  await eventually(() => assert.equal(h.dialogs.actionDialogState.open, true));
+  h.dialogs.settleActionDialog(true); await started.promise;
+  let currentOffer;
+  try {
+    s.schoolMemberships.value = [membership("OWNER"), {role: "ADMIN", school: {id: "other-school", terms: []}}];
+    s.selectedSchoolId.value = "other-school";
+    await eventually(() => assert.equal(s.accountBusy.value, false));
+    await settle(s.setAccountDisabled({...account, name: "新学校教师"}, true), true);
+    currentOffer = s.undoOffer.value;
+    assert.match(currentOffer?.message, /新学校教师/);
+  } finally { release.resolve(); await pending; }
+  assert.equal(s.undoOffer.value, currentOffer);
+});
+
 test("deactivation refreshes memberships, local accounts and roster only after a successful write", async () => {
   const {state: s} = await open();
   h.routes.set(`DELETE ${base}/local-accounts/other`, (_req, reply) => reply({message: "不能注销"}, 403));

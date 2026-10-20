@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {after, before, beforeEach, test} from "node:test";
-import {createFlowHarness} from "./helpers/flowHarness.js";
+import {createFlowHarness, deferred} from "./helpers/flowHarness.js";
 
 let h;
 const path = "/api/v2/admin/schools/school/homework-settings";
@@ -55,6 +55,37 @@ test("saving sends both panels together, preserves failures and applies the serv
   assert.equal(s.homeworkSettingsSnapshot.value, s.homeworkSettingsValue());
   assert.equal(m.errorMessage.value, "");
   assert.match(m.successMessage.value, /已保存/);
+});
+
+for (const outcome of ["success", "failure"]) test(`switching panels during a save does not supersede its ${outcome} or erase later edits`, async () => {
+  const m = await openSettings(), s = m.state, started = deferred(), release = deferred();
+  const snapshot = s.homeworkSettingsSnapshot.value;
+  s.homeworkQuickInputs.value[0].text = "本次提交";
+  const submitted = JSON.parse(s.homeworkSettingsValue());
+  h.routes.set(`PUT ${path}`, async (_req, reply) => {
+    started.resolve(); await release.promise;
+    reply(outcome === "success" ? submitted : {message: "本次保存失败"}, outcome === "success" ? 200 : 503);
+  });
+  const save = s.saveSchoolHomeworkSettings(); await started.promise;
+  s.homeworkQuickInputs.value[0].text = "之后输入的修改";
+  const reads = h.requests.filter(req => req.method === "GET" && req.path === path).length;
+  try {
+    // The page reloads these shared settings when entering the screen panel.
+    await s.loadSchoolHomeworkSettings();
+    assert.equal(s.homeworkSettingsBusy.value, true);
+    assert.equal(s.homeworkSettingsReady.value, true);
+    assert.equal(s.homeworkQuickInputs.value[0].text, "之后输入的修改");
+    assert.equal(h.requests.filter(req => req.method === "GET" && req.path === path).length, reads);
+  } finally { release.resolve(); await save; }
+  assert.equal(s.homeworkSettingsBusy.value, false);
+  assert.equal(s.homeworkQuickInputs.value[0].text, "之后输入的修改");
+  if (outcome === "success") {
+    assert.deepEqual(JSON.parse(s.homeworkSettingsSnapshot.value), submitted);
+    assert.match(m.successMessage.value, /之后输入的修改仍未保存/);
+  } else {
+    assert.equal(s.homeworkSettingsSnapshot.value, snapshot);
+    assert.match(m.errorMessage.value, /本次保存失败/);
+  }
 });
 
 test("invalid deadlines or inputs make no writes, while disabling inputs is saved as an empty array", async () => {

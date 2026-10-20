@@ -666,7 +666,6 @@ export function useAcademicStructureManager(props) {
     try {
       await executeUndo();
     } catch (error) {
-      clearUndo();
       errorMessage.value = describeApiError(error, "撤销停用失败，组织数据可能已被其他管理员修改");
     }
   }

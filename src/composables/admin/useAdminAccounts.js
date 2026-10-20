@@ -153,6 +153,7 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
       if (!scope.current()) return;
       successMessage.value = `账号已${action}，可在下方短时撤销。`;
       await loadLocalAccounts();
+      if (!scope.current()) return;
       offerUndo({
         message: `已${action}账号“${account.name || account.username}”`,
         undo: async () => {

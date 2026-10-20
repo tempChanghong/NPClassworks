@@ -739,7 +739,6 @@ async function undoLastRemoval() {
   try {
     await executeUndo();
   } catch (error) {
-    clearUndo();
     errorMessage.value = describeApiError(error, "撤销移除任课关系失败，数据可能已被其他管理员修改");
   }
 }
