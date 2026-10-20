@@ -8,12 +8,12 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
   const screenLoading = ref(false), screenMutationBusy = ref(false);
   const screenBusy = computed(() => screenLoading.value || screenMutationBusy.value);
   const screenLoadError = ref(""), screenLoadedAt = ref(null);
-  let running = null, disposed = false;
+  let running = null, disposed = false, scopeGeneration = 0, editGeneration = 0;
+  const mutations = new Set();
   function clearSnapshot() { screenAccounts.value = []; screenLoadedAt.value = null; }
   function cancelLoad() {
     running?.controller.abort(); running = null; screenLoading.value = false;
   }
-  watch(selectedSchoolId, () => { cancelLoad(); clearSnapshot(); screenLoadError.value = ""; }, {flush: "sync"});
   const screenSearch = ref("");
   const screenStatusFilter = ref("ALL");
   const newScreenName = ref("");
@@ -24,6 +24,29 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
   const editingScreenId = ref("");
   const screenEdit = ref({name: "", loginCode: "", pin: "", administrativeClassId: ""});
   const screenEditSnapshot = ref("");
+  watch(selectedSchoolId, () => {
+    scopeGeneration++; editGeneration++; mutations.clear(); screenMutationBusy.value = false;
+    cancelLoad(); clearSnapshot(); screenLoadError.value = "";
+    screenEditDialog.value = false; editingScreenId.value = "";
+  }, {flush: "sync"});
+  function operationScope() {
+    const schoolId = selectedSchoolId.value, generation = scopeGeneration;
+    return {schoolId, current: () => !disposed && Boolean(schoolId)
+      && generation === scopeGeneration && schoolId === selectedSchoolId.value};
+  }
+  function beginMutation(scope = operationScope()) {
+    if (!scope.current()) return null;
+    const job = {scope, current: () => mutations.has(job) && scope.current()};
+    mutations.add(job); screenMutationBusy.value = true;
+    return job;
+  }
+  function finishMutation(job) {
+    if (mutations.delete(job)) screenMutationBusy.value = mutations.size > 0;
+  }
+  function creationDraft() {
+    return {name: newScreenName.value, loginCode: newScreenLoginCode.value,
+      pin: newScreenPin.value, administrativeClassId: newScreenAdministrativeClassId.value};
+  }
   const screenStatusOptions = [
     {title: "全部状态", value: "ALL"},
     {title: "在线", value: "ONLINE"},
@@ -91,31 +114,33 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
   }
 
   async function createScreenAccount() {
-    screenMutationBusy.value = true;
+    const job = beginMutation();
+    if (!job) return false;
+    const input = creationDraft(), submitted = JSON.stringify(input);
     errorMessage.value = "";
     try {
-      const created = await classworksV2Api.createClassroomScreenAccount(selectedSchoolId.value, {
-        name: newScreenName.value,
-        loginCode: newScreenLoginCode.value,
-        pin: newScreenPin.value,
-        administrativeClassId: newScreenAdministrativeClassId.value,
-      });
-      newScreenName.value = "";
-      newScreenLoginCode.value = "";
-      newScreenPin.value = "";
-      newScreenAdministrativeClassId.value = "";
-      successMessage.value = `大屏账号 ${created.loginCode} 已创建，请在对应一体机上完成首次登录。`;
+      const created = await classworksV2Api.createClassroomScreenAccount(job.scope.schoolId, input);
+      if (!job.current()) return false;
+      const unchanged = JSON.stringify(creationDraft()) === submitted;
+      if (unchanged) {
+        newScreenName.value = ""; newScreenLoginCode.value = "";
+        newScreenPin.value = ""; newScreenAdministrativeClassId.value = "";
+      }
       await loadScreenAccounts({afterMutation: true});
-      return true;
+      if (!job.current()) return false;
+      const complete = unchanged && Object.values(creationDraft()).every(value => !value);
+      successMessage.value = `大屏账号 ${created.loginCode} 已创建，请在对应一体机上完成首次登录。${complete ? "" : "之后输入的修改仍未保存。"}`;
+      return complete;
     } catch (error) {
-      errorMessage.value = describeApiError(error, "创建大屏账号失败");
+      if (job.current()) errorMessage.value = describeApiError(error, "创建大屏账号失败");
       return false;
     } finally {
-      screenMutationBusy.value = false;
+      finishMutation(job);
     }
   }
 
   function openScreenEdit(screen) {
+    editGeneration++;
     editingScreenId.value = screen.id;
     screenEdit.value = {
       name: screen.name,
@@ -129,7 +154,10 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
 
   async function saveScreenAccount() {
     if (!editingScreenId.value) return;
-    screenMutationBusy.value = true;
+    const job = beginMutation();
+    if (!job) return;
+    const screenId = editingScreenId.value, generation = editGeneration;
+    const submitted = JSON.stringify(screenEdit.value);
     errorMessage.value = "";
     try {
       const input = {
@@ -139,21 +167,27 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
       };
       if (screenEdit.value.pin) input.pin = screenEdit.value.pin;
       await classworksV2Api.updateClassroomScreenAccount(
-        selectedSchoolId.value,
-        editingScreenId.value,
+        job.scope.schoolId,
+        screenId,
         input,
       );
-      screenEditDialog.value = false;
-      successMessage.value = "大屏账号已更新。";
+      if (!job.current()) return;
+      const sameEditor = generation === editGeneration && screenId === editingScreenId.value;
+      const unchanged = sameEditor && JSON.stringify(screenEdit.value) === submitted;
+      if (sameEditor) screenEditSnapshot.value = submitted;
+      if (unchanged) screenEditDialog.value = false;
+      successMessage.value = `大屏账号已更新。${sameEditor && !unchanged ? "之后输入的修改仍未保存。" : ""}`;
       await loadScreenAccounts({afterMutation: true});
     } catch (error) {
-      errorMessage.value = describeApiError(error, "更新大屏账号失败");
+      if (job.current()) errorMessage.value = describeApiError(error, "更新大屏账号失败");
     } finally {
-      screenMutationBusy.value = false;
+      finishMutation(job);
     }
   }
 
   async function resetScreenDevice(screen) {
+    const scope = operationScope();
+    if (!scope.current()) return;
     if (!await confirmAction({
       title: "重置大屏设备绑定？",
       message: `将重置“${screen.name}”的设备绑定。`,
@@ -161,19 +195,23 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
       confirmText: "重置绑定",
       color: "error",
     })) return;
-    screenMutationBusy.value = true;
+    const job = beginMutation(scope);
+    if (!job) return;
     try {
-      await classworksV2Api.resetClassroomScreenDevice(selectedSchoolId.value, screen.id);
+      await classworksV2Api.resetClassroomScreenDevice(scope.schoolId, screen.id);
+      if (!job.current()) return;
       successMessage.value = "旧设备登录已失效，可以在新设备上重新登录。";
       await loadScreenAccounts({afterMutation: true});
     } catch (error) {
-      errorMessage.value = describeApiError(error, "重置大屏设备失败");
+      if (job.current()) errorMessage.value = describeApiError(error, "重置大屏设备失败");
     } finally {
-      screenMutationBusy.value = false;
+      finishMutation(job);
     }
   }
 
   async function setScreenActive(screen, isActive) {
+    const scope = operationScope();
+    if (!scope.current()) return;
     const action = isActive ? "启用" : "停用";
     if (!await confirmAction({
       title: `${action}大屏账号？`,
@@ -182,24 +220,28 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
       confirmText: action,
       color: isActive ? "success" : "warning",
     })) return;
-    const schoolId = selectedSchoolId.value;
-    screenMutationBusy.value = true;
+    const job = beginMutation(scope);
+    if (!job) return;
+    const schoolId = scope.schoolId;
     try {
       await classworksV2Api.updateClassroomScreenAccount(schoolId, screen.id, {isActive});
+      if (!job.current()) return;
       successMessage.value = `大屏账号已${action}，可在下方短时撤销。`;
       await loadScreenAccounts({afterMutation: true});
+      if (!job.current()) return;
       offerUndo({
         message: `已${action}大屏“${screen.name}”`,
         undo: async () => {
           await classworksV2Api.updateClassroomScreenAccount(schoolId, screen.id, {isActive: !isActive});
+          if (!scope.current()) return;
           successMessage.value = `已撤销“大屏${action}”。`;
           await loadScreenAccounts({afterMutation: true});
         },
       });
     } catch (error) {
-      errorMessage.value = describeApiError(error, `${action}大屏账号失败`);
+      if (job.current()) errorMessage.value = describeApiError(error, `${action}大屏账号失败`);
     } finally {
-      screenMutationBusy.value = false;
+      finishMutation(job);
     }
   }
 
@@ -231,21 +273,25 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
   }
 
   async function issueScreenCommand(screen, type) {
+    const scope = operationScope();
+    if (!scope.current()) return;
     const action = type === "RELOAD_APP" ? "重新载入页面" : "立即刷新数据";
     if (!await confirmAction({
       title: `向大屏下发“${action}”？`,
       message: `指令将在“${screen.name}”下一次心跳时执行。`,
       confirmText: "下发指令",
     })) return;
-    screenMutationBusy.value = true;
+    const job = beginMutation(scope);
+    if (!job) return;
     try {
-      await classworksV2Api.issueClassroomScreenCommand(selectedSchoolId.value, screen.id, type);
+      await classworksV2Api.issueClassroomScreenCommand(scope.schoolId, screen.id, type);
+      if (!job.current()) return;
       successMessage.value = `已向 ${screen.name} 下发“${action}”指令。`;
       await loadScreenAccounts({afterMutation: true});
     } catch (error) {
-      errorMessage.value = describeApiError(error, "下发值守指令失败");
+      if (job.current()) errorMessage.value = describeApiError(error, "下发值守指令失败");
     } finally {
-      screenMutationBusy.value = false;
+      finishMutation(job);
     }
   }
 
@@ -258,7 +304,7 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
     window.clearInterval(screenDutyTimer);
     screenDutyTimer = null;
   }
-  onUnmounted(() => { disposed = true; stopDutyPolling(); cancelLoad(); });
+  onUnmounted(() => { disposed = true; mutations.clear(); screenMutationBusy.value = false; stopDutyPolling(); cancelLoad(); });
 
   return {
     screenAccounts,
