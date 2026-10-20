@@ -615,7 +615,7 @@
 </template>
 
 <script setup>
-import {computed, onMounted, ref, watch} from "vue";
+import {computed, onMounted, onScopeDispose, ref, watch} from "vue";
 import AdminUndoSnackbar from "@/components/admin/AdminUndoSnackbar.vue";
 import {useTimedUndo} from "@/composables/useTimedUndo";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client";
@@ -651,7 +651,16 @@ const classDialog = ref(false);
 const gradeForm = ref({accountId: "", gradeId: "", position: "PRIMARY"});
 const classForm = ref({accountId: "", administrativeClassId: "", position: "HEAD_TEACHER"});
 const policyForm = ref({gradeLeaderMustBeHomeroom: true, gradeLeaderMustTeach: true, homeroomMustTeach: true});
+let policySnapshot = JSON.stringify(policyForm.value);
 const {undoOffer, undoBusy, remainingSeconds, offerUndo, executeUndo, clearUndo} = useTimedUndo();
+let scopeVersion = 0, loadVersion = 0, disposed = false;
+const mutations = new Set();
+function operationScope() {
+  const schoolId = props.schoolId, termId = props.termId, version = scopeVersion;
+  return {schoolId, termId, current: () => !disposed && Boolean(schoolId && termId)
+    && version === scopeVersion && schoolId === props.schoolId && termId === props.termId};
+}
+onScopeDispose(() => { disposed = true; scopeVersion++; loadVersion++; });
 
 const gradePositionOptions = [
   {title: "主要年级组长", value: "PRIMARY"},
@@ -808,56 +817,75 @@ function openClassDialog(administrativeClass = null) {
   classDialog.value = true;
 }
 
-async function runMutation(action, success) {
+async function runMutation(action, success, scope = operationScope()) {
+  if (!scope.current()) return false;
+  const job = Symbol(); mutations.add(job);
   saving.value = true;
   errorMessage.value = "";
   try {
     await action();
+    if (!scope.current()) return false;
     successMessage.value = success;
     await loadOverview({preserveMessages: true});
-    return true;
+    return scope.current();
   } catch (error) {
-    errorMessage.value = describeApiError(error, "保存人员职责失败");
+    if (scope.current()) errorMessage.value = describeApiError(error, "保存人员职责失败");
     return false;
   } finally {
-    saving.value = false;
+    mutations.delete(job);
+    if (scope.current()) saving.value = mutations.size > 0;
   }
 }
 
 async function saveGradeRole() {
+  const scope = operationScope(), form = gradeForm.value, input = {...form};
   if (await runMutation(
-    () => classworksV2Api.saveGradeLeadership(props.schoolId, gradeForm.value),
+    () => classworksV2Api.saveGradeLeadership(scope.schoolId, input),
     "年级职责已保存。",
-  )) gradeDialog.value = false;
+    scope,
+  ) && scope.current()) {
+    if (gradeForm.value === form && JSON.stringify(form) === JSON.stringify(input)) gradeDialog.value = false;
+    else successMessage.value = "年级职责已保存；之后输入的修改仍未保存。";
+  }
 }
 
 async function saveClassRole() {
+  const scope = operationScope(), form = classForm.value, input = {...form};
   if (await runMutation(
-    () => classworksV2Api.saveClassLeadership(props.schoolId, classForm.value),
+    () => classworksV2Api.saveClassLeadership(scope.schoolId, input),
     "班主任职责已保存。",
-  )) classDialog.value = false;
+    scope,
+  ) && scope.current()) {
+    if (classForm.value === form && JSON.stringify(form) === JSON.stringify(input)) classDialog.value = false;
+    else successMessage.value = "班主任职责已保存；之后输入的修改仍未保存。";
+  }
 }
 
 async function removeGradeRole(leadership, gradeName) {
+  const scope = operationScope();
+  if (!scope.current()) return;
   if (!await confirmAction({
     title: "移除年级职责？",
     message: `将移除${accountName(leadership.account)}在${gradeName}的${gradePositionName(leadership.position)}职责。`,
     confirmText: "确认移除",
     color: "warning",
-  })) return;
+  }) || !scope.current()) return;
   const teacherName = accountName(leadership.account);
   const removed = await runMutation(
-    () => classworksV2Api.removeGradeLeadership(props.schoolId, leadership.id),
+    () => classworksV2Api.removeGradeLeadership(scope.schoolId, leadership.id),
     "年级职责已移除，可在下方短时撤销。",
+    scope,
   );
-  if (removed) offerUndo({
+  if (removed && scope.current()) offerUndo({
     message: `已移除${teacherName}在${gradeName}的${gradePositionName(leadership.position)}职责`,
     undo: async () => {
-      await classworksV2Api.saveGradeLeadership(props.schoolId, {
+      if (!scope.current()) return;
+      await classworksV2Api.saveGradeLeadership(scope.schoolId, {
         accountId: leadership.accountId,
         gradeId: leadership.gradeId,
         position: leadership.position,
       });
+      if (!scope.current()) return;
       successMessage.value = "年级职责已恢复。";
       await loadOverview({preserveMessages: true});
     },
@@ -865,25 +893,30 @@ async function removeGradeRole(leadership, gradeName) {
 }
 
 async function removeClassRole(leadership, className) {
+  const scope = operationScope();
+  if (!scope.current()) return;
   if (!await confirmAction({
     title: "移除班级职责？",
     message: `将移除${accountName(leadership.account)}在${className}的${classPositionName(leadership.position)}职责。`,
     confirmText: "确认移除",
     color: "warning",
-  })) return;
+  }) || !scope.current()) return;
   const teacherName = accountName(leadership.account);
   const removed = await runMutation(
-    () => classworksV2Api.removeClassLeadership(props.schoolId, leadership.id),
+    () => classworksV2Api.removeClassLeadership(scope.schoolId, leadership.id),
     "班主任职责已移除，可在下方短时撤销。",
+    scope,
   );
-  if (removed) offerUndo({
+  if (removed && scope.current()) offerUndo({
     message: `已移除${teacherName}在${className}的${classPositionName(leadership.position)}职责`,
     undo: async () => {
-      await classworksV2Api.saveClassLeadership(props.schoolId, {
+      if (!scope.current()) return;
+      await classworksV2Api.saveClassLeadership(scope.schoolId, {
         accountId: leadership.accountId,
         administrativeClassId: leadership.administrativeClassId,
         position: leadership.position,
       });
+      if (!scope.current()) return;
       successMessage.value = "班主任职责已恢复。";
       await loadOverview({preserveMessages: true});
     },
@@ -891,44 +924,66 @@ async function removeClassRole(leadership, className) {
 }
 
 async function undoLastRemoval() {
+  const scope = operationScope();
   errorMessage.value = "";
   try {
     await executeUndo();
   } catch (error) {
-    errorMessage.value = describeApiError(error, "撤销职责移除失败，数据可能已被其他管理员修改");
+    if (scope.current()) errorMessage.value = describeApiError(error, "撤销职责移除失败，数据可能已被其他管理员修改");
   }
 }
 
 async function savePolicy() {
-  await runMutation(
-    () => classworksV2Api.updateStaffResponsibilityPolicy(props.schoolId, policyForm.value),
+  const scope = operationScope(), input = {...policyForm.value};
+  const saved = await runMutation(
+    () => classworksV2Api.updateStaffResponsibilityPolicy(scope.schoolId, input),
     "岗位联动规则已保存。",
+    scope,
   );
+  if (saved && scope.current() && JSON.stringify(policyForm.value) !== policySnapshot) {
+    successMessage.value = "岗位联动规则已保存；之后输入的修改仍未保存。";
+  }
 }
 
 async function loadOverview(options = {}) {
-  if (!props.schoolId || !props.termId) return;
+  const scope = operationScope(), version = ++loadVersion;
+  if (!scope.current()) return;
+  const current = () => scope.current() && version === loadVersion;
   loading.value = true;
   errorMessage.value = "";
   if (!options.preserveMessages) successMessage.value = "";
   try {
-    overview.value = await classworksV2Api.staffResponsibilities(props.schoolId, props.termId);
+    const result = await classworksV2Api.staffResponsibilities(scope.schoolId, scope.termId);
+    if (!current()) return;
+    overview.value = result;
     if (permissionAccountId.value && !overview.value.people.some((person) => person.account.id === permissionAccountId.value)) {
       permissionAccountId.value = "";
     }
-    policyForm.value = {
+    const policy = {
       gradeLeaderMustBeHomeroom: overview.value.school.gradeLeaderMustBeHomeroom,
       gradeLeaderMustTeach: overview.value.school.gradeLeaderMustTeach,
       homeroomMustTeach: overview.value.school.homeroomMustTeach,
     };
+    if (JSON.stringify(policyForm.value) === policySnapshot) policyForm.value = policy;
+    policySnapshot = JSON.stringify(policy);
   } catch (error) {
-    errorMessage.value = describeApiError(error, "读取人员职责失败");
+    if (current()) errorMessage.value = describeApiError(error, "读取人员职责失败");
   } finally {
-    loading.value = false;
+    if (current()) loading.value = false;
   }
 }
 
-watch(() => [props.schoolId, props.termId], loadOverview);
+watch(() => [props.schoolId, props.termId], () => {
+  scopeVersion++; loadVersion++; mutations.clear();
+  overview.value = null; loading.value = false; saving.value = false;
+  errorMessage.value = ""; successMessage.value = ""; permissionAccountId.value = "";
+  gradeDialog.value = false; classDialog.value = false; clearUndo();
+  gradeForm.value = {accountId: "", gradeId: "", position: "PRIMARY"};
+  classForm.value = {accountId: "", administrativeClassId: "", position: "HEAD_TEACHER"};
+  policyForm.value = {gradeLeaderMustBeHomeroom: true, gradeLeaderMustTeach: true, homeroomMustTeach: true};
+  policySnapshot = JSON.stringify(policyForm.value);
+  void loadOverview();
+}, {flush: "sync"});
 onMounted(loadOverview);
 </script>
 

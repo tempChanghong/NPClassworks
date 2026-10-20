@@ -288,7 +288,9 @@ export async function createFlowHarness() {
       }});
       app.use(currentPinia); app.provide(ssrContextKey, {});
       app.mount({}); mounted.push(app);
-      return {state, props, events};
+      return {state, props, events, unmount() {
+        mounted.splice(mounted.indexOf(app), 1); app.unmount();
+      }};
     },
     async openNotificationDelivery(publication) {
       const {default: component} = await vite.ssrLoadModule("/src/components/v2/NotificationDeliveryDialog.vue");

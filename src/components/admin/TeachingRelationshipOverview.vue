@@ -526,7 +526,7 @@
 </template>
 
 <script setup>
-import {computed, onMounted, ref, watch} from "vue";
+import {computed, onMounted, onScopeDispose, ref, watch} from "vue";
 import AdminUndoSnackbar from "@/components/admin/AdminUndoSnackbar.vue";
 import {useTimedUndo} from "@/composables/useTimedUndo";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client";
@@ -550,6 +550,22 @@ const editingTarget = ref({workspaceId: "", workspaceName: "", subjectId: "", su
 const singleForm = ref({accountId: "", position: "PRIMARY"});
 const batchForm = ref({accountId: "", subjectId: "", workspaceIds: [], position: "PRIMARY"});
 const {undoOffer, undoBusy, remainingSeconds, offerUndo, executeUndo, clearUndo} = useTimedUndo();
+let scopeVersion = 0, loadVersion = 0, removalVersion = 0, disposed = false;
+const saves = new Set();
+function operationScope() {
+  const schoolId = props.schoolId, termId = props.termId, version = scopeVersion;
+  return {schoolId, termId, current: () => !disposed && Boolean(schoolId && termId)
+    && version === scopeVersion && schoolId === props.schoolId && termId === props.termId};
+}
+function beginSave() {
+  const job = Symbol(); saves.add(job); savingAssignment.value = true;
+  return job;
+}
+function finishSave(job, scope) {
+  saves.delete(job);
+  if (scope.current()) savingAssignment.value = saves.size > 0;
+}
+onScopeDispose(() => { disposed = true; scopeVersion++; loadVersion++; });
 
 const positionOptions = [
   {title: "主讲教师", value: "PRIMARY"},
@@ -662,50 +678,57 @@ function openAssignmentDialog(workspace, subject, assignments) {
 }
 
 async function saveSingleAssignment() {
-  if (!singleForm.value.accountId) return;
-  savingAssignment.value = true;
+  const scope = operationScope(), form = singleForm.value, target = editingTarget.value;
+  if (!scope.current() || !form.accountId) return;
+  const input = {workspaceId: target.workspaceId, subjectId: target.subjectId, accountId: form.accountId, position: form.position};
+  const job = beginSave();
   errorMessage.value = "";
   try {
-    await classworksV2Api.saveTeachingAssignment(props.schoolId, {
-      workspaceId: editingTarget.value.workspaceId,
-      subjectId: editingTarget.value.subjectId,
-      accountId: singleForm.value.accountId,
-      position: singleForm.value.position,
-    });
-    successMessage.value = `${editingTarget.value.workspaceName}的${editingTarget.value.subjectName}任课关系已保存。`;
-    assignmentDialog.value = false;
+    await classworksV2Api.saveTeachingAssignment(scope.schoolId, input);
+    if (!scope.current()) return;
+    successMessage.value = `${target.workspaceName}的${target.subjectName}任课关系已保存。`;
+    if (editingTarget.value === target && singleForm.value === form
+      && form.accountId === input.accountId && form.position === input.position) assignmentDialog.value = false;
+    else successMessage.value += "之后输入的修改仍未保存。";
     await loadOverview({preserveMessages: true});
   } catch (error) {
-    errorMessage.value = describeApiError(error, "保存任课关系失败");
+    if (scope.current()) errorMessage.value = describeApiError(error, "保存任课关系失败");
   } finally {
-    savingAssignment.value = false;
+    finishSave(job, scope);
   }
 }
 
 async function saveBatchAssignments() {
-  if (!batchCanSave.value) return;
-  savingAssignment.value = true;
+  const scope = operationScope();
+  if (!scope.current() || !batchCanSave.value) return;
+  const form = batchForm.value, submitted = JSON.stringify(form), input = JSON.parse(submitted), teacher = selectedTeacherTitle.value;
+  const job = beginSave();
   errorMessage.value = "";
   try {
-    const result = await classworksV2Api.saveTeachingAssignmentsBulk(props.schoolId, batchForm.value);
-    successMessage.value = `已为${selectedTeacherTitle.value}添加 ${result.count} 项任课关系。`;
-    batchForm.value.workspaceIds = [];
+    const result = await classworksV2Api.saveTeachingAssignmentsBulk(scope.schoolId, input);
+    if (!scope.current()) return;
+    successMessage.value = `已为${teacher}添加 ${result.count} 项任课关系。`;
+    if (batchForm.value === form && JSON.stringify(form) === submitted) form.workspaceIds = [];
+    else successMessage.value += "之后输入的修改仍未保存。";
     await loadOverview({preserveMessages: true});
   } catch (error) {
-    errorMessage.value = describeApiError(error, "批量保存任课关系失败");
+    if (scope.current()) errorMessage.value = describeApiError(error, "批量保存任课关系失败");
   } finally {
-    savingAssignment.value = false;
+    finishSave(job, scope);
   }
 }
 
 async function removeAssignment(assignment, workspaceName) {
+  const scope = operationScope();
+  if (!scope.current()) return;
   const teacherName = accountName(assignment.account);
   if (!await confirmAction({
     title: "移除任课关系？",
     message: `将移除${teacherName}在${workspaceName}的任课关系。`,
     confirmText: "确认移除",
     color: "warning",
-  })) return;
+  }) || !scope.current()) return;
+  const version = ++removalVersion, target = editingTarget.value;
   removingAssignmentId.value = assignment.id;
   errorMessage.value = "";
   const restoreInput = {
@@ -715,31 +738,36 @@ async function removeAssignment(assignment, workspaceName) {
     position: assignment.position,
   };
   try {
-    await classworksV2Api.removeTeachingAssignment(props.schoolId, assignment.id);
+    await classworksV2Api.removeTeachingAssignment(scope.schoolId, assignment.id);
+    if (!scope.current()) return;
     successMessage.value = `已移除${teacherName}在${workspaceName}的任课关系，可在下方短时撤销。`;
-    assignmentDialog.value = false;
+    if (editingTarget.value === target) assignmentDialog.value = false;
     await loadOverview({preserveMessages: true});
+    if (!scope.current()) return;
     offerUndo({
       message: `已移除${teacherName}在${workspaceName}的任课关系`,
       undo: async () => {
-        await classworksV2Api.saveTeachingAssignment(props.schoolId, restoreInput);
+        if (!scope.current()) return;
+        await classworksV2Api.saveTeachingAssignment(scope.schoolId, restoreInput);
+        if (!scope.current()) return;
         successMessage.value = `已恢复${teacherName}在${workspaceName}的任课关系。`;
         await loadOverview({preserveMessages: true});
       },
     });
   } catch (error) {
-    errorMessage.value = describeApiError(error, "移除任课关系失败");
+    if (scope.current()) errorMessage.value = describeApiError(error, "移除任课关系失败");
   } finally {
-    removingAssignmentId.value = "";
+    if (scope.current() && version === removalVersion) removingAssignmentId.value = "";
   }
 }
 
 async function undoLastRemoval() {
+  const scope = operationScope();
   errorMessage.value = "";
   try {
     await executeUndo();
   } catch (error) {
-    errorMessage.value = describeApiError(error, "撤销移除任课关系失败，数据可能已被其他管理员修改");
+    if (scope.current()) errorMessage.value = describeApiError(error, "撤销移除任课关系失败，数据可能已被其他管理员修改");
   }
 }
 
@@ -753,23 +781,36 @@ function diagnosticHint(item) {
 }
 
 async function loadOverview(options = {}) {
-  if (!props.schoolId || !props.termId) return;
+  const scope = operationScope(), version = ++loadVersion;
+  if (!scope.current()) return;
+  const current = () => scope.current() && version === loadVersion;
   loading.value = true;
   errorMessage.value = "";
   if (!options.preserveMessages) successMessage.value = "";
   try {
-    overview.value = await classworksV2Api.teachingRelationships(props.schoolId, props.termId);
+    const result = await classworksV2Api.teachingRelationships(scope.schoolId, scope.termId);
+    if (!current()) return;
+    overview.value = result;
     if (!gradeOptions.value.some((item) => item.value === selectedGradeId.value)) {
       selectedGradeId.value = gradeOptions.value[0]?.value || "";
     }
   } catch (error) {
-    errorMessage.value = describeApiError(error, "读取教学关系失败");
+    if (current()) errorMessage.value = describeApiError(error, "读取教学关系失败");
   } finally {
-    loading.value = false;
+    if (current()) loading.value = false;
   }
 }
 
-watch(() => [props.schoolId, props.termId], loadOverview);
+watch(() => [props.schoolId, props.termId], () => {
+  scopeVersion++; loadVersion++; removalVersion++; saves.clear();
+  overview.value = null; loading.value = false; savingAssignment.value = false; removingAssignmentId.value = "";
+  errorMessage.value = ""; successMessage.value = ""; selectedGradeId.value = "";
+  assignmentDialog.value = false; clearUndo();
+  editingTarget.value = {workspaceId: "", workspaceName: "", subjectId: "", subjectName: "", assignments: []};
+  singleForm.value = {accountId: "", position: "PRIMARY"};
+  batchForm.value = {accountId: "", subjectId: "", workspaceIds: [], position: "PRIMARY"};
+  void loadOverview();
+}, {flush: "sync"});
 watch(() => batchForm.value.subjectId, () => {
   batchForm.value.workspaceIds = [];
 });
