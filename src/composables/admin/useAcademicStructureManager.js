@@ -1,4 +1,4 @@
-import {computed, ref, watch} from "vue";
+import {computed, onScopeDispose, ref, watch} from "vue";
 import {useTimedUndo} from "@/composables/useTimedUndo";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client";
 import {buildSubjectRulePreset} from "@/utils/academicStructure";
@@ -45,6 +45,8 @@ export function useAcademicStructureManager(props) {
   const pendingImpactAction = ref(null);
   const conflictDialog = ref(false);
   const organizationConflict = ref(null);
+  let loadGeneration = 0, disposed = false;
+  onScopeDispose(() => { disposed = true; loadGeneration++; loading.value = false; });
   const organizationConflictRows = computed(() => organizationConflict.value
     ? buildConflictComparison(
       organizationConflict.value.local,
@@ -217,17 +219,23 @@ export function useAcademicStructureManager(props) {
   }
 
   async function loadStructure() {
-    if (!props.schoolId || !props.termId) {
-      structure.value = null;
+    if (disposed) return;
+    const schoolId = props.schoolId, termId = props.termId, generation = ++loadGeneration;
+    const current = () => !disposed && generation === loadGeneration
+      && schoolId === props.schoolId && termId === props.termId;
+    if (!schoolId || !termId) {
+      structure.value = null; schoolProfile.value = null; loading.value = false;
       return;
     }
     loading.value = true;
     errorMessage.value = "";
     try {
-      [structure.value, schoolProfile.value] = await Promise.all([
-        classworksV2Api.managedAcademicStructure(props.schoolId, props.termId),
-        classworksV2Api.managedSchoolProfile(props.schoolId),
+      const [nextStructure, nextProfile] = await Promise.all([
+        classworksV2Api.managedAcademicStructure(schoolId, termId),
+        classworksV2Api.managedSchoolProfile(schoolId),
       ]);
+      if (!current()) return;
+      structure.value = nextStructure; schoolProfile.value = nextProfile;
       schoolForm.value = {
         name: schoolProfile.value.name,
         teacherAuthMode: schoolProfile.value.teacherAuthMode,
@@ -240,10 +248,11 @@ export function useAcademicStructureManager(props) {
         hydrateRules();
       }
     } catch (error) {
+      if (!current()) return;
       structure.value = null;
       errorMessage.value = describeApiError(error, "加载授课结构失败");
     } finally {
-      loading.value = false;
+      if (current()) loading.value = false;
     }
   }
 
@@ -288,13 +297,15 @@ export function useAcademicStructureManager(props) {
   async function saveSchoolProfile() {
     loading.value = true;
     errorMessage.value = "";
+    const submitted = cloneDraft(schoolForm.value);
     try {
       schoolProfile.value = await classworksV2Api.updateManagedSchoolProfile(props.schoolId, {
-        ...schoolForm.value,
+        ...submitted,
         expectedUpdatedAt: schoolProfile.value?.updatedAt,
       });
-      schoolForm.value.sharedPassword = "";
-      successMessage.value = "学校基础设置已保存。";
+      const unchanged = JSON.stringify(schoolForm.value) === JSON.stringify(submitted);
+      if (schoolForm.value.sharedPassword === submitted.sharedPassword) schoolForm.value.sharedPassword = "";
+      successMessage.value = `学校基础设置已保存。${unchanged ? "" : "之后输入的修改仍未保存。"}`;
     } catch (error) {
       if (!await handleOrganizationConflict(error, {
         title: "比较学校基础设置",
@@ -695,6 +706,15 @@ export function useAcademicStructureManager(props) {
     }
   }
 
+  watch(() => [props.schoolId, props.termId], () => {
+    loadGeneration++; structure.value = null; schoolProfile.value = null;
+    schoolForm.value = {name: "", teacherAuthMode: "LOCAL_PIN", allowOAuthTeacherLogin: false, sharedPassword: ""};
+    selectedClassId.value = ""; ruleModes.value = {}; loading.value = false;
+    errorMessage.value = ""; successMessage.value = "";
+    subjectDialog.value = false; gradeDialog.value = false; administrativeClassDialog.value = false;
+    courseGroupDialog.value = false; batchClassDialog.value = false; conflictDialog.value = false;
+    organizationConflict.value = null; cancelImpactChange(); clearUndo();
+  }, {flush: "sync"});
   watch(() => [props.schoolId, props.termId], loadStructure, {immediate: true});
   watch(selectedClassId, hydrateRules);
   watch(section, () => {

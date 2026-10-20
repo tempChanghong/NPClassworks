@@ -476,6 +476,7 @@
             </v-card>
             <AcademicStructureManager
               v-if="selectedSchoolId && selectedTermId"
+              :key="`${selectedSchoolId}:${selectedTermId}`"
               :school-id="selectedSchoolId"
               :term-id="selectedTermId"
             />
