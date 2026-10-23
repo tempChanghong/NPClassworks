@@ -606,14 +606,34 @@
           <p v-if="item.homeworkSources.length">
             当天作业来源：{{ item.homeworkSources.map(source => source.name + (source.subjectName ? '（' + source.subjectName + '）' : '')).join('、') }}。
           </p>
-          <p
-            v-for="window in item.windows"
-            :key="window.start"
+          <div
+            v-if="preview.previewDate"
+            class="study-preview-modes"
           >
-            {{ window.start.replace('T', ' ') }} — {{ window.end.replace('T', ' ') }}（学校时间）
-          </p>
-          <p v-if="preview.previewDate && !item.windows.length">
-            所选开始日没有有效自习时段。
+            <section
+              v-for="mode in previewModes"
+              :key="mode.field"
+              :aria-label="`${mode.name}时段预览`"
+            >
+              <h5>{{ mode.name }} · {{ mode.clock }}</h5>
+              <template v-if="Array.isArray(item[mode.field])">
+                <p
+                  v-for="window in item[mode.field]"
+                  :key="window.start"
+                >
+                  {{ window.start.replace('T', ' ') }} — {{ window.end.replace('T', ' ') }}
+                </p>
+                <p v-if="!item[mode.field].length">
+                  所选开始日没有{{ mode.name }}自习时段。
+                </p>
+              </template>
+              <p v-else>
+                当前服务未提供{{ mode.name }}时段预览，无法确认是否有安排。
+              </p>
+            </section>
+          </div>
+          <p v-else>
+            未选择预览日期，本次只核对配置影响，不判断具体时段。
           </p>
         </div>
         <p v-if="preview.truncated">
@@ -653,6 +673,10 @@ const calendarKinds = [{title:'停用（节假日等）',value:'Skip'}, {title:'
 const noiseDisplays = [{title:'只显示状态',value:'Status'}, {title:'状态＋小型实时趋势',value:'StatusTrend'}, {title:'状态＋当前单位数值',value:'StatusDbfs'}];
 const homeworkModes = [{title:'各班显示本班及相关走班作业',value:'OwnClass'}, {title:'指定来源行政班（自动包含其相关走班）',value:'SelectedClasses'}];
 const scheduleMode = ref('Daily');
+const previewModes = [
+  {field: 'windows', name: '日常模式', clock: 'ClassIsland 学校时间'},
+  {field: 'examWindows', name: '考试模式', clock: 'Windows 北京时间'},
+];
 const emptyExamSchedule = Object.freeze({timeZone:'Asia/Shanghai', effectiveFrom:'', effectiveTo:null, rules:Object.freeze([]), exceptions:Object.freeze([])});
 const activeSchedule = computed(() => {
   const s = settings.value;
@@ -718,7 +742,11 @@ async function reload() { if (await discard()) await refresh(); }
 .study-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .study-device-note { padding: 16px; background: rgba(var(--v-theme-on-surface), .04); border-radius: 12px; }
 .study-preview-class { padding: 16px 0; border-top: 1px solid rgba(var(--v-border-color), .16); margin-top: 12px; }
+.study-preview-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 12px; }
+.study-preview-modes h5 { font-size: 14px; font-weight: 650; }
+.study-preview-modes p { overflow-wrap: anywhere; }
 @media (max-width: 600px) {
+  .study-preview-modes { grid-template-columns: minmax(0, 1fr); }
   .study-section { padding: 16px; }
   .study-mode-switch { display: flex; flex-direction: column; width: 100%; height: auto; }
   .study-mode-switch :deep(.v-btn) { min-height: 48px; width: 100%; }
