@@ -818,6 +818,10 @@
             :accounts-visible="!(adminMembershipsStatus === 'loaded' && !managerMemberships.length)"
             :administrative-class-options="administrativeClassOptions"
             :manager="screenManager"
+            :target-screen-id="overviewScreenTarget"
+            :target-class-id="overviewScreenTarget && typeof route.query.classId === 'string' ? route.query.classId : ''"
+            :target-term-id="overviewScreenTarget ? selectedTermId : ''"
+            @clear-target="clearOverviewScreenTarget"
           />
           <template v-if="managerMemberships.length">
             <div class="text-overline text-medium-emphasis mt-7 mb-2">
@@ -1275,6 +1279,16 @@ const organizationSharedPassword = ref("");
 
 const selectedSchoolId = ref("");
 const selectedTermId = ref("");
+const overviewScreenTarget = computed(() =>
+  route.query.section === "screens" && route.query.school === selectedSchoolId.value &&
+  route.query.term === selectedTermId.value && typeof route.query.screen === "string"
+    ? route.query.screen : "");
+function clearOverviewScreenTarget() {
+  const query = {...route.query};
+  delete query.screen;
+  delete query.classId;
+  void router.replace({query});
+}
 const roster = ref(null);
 const rosterBusy = ref(false);
 const rosterSearch = ref("");
@@ -2098,6 +2112,10 @@ watch([tab, selectedSchoolId, selectedTermId], ([section, schoolId, termId]) => 
   const nextQuery = {...route.query, section, school: schoolId};
   if (termId) nextQuery.term = termId;
   else delete nextQuery.term;
+  if (section !== "screens" || route.query.school !== schoolId || route.query.term !== termId) {
+    delete nextQuery.screen;
+    delete nextQuery.classId;
+  }
   const unchanged = String(route.query.section || "") === section &&
     String(route.query.school || "") === schoolId &&
     String(route.query.term || "") === termId;
