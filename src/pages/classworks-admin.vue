@@ -2046,12 +2046,20 @@ async function activateTerm() {
     const result = await classworksV2Api.activateTermTransition(activationReadiness.value.term.id, {
       force: activationForce.value,
       rebindScreens: activationRebindScreens.value,
+      expectedVersion: activationReadiness.value.activationVersion,
+      expectedProof: activationReadiness.value.activationProof,
     });
     successMessage.value = `已切换到${result.term.name}，迁移 ${result.reboundScreens} 台大屏。`;
     termActivationDialog.value = false;
     await bootstrap();
   } catch (error) {
     errorMessage.value = describeApiError(error, "启用学期失败");
+    if (error.response?.data?.code === "TERM_ACTIVATION_CHANGED") {
+      const changes = error.response.data.details?.changes;
+      if (changes?.length) errorMessage.value += "。" + changes.join(" ");
+      termActivationDialog.value = false;
+      activationReadiness.value = null;
+    }
   } finally {
     termBusy.value = false;
   }
