@@ -113,17 +113,33 @@
                   type="warning"
                   variant="tonal"
                 >
-                  切换教师登录方式前，请确认现有教师已经具备对应凭据。学校 OWNER/ADMIN 仍使用自己的管理员 PIN。
+                  登录策略用于普通教师。已有会话保留，本校班级和作业访问按新方式重新核对。已有管理员可继续使用个人 PIN 或已授权的 OAuth。
                 </v-alert>
+                <v-alert v-if="currentSchoolReview" class="mb-4" type="info" variant="tonal" title="教师登录影响">
+                  {{ currentSchoolReview.impact.accountCount }} 个启用账号和 {{ currentSchoolReview.impact.invitationCount }} 条待认领邀请，
+                  {{ currentSchoolReview.impact.needsAttentionCount }} 项需要核对。
+                  <details v-if="currentSchoolReview.impact.rows.length" class="mt-2">
+                    <summary>查看账号与邀请</summary>
+                    <div v-for="row in currentSchoolReview.impact.rows" :key="`${row.kind}:${row.id}`" class="mt-2">
+                      <strong>{{ row.name }}</strong><span v-if="row.identity && row.identity !== row.name">（{{ row.identity }}）</span>
+                      <span v-if="row.workspaceName"> · {{ row.workspaceName }}</span>
+                      <div>{{ row.evidence }} · {{ row.nextLogin }}</div>
+                      <div>{{ row.currentAccess }}</div>
+                    </div>
+                  </details>
+                </v-alert>
+                <v-btn v-if="schoolReceiptPending" class="mb-3" variant="outlined" @click="readSchoolProfileReceipt">
+                  读取本次回执
+                </v-btn>
                 <v-btn
                   block
                   color="primary"
-                  :disabled="!schoolForm.name"
+                  :disabled="!schoolForm.name || !!schoolReceiptPending"
                   :loading="loading"
                   prepend-icon="mdi-content-save-outline"
                   @click="saveSchoolProfile"
                 >
-                  保存学校设置
+                  {{ reviewNeededForSchool ? (currentSchoolReview ? '确认保存学校设置' : '预览教师登录影响') : '保存学校设置' }}
                 </v-btn>
               </v-card-text>
             </v-card>
@@ -1092,6 +1108,9 @@ const {
   structure,
   schoolProfile,
   schoolForm,
+  currentSchoolReview,
+  reviewNeededForSchool,
+  schoolReceiptPending,
   loading,
   errorMessage,
   successMessage,
@@ -1136,6 +1155,7 @@ const {
   acceptOrganizationServerVersion,
   keepOrganizationLocalDraft,
   saveSchoolProfile,
+  readSchoolProfileReceipt,
   openSubjectDialog,
   saveSubject,
   applyPreset,

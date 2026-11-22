@@ -824,6 +824,12 @@ export const classworksV2Api = {
   async updateManagedSchoolProfile(schoolId, input) {
     return unwrap(await client.patch(`/api/v2/admin/schools/${schoolId}/profile`, input));
   },
+  async previewManagedSchoolProfile(schoolId, input) {
+    return unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/profile/preview`, input));
+  },
+  async managedSchoolProfileReceipt(schoolId, requestId) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/profile/requests/${encodeURIComponent(requestId)}`));
+  },
   async createManagedSubject(schoolId, input) {
     return unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/subjects`, input));
   },

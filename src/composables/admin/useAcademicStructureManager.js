@@ -18,6 +18,17 @@ export function useAcademicStructureManager(props) {
   const structure = ref(null);
   const schoolProfile = ref(null);
   const schoolForm = ref({name: "", teacherAuthMode: "LOCAL_PIN", allowOAuthTeacherLogin: false, sharedPassword: ""});
+  const schoolReview = ref(null);
+  const schoolReceiptPending = ref(null);
+  const currentSchoolReview = computed(() => {
+    const {rotateSharedPassword, ...fields} = schoolDraft();
+    const key = JSON.stringify([schoolProfile.value?.updatedAt, fields, rotateSharedPassword]);
+    return schoolReview.value?.draftKey === key ? schoolReview.value : null;
+  });
+  const reviewNeededForSchool = computed(() => {
+    const draft = schoolDraft();
+    return draft.rotateSharedPassword || "teacherAuthMode" in draft || "allowOAuthTeacherLogin" in draft;
+  });
   const loading = ref(false);
   const errorMessage = ref("");
   const successMessage = ref("");
@@ -261,7 +272,7 @@ export function useAcademicStructureManager(props) {
   }
 
   async function handleOrganizationConflict(error, descriptor) {
-    if (error.response?.data?.code !== "ORGANIZATION_VERSION_CONFLICT") return false;
+    if (!["ORGANIZATION_VERSION_CONFLICT", "SCHOOL_PROFILE_IMPACT_CHANGED"].includes(error.response?.data?.code)) return false;
     const local = cloneDraft(descriptor.local);
     subjectDialog.value = false;
     gradeDialog.value = false;
@@ -294,22 +305,58 @@ export function useAcademicStructureManager(props) {
     errorMessage.value = "本地输入已恢复。再次保存会以服务器最新版为基础生成新版本。";
   }
 
+  function schoolDraft() {
+    const {name, teacherAuthMode, allowOAuthTeacherLogin, sharedPassword} = schoolForm.value;
+    const baseline = schoolProfile.value;
+    return {...(name.trim() !== baseline?.name && {name: name.trim()}),
+      ...(teacherAuthMode !== baseline?.teacherAuthMode && {teacherAuthMode}),
+      ...(allowOAuthTeacherLogin !== baseline?.allowOAuthTeacherLogin && {allowOAuthTeacherLogin}),
+      rotateSharedPassword: teacherAuthMode === "SHARED_PASSWORD" && Boolean(sharedPassword)};
+  }
+
   async function saveSchoolProfile() {
+    if (!schoolProfile.value || schoolReceiptPending.value || loading.value) return;
+    const schoolId = props.schoolId, termId = props.termId, baseline = schoolProfile.value, generation = loadGeneration;
+    const current = () => !disposed && props.schoolId === schoolId && props.termId === termId && loadGeneration === generation;
+    const {rotateSharedPassword, ...fields} = schoolDraft();
+    const requiresReview = rotateSharedPassword || "teacherAuthMode" in fields || "allowOAuthTeacherLogin" in fields;
+    if (!requiresReview && !Object.keys(fields).length) return;
     loading.value = true;
     errorMessage.value = "";
-    const submitted = cloneDraft(schoolForm.value);
+    const expectedUpdatedAt = baseline.updatedAt;
+    const draftKey = JSON.stringify([expectedUpdatedAt, fields, rotateSharedPassword]);
+    const submitted = {...schoolForm.value, sharedPassword: ""};
     try {
-      schoolProfile.value = await classworksV2Api.updateManagedSchoolProfile(props.schoolId, {
-        ...submitted,
-        expectedUpdatedAt: schoolProfile.value?.updatedAt,
-      });
-      const unchanged = JSON.stringify(schoolForm.value) === JSON.stringify(submitted);
-      if (schoolForm.value.sharedPassword === submitted.sharedPassword) schoolForm.value.sharedPassword = "";
-      successMessage.value = `学校基础设置已保存。${unchanged ? "" : "之后输入的修改仍未保存。"}`;
+      if (requiresReview && schoolReview.value?.draftKey !== draftKey) {
+        const review = await classworksV2Api.previewManagedSchoolProfile(schoolId, {...fields, expectedUpdatedAt, rotateSharedPassword});
+        if (current() && schoolProfile.value === baseline && JSON.stringify(schoolDraft()) === JSON.stringify({...fields, rotateSharedPassword}))
+          schoolReview.value = {...review, draftKey};
+        return;
+      }
+      const requestId = crypto.randomUUID();
+      const secret = rotateSharedPassword ? schoolForm.value.sharedPassword : undefined;
+      if (secret !== undefined) schoolForm.value.sharedPassword = "";
+      const request = {...fields, expectedUpdatedAt, requestId,
+        ...(requiresReview && {expectedFingerprint: schoolReview.value.fingerprint}), ...(secret !== undefined && {sharedPassword: secret})};
+      let saved;
+      try {
+        saved = await classworksV2Api.updateManagedSchoolProfile(schoolId, request);
+      } catch (error) {
+        if (!current()) return;
+        const status = error.response?.status;
+        if (status && status !== 408 && status < 500) throw error;
+        schoolReceiptPending.value = {schoolId, termId, requestId, submitted};
+        schoolReview.value = null;
+        await readSchoolProfileReceipt();
+        return;
+      }
+      if (current()) acceptSchoolProfile(saved, submitted);
     } catch (error) {
+      if (!current()) return;
+      schoolReview.value = null;
       if (!await handleOrganizationConflict(error, {
         title: "比较学校基础设置",
-        local: schoolForm.value,
+        local: {...schoolForm.value, sharedPassword: ""},
         current: () => schoolProfile.value,
         fields: [
           {key: "name", label: "学校名称"},
@@ -321,7 +368,38 @@ export function useAcademicStructureManager(props) {
         errorMessage.value = describeApiError(error, "保存学校基础设置失败");
       }
     } finally {
-      loading.value = false;
+      if (current()) loading.value = false;
+    }
+  }
+
+  function acceptSchoolProfile(saved, submitted) {
+    const unchanged = JSON.stringify(schoolForm.value) === JSON.stringify(submitted);
+    schoolProfile.value = saved;
+    schoolReview.value = null;
+    if (unchanged) schoolForm.value = {name: saved.name, teacherAuthMode: saved.teacherAuthMode,
+      allowOAuthTeacherLogin: saved.allowOAuthTeacherLogin, sharedPassword: ""};
+    successMessage.value = `学校基础设置已保存。${unchanged ? "" : "之后输入的修改仍未保存。"}`;
+  }
+
+  async function readSchoolProfileReceipt() {
+    const pending = schoolReceiptPending.value;
+    if (!pending) return;
+    const current = () => !disposed && pending === schoolReceiptPending.value &&
+      props.schoolId === pending.schoolId && props.termId === pending.termId;
+    try {
+      const receipt = await classworksV2Api.managedSchoolProfileReceipt(pending.schoolId, pending.requestId);
+      if (!current()) return;
+      acceptSchoolProfile(receipt.profile, pending.submitted);
+      schoolReceiptPending.value = null;
+      errorMessage.value = "";
+    } catch (error) {
+      if (!current()) return;
+      if (error.response?.data?.code === "SCHOOL_PROFILE_RECEIPT_NOT_FOUND") {
+        schoolReceiptPending.value = null;
+        errorMessage.value = "暂未找到本次回执。重新预览后可再保存，需要口令时请重新输入。";
+      } else {
+        errorMessage.value = "暂时无法核对保存结果，请读取原回执。";
+      }
     }
   }
 
@@ -708,6 +786,7 @@ export function useAcademicStructureManager(props) {
   watch(() => [props.schoolId, props.termId], () => {
     loadGeneration++; structure.value = null; schoolProfile.value = null;
     schoolForm.value = {name: "", teacherAuthMode: "LOCAL_PIN", allowOAuthTeacherLogin: false, sharedPassword: ""};
+    schoolReview.value = null; schoolReceiptPending.value = null;
     selectedClassId.value = ""; ruleModes.value = {}; loading.value = false;
     errorMessage.value = ""; successMessage.value = "";
     subjectDialog.value = false; gradeDialog.value = false; administrativeClassDialog.value = false;
@@ -731,6 +810,9 @@ export function useAcademicStructureManager(props) {
     structure,
     schoolProfile,
     schoolForm,
+    currentSchoolReview,
+    reviewNeededForSchool,
+    schoolReceiptPending,
     loading,
     errorMessage,
     successMessage,
@@ -775,6 +857,7 @@ export function useAcademicStructureManager(props) {
     acceptOrganizationServerVersion,
     keepOrganizationLocalDraft,
     saveSchoolProfile,
+    readSchoolProfileReceipt,
     openSubjectDialog,
     saveSubject,
     applyPreset,

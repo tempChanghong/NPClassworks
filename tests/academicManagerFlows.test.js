@@ -22,8 +22,9 @@ beforeEach(() => {
   };
   h.routes.set(`GET ${base}/academic-structure`, (_req, reply) => reply(structure));
   h.routes.set(`GET ${base}/profile`, (_req, reply) => reply(profile));
+  h.routes.set(`POST ${base}/profile/preview`, (_req, reply) => reply({fingerprint: 'preview-v1', impact: {summary: {}, rows: []}}));
   h.routes.set(`PATCH ${base}/profile`, (req, reply) => {
-    const {expectedUpdatedAt, ...input} = req.body;
+    const {expectedUpdatedAt, requestId, expectedFingerprint, sharedPassword, ...input} = req.body;
     if (expectedUpdatedAt !== profile.updatedAt) return reply({code: "ORGANIZATION_VERSION_CONFLICT"}, 409);
     profile = {...profile, ...input, updatedAt: "v3"};
     reply(profile);
@@ -120,14 +121,19 @@ test('changing academic scope withdraws loaded data immediately and ignores repl
   } finally { gate.resolve(); await Promise.allSettled(observed.pending.map(r => r.promise)); observed.restore(); }
 });
 
-test("academic manager saves with the loaded version and clears the password only after success", async () => {
+test("academic manager previews policy changes and sends the password only on confirmed save", async () => {
   const {state} = await openManager();
   state.schoolForm.value.name = "新校名";
+  state.schoolForm.value.teacherAuthMode = "SHARED_PASSWORD";
   state.schoolForm.value.sharedPassword = "test-password";
+  await state.saveSchoolProfile();
+  assert.equal(h.requests.find(req => req.path.endsWith("/preview")).body.sharedPassword, undefined);
+  assert.equal(h.requests.some(req => req.method === "PATCH"), false);
   await state.saveSchoolProfile();
   const request = h.requests.find(req => req.method === "PATCH");
   assert.equal(request.headers.authorization, "Bearer admin-token");
   assert.equal(request.body.expectedUpdatedAt, "v1");
+  assert.equal(request.body.expectedFingerprint, "preview-v1");
   assert.equal(request.body.sharedPassword, "test-password");
   assert.equal(profile.name, "新校名");
   assert.equal(state.schoolProfile.value.updatedAt, "v3");
@@ -138,13 +144,17 @@ test("academic manager saves with the loaded version and clears the password onl
 
 test('school-profile saving preserves a newer password and name entered while the request is pending', async () => {
   const {state: s} = await openManager(), gate = deferred();
+  s.schoolForm.value.teacherAuthMode = 'SHARED_PASSWORD';
   s.schoolForm.value.name = '提交的校名'; s.schoolForm.value.sharedPassword = 'submitted-password';
   h.routes.set(`PATCH ${base}/profile`, async (req, reply) => {
-    await gate.promise; reply({...profile, ...req.body, updatedAt: 'v3'});
+    await gate.promise;
+    reply({...profile, name: req.body.name, teacherAuthMode: req.body.teacherAuthMode, updatedAt: 'v3'});
   });
+  await s.saveSchoolProfile();
   const pending = s.saveSchoolProfile();
   try {
     await eventually(() => assert.ok(h.requests.some(r => r.method === 'PATCH')));
+    assert.equal(s.schoolForm.value.sharedPassword, '');
     s.schoolForm.value.name = '之后输入的校名'; s.schoolForm.value.sharedPassword = 'later-password';
     gate.resolve(); await pending;
     assert.equal(s.schoolForm.value.name, '之后输入的校名');
@@ -159,13 +169,16 @@ test("academic manager preserves local input on request failure and isolates eac
   const first = await openManager();
   const second = await openManager();
   first.state.schoolForm.value.name = "尚未保存";
+  first.state.schoolForm.value.teacherAuthMode = "SHARED_PASSWORD";
   first.state.schoolForm.value.sharedPassword = "retained-password";
   h.routes.set(`PATCH ${base}/profile`, (_req, reply) => reply({message: "暂时不可用"}, 503));
   await first.state.saveSchoolProfile();
+  await first.state.saveSchoolProfile();
   assert.equal(first.state.schoolForm.value.name, "尚未保存");
-  assert.equal(first.state.schoolForm.value.sharedPassword, "retained-password");
+  assert.equal(first.state.schoolForm.value.sharedPassword, "");
   assert.equal(first.state.loading.value, false);
-  assert.match(first.state.errorMessage.value, /暂时不可用/);
+  assert.match(first.state.errorMessage.value, /暂时无法核对保存结果/);
+  assert.ok(h.requests.some(req => req.method === "GET" && req.path.startsWith(`${base}/profile/requests/`)));
   assert.equal(first.state.successMessage.value, "");
   assert.equal(second.state.schoolForm.value.name, "测试学校");
   assert.equal(second.state.errorMessage.value, "");
