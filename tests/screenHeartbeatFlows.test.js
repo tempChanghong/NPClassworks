@@ -213,6 +213,7 @@ test("healthy refresh command updates configuration and content before acknowled
     assert.equal(store.screenSession.marker, "updated");
     assert.equal(store.feed[0].id, "latest");
     assert.equal(req.body.success, true);
+    assert.equal(req.body.result.serverDataRead, true);
     reply({});
   });
   store.initializeScreenSync();
@@ -222,6 +223,40 @@ test("healthy refresh command updates configuration and content before acknowled
     assert.equal(store.screenLoading, false);
     assert.equal(store.feedLoading, false);
     assert.equal(JSON.parse(h.storage.getItem("classworks-v2-screen-session-cache")).value.marker, "updated");
+  } finally { store.stopScreenSync(); }
+});
+
+test("an unavailable feed cannot produce a successful refresh receipt", async () => {
+  h.routes.set(heartbeat, (_req, reply) => reply({commands: [{id: "refresh-failed", type: "REFRESH_DATA"}]}));
+  h.routes.set("GET /api/v2/classroom-screens/session", (_req, reply) => reply({binding: {id: "screen-a"}, workspaces: []}));
+  h.routes.set("GET /api/v2/classroom-screens/feed", (_req, reply) => reply({message: "unavailable"}, 503));
+  const acknowledgements = [];
+  h.routes.set("POST /api/v2/classroom-screens/commands/refresh-failed/ack", (req, reply) => {
+    acknowledgements.push(req.body.success);
+    reply({});
+  });
+  const store = h.newStore({screen: true});
+  store.initializeScreenSync();
+  try { await eventually(() => assert.deepEqual(acknowledgements, [false])); }
+  finally { store.stopScreenSync(); }
+});
+
+test("a received reload checks its binding again before navigating", async t => {
+  const reload = t.mock.method(window.location, "reload", () => {});
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  h.routes.set(heartbeat, (_req, reply) => reply({receivedAt: new Date().toISOString(), commands: [
+    {id: "reload", type: "RELOAD_APP", bindingRevision: 2, credentialVersion: 4, expiresAt},
+  ]}));
+  h.routes.set(ack, (_req, reply) => reply({}));
+  h.routes.set("GET /api/v2/classroom-screens/session", (_req, reply) => reply({
+    binding: {id: "screen-a", npepBindingRevision: 3, credentialVersion: 4}, workspaces: [],
+  }));
+  const store = h.newStore({screen: true});
+  store.initializeScreenSync();
+  try {
+    await eventually(() => assert.ok(h.requests.some(req => req.path.endsWith("/session"))));
+    await pause();
+    assert.equal(reload.mock.callCount(), 0);
   } finally { store.stopScreenSync(); }
 });
 

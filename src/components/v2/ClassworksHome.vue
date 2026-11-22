@@ -1063,8 +1063,12 @@ watch(screenTemporarilyUnlocked, (unlocked) => {
     store.selectionDialog = false;
   }
 });
-watch(() => store.screenSession, (session) => {
+watch(() => store.screenSession, (session, previous) => {
   if (session && mode.value !== "screen" && !screenTemporarilyUnlocked.value) mode.value = "screen";
+  else if (session && !previous && mode.value === "screen" && !screenTemporarilyUnlocked.value && store.feedAudience !== "screen") {
+    // The operator can select screen mode before this browser has an authenticated binding.
+    void store.setFeedAudience("screen");
+  }
   if (session && !screenTemporarilyUnlocked.value) {
     oobeLanding.value = false;
     screenOobePending.value = !isScreenOobeComplete(session.binding.id);
