@@ -9,12 +9,26 @@ import {
   sanitizeHomeworkQuickInputs,
 } from "@/utils/homeworkQuickInputs";
 
+function saveRequestId() {
+  if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
+  // Legacy school deployments can serve the existing management page over a LAN origin.
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const hex = Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
+}
+
 // Both panels share one page-owned instance, including the saved snapshot.
 export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, successMessage}) {
   const loading = ref(false);
   const saving = ref(false);
   const loadedSchoolId = ref("");
   let requestVersion = 0;
+  const reviews = ref({});
+  const pending = ref(null);
+  const canRetry = ref(false);
+  const versions = ref(null);
   const homeworkSettingsBusy = computed(() => loading.value || saving.value);
   const homeworkSettingsReady = computed(() => Boolean(selectedSchoolId.value)
     && loadedSchoolId.value === selectedSchoolId.value && !loading.value);
@@ -22,6 +36,10 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
     requestVersion++;
     loadedSchoolId.value = "";
     homeworkSettingsSnapshot.value = "";
+    versions.value = null;
+    reviews.value = {};
+    pending.value = null;
+    canRetry.value = false;
     loading.value = false;
     saving.value = false;
   }, {flush: "sync"});
@@ -29,6 +47,20 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
   const homeworkQuickInputs = ref(DEFAULT_HOMEWORK_QUICK_INPUTS.map((item) => ({...item, subjectIds: []})));
   const homeworkQuickInputSubjects = ref([]);
   const homeworkSettingsSnapshot = ref("");
+  const sections = {quickInputs: homeworkQuickInputs, quickDeadlines: homeworkQuickDeadlines};
+  const format = {quickInputs: sanitizeHomeworkQuickInputs, quickDeadlines: sanitizeHomeworkQuickDeadlines};
+  const sectionName = {quickInputs: "快捷词", quickDeadlines: "截止时间"};
+  const rowKeys = {
+    quickInputs: ["label", "text", "group", "subjectIds", "insertMode"],
+    quickDeadlines: ["label", "time", "dayOffset", "dateRule", "weekday"],
+  };
+  const rowsByKey = (rows, section) => rows.map(row => Object.fromEntries(rowKeys[section].map(key => [key, row[key]])));
+  const same = (a, b, section) => JSON.stringify(rowsByKey(a, section)) === JSON.stringify(rowsByKey(b, section));
+  const snapshot = input => JSON.stringify({quickDeadlines: rowsByKey(input.quickDeadlines, "quickDeadlines"),
+    quickInputs: rowsByKey(input.quickInputs, "quickInputs")});
+  const copy = value => JSON.parse(JSON.stringify(value));
+  const editable = computed(() => homeworkSettingsReady.value && !!versions.value);
+  let baseline = {};
   const quickDeadlineDayOptions = [
     ...Array.from({length: 15}, (_, dayOffset) => ({
     title: dayOffset === 0 ? "当天" : dayOffset === 1 ? "明天" : dayOffset === 2 ? "后天" : `${dayOffset}天后`,
@@ -45,22 +77,46 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
   ];
 
   function homeworkSettingsValue() {
-    return JSON.stringify({
+    return snapshot({
       quickDeadlines: homeworkQuickDeadlines.value,
       quickInputs: homeworkQuickInputs.value,
     });
   }
 
-  async function loadSchoolHomeworkSettings() {
+  function applyRead(settings, submitted = null) {
+    const previous = baseline;
+    const current = {};
+    const nextVersions = {...versions.value};
+    const nextReviews = {...reviews.value};
+    const versioned = settings?.versions && Object.keys(sections).every(section => Number.isInteger(settings.versions[section]));
+    for (const [section, draft] of Object.entries(sections)) {
+      const fresh = format[section](settings[section]);
+      const sent = submitted?.[section];
+      if (!sent && previous[section] && !same(draft.value, previous[section], section)) {
+        current[section] = previous[section];
+        if (versioned && nextVersions[section] !== settings.versions[section]) nextReviews[section] = settings;
+      } else {
+        current[section] = fresh;
+        if (!sent || same(draft.value, sent, section)) draft.value = copy(fresh);
+        nextVersions[section] = settings.versions?.[section];
+        delete nextReviews[section];
+      }
+    }
+    baseline = current;
+    versions.value = versioned ? nextVersions : null;
+    reviews.value = nextReviews;
+    homeworkSettingsSnapshot.value = snapshot(baseline);
+  }
+
+  async function loadSchoolHomeworkSettings(force = false) {
     // Both panels already share this draft; re-entering a panel must not supersede its pending save.
-    if (saving.value) return;
+    if (saving.value || homeworkSettingsReady.value && force !== true) return;
     const schoolId = selectedSchoolId.value;
     const version = ++requestVersion;
     const current = () => version === requestVersion && schoolId === selectedSchoolId.value;
-    loadedSchoolId.value = "";
-    homeworkQuickInputSubjects.value = [];
     saving.value = false;
     if (!schoolId) {
+      homeworkQuickInputSubjects.value = [];
       resetHomeworkQuickDeadlines();
       resetHomeworkQuickInputs();
       homeworkSettingsSnapshot.value = homeworkSettingsValue();
@@ -70,15 +126,13 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
     loading.value = true;
     errorMessage.value = "";
     try {
-      const [settings, subjects] = await Promise.all([
-        classworksV2Api.schoolHomeworkSettings(schoolId),
-        classworksV2Api.subjects(schoolId),
-      ]);
+      const settings = await classworksV2Api.schoolHomeworkSettings(schoolId);
       if (!current()) return;
-      homeworkQuickDeadlines.value = sanitizeHomeworkQuickDeadlines(settings.quickDeadlines);
-      homeworkQuickInputs.value = sanitizeHomeworkQuickInputs(settings.quickInputs);
+      const subjects = settings.subjects ?? await classworksV2Api.subjects(schoolId);
+      if (!current()) return;
+      if (loadedSchoolId.value !== schoolId) baseline = {};
+      applyRead(settings);
       homeworkQuickInputSubjects.value = subjects;
-      homeworkSettingsSnapshot.value = homeworkSettingsValue();
       loadedSchoolId.value = schoolId;
     } catch (error) {
       if (current()) errorMessage.value = describeApiError(error, "加载作业快捷时间失败");
@@ -124,8 +178,17 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
     homeworkQuickInputs.value = DEFAULT_HOMEWORK_QUICK_INPUTS.map((item) => ({...item, subjectIds: []}));
   }
 
-  async function saveSchoolHomeworkSettings() {
-    if (homeworkSettingsBusy.value || !homeworkSettingsReady.value) return;
+  async function saveSchoolHomeworkSettings(section) {
+    if (homeworkSettingsBusy.value || !homeworkSettingsReady.value || pending.value) return;
+    if (!versions.value) {
+      errorMessage.value = "当前学校服务未提供配置版本，请先升级 KV 并重新打开此页。";
+      return;
+    }
+    if (!Object.hasOwn(sections, section) || reviews.value[section]) return;
+    if (same(sections[section].value, baseline[section], section)) {
+      successMessage.value = `${sectionName[section]}暂无需要保存的修改。`;
+      return;
+    }
     const valid = homeworkQuickDeadlines.value.length >= 1 && homeworkQuickDeadlines.value.length <= 8 &&
       homeworkQuickDeadlines.value.every((preset) => (
         preset.label.trim() && preset.label.trim().length <= 16 &&
@@ -134,7 +197,7 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
           : Number.isInteger(preset.dayOffset) && preset.dayOffset >= 0 && preset.dayOffset <= 14) &&
         /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(preset.time)
       ));
-    if (!valid) {
+    if (section === "quickDeadlines" && !valid) {
       errorMessage.value = "请填写1至8个有效快捷时间，名称不超过16字，并选择有效的相对日期或下周星期。";
       return;
     }
@@ -145,37 +208,96 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
       (item.insertMode === "NEW_LINE" || String(item.text || "").trim()) &&
       Array.isArray(item.subjectIds)
     ));
-    if (!quickInputsValid) {
+    if (section === "quickInputs" && !quickInputsValid) {
       errorMessage.value = "请检查快捷词：按钮名必填且不超过16字，普通快捷词必须填写插入内容。";
       return;
     }
+    const data = copy(sections[section].value);
+    const requestId = saveRequestId();
+    const body = {requestId, expectedVersions: {[section]: versions.value[section]}, [section]: data};
+    await submit(section, body, true);
+  }
+
+  async function submit(section, body, write) {
+    if (homeworkSettingsBusy.value) return;
     saving.value = true;
-    errorMessage.value = "";
-    successMessage.value = "";
+    canRetry.value = false;
+    errorMessage.value = successMessage.value = "";
     const schoolId = selectedSchoolId.value;
     const version = ++requestVersion;
     const current = () => version === requestVersion && schoolId === selectedSchoolId.value;
-    const submitted = homeworkSettingsValue();
     try {
-      const settings = await classworksV2Api.updateSchoolHomeworkSettings(schoolId, JSON.parse(submitted));
-      if (!current()) return;
-      const saved = {
-        quickDeadlines: sanitizeHomeworkQuickDeadlines(settings.quickDeadlines),
-        quickInputs: sanitizeHomeworkQuickInputs(settings.quickInputs),
-      };
-      const unchanged = homeworkSettingsValue() === submitted;
-      if (unchanged) {
-        homeworkQuickDeadlines.value = saved.quickDeadlines;
-        homeworkQuickInputs.value = saved.quickInputs;
+      if (write) {
+        try {
+          const receipt = await classworksV2Api.updateSchoolHomeworkSettings(schoolId, body);
+          if (current()) accept(receipt, receipt.settings);
+          return;
+        } catch (error) {
+          if (!current()) return;
+          const status = error?.response?.status;
+          if (status && status !== 408 && status !== 429 && status < 500) {
+            pending.value = null;
+            const details = error.response?.data?.details;
+            if (error.response?.data?.code === "HOMEWORK_SETTINGS_CONFLICT" && details?.current?.schoolId === schoolId) {
+              applyRead(details.current);
+              homeworkQuickInputSubjects.value = details.current.subjects ?? homeworkQuickInputSubjects.value;
+            }
+            errorMessage.value = describeApiError(error, "保存作业录入设置失败");
+            return;
+          }
+        }
       }
-      homeworkSettingsSnapshot.value = JSON.stringify(saved);
-      successMessage.value = unchanged ? "全校作业快捷时间和快捷词已保存；教师端和大屏刷新后生效。"
-        : "本次提交已保存；之后输入的修改仍未保存，请再次保存。";
+      pending.value = {section, body};
+      let receipt;
+      try { receipt = await classworksV2Api.schoolHomeworkSettingsReceipt(schoolId, body.requestId); }
+      catch (error) {
+        if (error?.response?.data?.code !== "HOMEWORK_SETTINGS_RECEIPT_NOT_FOUND") throw error;
+      }
+      if (!current()) return;
+      const latest = await classworksV2Api.schoolHomeworkSettings(schoolId);
+      if (!current()) return;
+      if (receipt) accept(receipt, latest);
+      else {
+        applyRead(latest);
+        canRetry.value = true;
+        errorMessage.value = "尚未找到本次保存的回执。当前配置以学校服务为准，可继续核对或重试原请求。";
+      }
     } catch (error) {
-      if (current()) errorMessage.value = describeApiError(error, "保存作业快捷时间失败");
+      if (current()) errorMessage.value = pending.value ? "保存结果仍待核对。请恢复连接后核对原请求。"
+        : describeApiError(error, "保存作业录入设置失败");
     } finally {
       if (current()) saving.value = false;
     }
+
+    function accept(receipt, latest) {
+      if (receipt?.requestId !== body.requestId || receipt.settings?.schoolId !== schoolId || latest?.schoolId !== schoolId)
+        throw new Error("学校服务未返回对应的保存回执");
+      const unchanged = same(sections[section].value, body[section], section);
+      applyRead(latest, body);
+      homeworkQuickInputSubjects.value = latest.subjects ?? homeworkQuickInputSubjects.value;
+      pending.value = null;
+      const changedSinceReceipt = latest.versions?.[section] !== receipt.settings.versions?.[section];
+      successMessage.value = changedSinceReceipt ? "已按原请求找到保存回执，界面已读取此后更新的服务器配置。"
+        : unchanged ? `${sectionName[section]}已保存；教师端和大屏刷新后生效。`
+          : "本次提交已保存；之后输入的修改仍未保存，请再次保存。";
+    }
+  }
+
+  function reviewHomeworkSettings(section) {
+    const reviewed = reviews.value[section];
+    if (!reviewed || !versions.value || homeworkSettingsBusy.value) return;
+    baseline = {...baseline, [section]: format[section](reviewed[section])};
+    versions.value = {...versions.value, [section]: reviewed.versions[section]};
+    const remaining = {...reviews.value};
+    delete remaining[section];
+    reviews.value = remaining;
+    homeworkSettingsSnapshot.value = snapshot(baseline);
+    errorMessage.value = "";
+  }
+
+  function checkHomeworkSettings(retry = false) {
+    const job = pending.value;
+    if (job && (!retry || canRetry.value)) return submit(job.section, job.body, retry);
   }
 
 
@@ -186,6 +308,10 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
     homeworkQuickInputs,
     homeworkQuickInputSubjects,
     homeworkSettingsSnapshot,
+    homeworkSettingsEditable: editable,
+    homeworkSettingsReviews: reviews,
+    homeworkSettingsPending: pending,
+    homeworkSettingsCanRetry: canRetry,
     quickDeadlineDayOptions,
     quickInputModeOptions,
     homeworkSettingsValue,
@@ -197,5 +323,7 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
     addHomeworkQuickInput,
     resetHomeworkQuickInputs,
     saveSchoolHomeworkSettings,
+    reviewHomeworkSettings,
+    checkHomeworkSettings,
   };
 }

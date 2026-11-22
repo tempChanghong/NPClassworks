@@ -30,6 +30,10 @@
       v-if="homeworkSettingsReady"
       class="px-5 pb-5"
     >
+      <AdminHomeworkSettingsStatus
+        :manager="manager"
+        section="quickDeadlines"
+      />
       <p class="text-body-2 text-medium-emphasis mb-4">
         全校班级大屏共用；支持按操作当天向后计算，也支持自动选择下一个指定星期。
       </p>
@@ -97,10 +101,11 @@
         <v-btn
           color="primary"
           :loading="homeworkSettingsBusy"
+          :disabled="!homeworkSettingsEditable || !!homeworkSettingsReviews.quickDeadlines || !!homeworkSettingsPending"
           prepend-icon="mdi-content-save-outline"
-          @click="saveSchoolHomeworkSettings"
+          @click="saveSchoolHomeworkSettings('quickDeadlines')"
         >
-          保存全校配置
+          保存截止时间
         </v-btn>
       </div>
     </v-card-text>
@@ -108,6 +113,8 @@
 </template>
 
 <script setup>
+import AdminHomeworkSettingsStatus from "./AdminHomeworkSettingsStatus.vue";
+
 const props = defineProps({manager: {type: Object, required: true}});
 
 // Share refs with the other panel and the page leave guard.
@@ -122,6 +129,9 @@ const {
   addHomeworkQuickDeadline,
   resetHomeworkQuickDeadlines,
   saveSchoolHomeworkSettings,
+  homeworkSettingsEditable,
+  homeworkSettingsReviews,
+  homeworkSettingsPending,
 } = props.manager;
 </script>
 

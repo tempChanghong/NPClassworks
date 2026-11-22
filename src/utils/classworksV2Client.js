@@ -989,6 +989,9 @@ export const classworksV2Api = {
   async updateSchoolHomeworkSettings(schoolId, input) {
     return unwrap(await client.put(`/api/v2/admin/schools/${schoolId}/homework-settings`, input));
   },
+  async schoolHomeworkSettingsReceipt(schoolId, requestId) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/homework-settings/receipts/${requestId}`));
+  },
   async createClassroomScreenAccount(schoolId, input) {
     return unwrap(await client.post(
       `/api/v2/admin/schools/${schoolId}/classroom-screen-accounts`,
