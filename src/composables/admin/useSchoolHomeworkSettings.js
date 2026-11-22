@@ -83,7 +83,7 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
     });
   }
 
-  function applyRead(settings, submitted = null) {
+  function applyRead(settings, submitted = null, confirmed = null) {
     const previous = baseline;
     const current = {};
     const nextVersions = {...versions.value};
@@ -92,12 +92,19 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
     for (const [section, draft] of Object.entries(sections)) {
       const fresh = format[section](settings[section]);
       const sent = submitted?.[section];
-      if (!sent && previous[section] && !same(draft.value, previous[section], section)) {
+      if (sent && !same(draft.value, sent, section)) {
+        // Later keystrokes were made against this user's confirmed save. A newer
+        // server version needs review before that draft can be written again.
+        current[section] = format[section](confirmed[section]);
+        nextVersions[section] = confirmed.versions[section];
+        if (settings.versions[section] !== nextVersions[section]) nextReviews[section] = settings;
+        else delete nextReviews[section];
+      } else if (!sent && previous[section] && !same(draft.value, previous[section], section)) {
         current[section] = previous[section];
         if (versioned && nextVersions[section] !== settings.versions[section]) nextReviews[section] = settings;
       } else {
         current[section] = fresh;
-        if (!sent || same(draft.value, sent, section)) draft.value = copy(fresh);
+        draft.value = copy(fresh);
         nextVersions[section] = settings.versions?.[section];
         delete nextReviews[section];
       }
@@ -270,14 +277,16 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
     }
 
     function accept(receipt, latest) {
-      if (receipt?.requestId !== body.requestId || receipt.settings?.schoolId !== schoolId || latest?.schoolId !== schoolId)
+      if (receipt?.requestId !== body.requestId || receipt.settings?.schoolId !== schoolId || latest?.schoolId !== schoolId ||
+          !Number.isInteger(receipt.settings.versions?.[section]) || !Number.isInteger(latest.versions?.[section]))
         throw new Error("学校服务未返回对应的保存回执");
       const unchanged = same(sections[section].value, body[section], section);
-      applyRead(latest, body);
+      applyRead(latest, body, receipt.settings);
       homeworkQuickInputSubjects.value = latest.subjects ?? homeworkQuickInputSubjects.value;
       pending.value = null;
       const changedSinceReceipt = latest.versions?.[section] !== receipt.settings.versions?.[section];
-      successMessage.value = changedSinceReceipt ? "已按原请求找到保存回执，界面已读取此后更新的服务器配置。"
+      successMessage.value = changedSinceReceipt && !unchanged ? "已找到本次保存回执。服务器此后又有修改，后来输入的草稿已保留，请先核对。"
+        : changedSinceReceipt ? "已按原请求找到保存回执，界面已读取此后更新的服务器配置。"
         : unchanged ? `${sectionName[section]}已保存；教师端和大屏刷新后生效。`
           : "本次提交已保存；之后输入的修改仍未保存，请再次保存。";
     }

@@ -198,6 +198,55 @@ test("a conflict requires reviewing the current version and keeps the other sect
   assert.equal(s.homeworkQuickDeadlines.value[0].label, "我的时间");
 });
 
+for (const editedAfterSave of [true, false]) test(`recovering a lost reply after another save ${editedAfterSave ? "requires review for later keystrokes" : "shows the latest value without later keystrokes"}`, async () => {
+  const {state: s, successMessage} = await openSettings();
+  const sent = deferred(), release = deferred();
+  const confirmed = savedSettings(), current = savedSettings();
+  confirmed.quickInputs[0].text = "A：本人已提交";
+  confirmed.versions.quickInputs = 1;
+  current.quickInputs[0].text = "C：另一管理员随后保存";
+  current.versions.quickInputs = 2;
+  s.homeworkQuickInputs.value[0].text = confirmed.quickInputs[0].text;
+  h.routes.set(`PUT ${path}`, async (req, reply) => {
+    assert.deepEqual(req.body.expectedVersions, {quickInputs: 0});
+    sent.resolve();
+    await release.promise;
+    h.routes.set(`GET ${path}/receipts/${req.body.requestId}`, (_req, receipt) =>
+      receipt({requestId: req.body.requestId, applied: ["quickInputs"], settings: confirmed}));
+    h.routes.set(`GET ${path}`, (_req, latest) => latest(current));
+    reply({message: "模拟成功响应丢失"}, 503);
+  });
+  const save = s.saveSchoolHomeworkSettings("quickInputs");
+  await sent.promise;
+  if (editedAfterSave) s.homeworkQuickInputs.value[0].text = "B：保存后继续编辑";
+  release.resolve();
+  await save;
+  if (editedAfterSave) {
+    assert.equal(s.homeworkQuickInputs.value[0].text, "B：保存后继续编辑");
+    assert.equal(JSON.parse(s.homeworkSettingsSnapshot.value).quickInputs[0].text, "A：本人已提交");
+    assert.equal(s.homeworkSettingsReviews.value.quickInputs.quickInputs[0].text, "C：另一管理员随后保存");
+    assert.match(successMessage.value, /请先核对/);
+    await s.saveSchoolHomeworkSettings("quickInputs");
+    assert.equal(h.requests.filter(req => req.method === "PUT").length, 1, "the unreconciled draft cannot overwrite C");
+    s.reviewHomeworkSettings("quickInputs");
+    h.routes.set(`PUT ${path}`, (req, reply) => {
+      assert.deepEqual(req.body.expectedVersions, {quickInputs: 2});
+      assert.equal(Object.hasOwn(req.body, "quickDeadlines"), false);
+      assert.equal(req.body.quickInputs[0].text, "B：保存后继续编辑");
+      reply({requestId: req.body.requestId, applied: ["quickInputs"], settings: {
+        ...current, quickInputs: req.body.quickInputs, versions: {...current.versions, quickInputs: 3},
+      }});
+    });
+    await s.saveSchoolHomeworkSettings("quickInputs");
+    assert.equal(h.requests.filter(req => req.method === "PUT").length, 2);
+    assert.equal(s.homeworkQuickInputs.value[0].text, "B：保存后继续编辑");
+  } else {
+    assert.deepEqual(s.homeworkSettingsReviews.value, {});
+    assert.equal(s.homeworkQuickInputs.value[0].text, "C：另一管理员随后保存");
+  }
+  assert.deepEqual(s.homeworkQuickDeadlines.value, savedSettings().quickDeadlines);
+});
+
 /**
  * 这段是 Console 预览控件要照抄的「同一套规则」：
  * 基准日按本地日期、同星期取下一周、其余取下一次出现；插入用编辑器当前选择区，换行不制造相邻空行。
