@@ -236,6 +236,7 @@ const actionNames = {
   LOCAL_ACCOUNT_PROVISIONED: "批量创建本地账号",
   WORKSPACE_MEMBERSHIP_CHANGED: "修改教学空间成员",
   HOMEWORK_SETTINGS_CHANGED: "修改作业设置",
+  SUBJECT_RULES_PREVIEW: "预览整班授课规则",
   SUBJECT_RULES_CHANGED: "修改授课规则",
   COURSE_GROUP_CREATED: "创建走班教学班",
   COURSE_GROUP_UPDATED: "修改走班教学班",

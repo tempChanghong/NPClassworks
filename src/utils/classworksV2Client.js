@@ -940,6 +940,21 @@ export const classworksV2Api = {
       input,
     ));
   },
+  async classSubjectRules(schoolId, administrativeClassId, termId) {
+    return unwrap(await client.get(
+      `/api/v2/admin/schools/${schoolId}/administrative-classes/${administrativeClassId}/subject-rules`, {params: {termId}},
+    ));
+  },
+  async previewClassSubjectRules(schoolId, administrativeClassId, input) {
+    return unwrap(await client.post(
+      `/api/v2/admin/schools/${schoolId}/administrative-classes/${administrativeClassId}/subject-rules/preview`, input,
+    ));
+  },
+  async classSubjectRuleReceipt(schoolId, administrativeClassId, requestId) {
+    return unwrap(await client.get(
+      `/api/v2/admin/schools/${schoolId}/administrative-classes/${administrativeClassId}/subject-rules/receipts/${requestId}`,
+    ));
+  },
   async createManagedCourseGroup(schoolId, input) {
     return unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/course-groups`, input));
   },

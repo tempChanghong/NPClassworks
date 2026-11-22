@@ -1,7 +1,6 @@
 import {computed, onScopeDispose, ref, watch} from "vue";
 import {useTimedUndo} from "@/composables/useTimedUndo";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client";
-import {buildSubjectRulePreset} from "@/utils/academicStructure";
 import {buildConflictComparison} from "@/utils/conflictComparison";
 
 // Called once per component setup so refs, watchers and undo cleanup retain their lifecycle.
@@ -33,10 +32,6 @@ export function useAcademicStructureManager(props) {
   const errorMessage = ref("");
   const successMessage = ref("");
   const selectedClassId = ref("");
-  const ruleModes = ref({});
-  const preset = ref("custom");
-  const presetFixedSubjectIds = ref([]);
-  const conflictingCourseGroups = ref([]);
   const courseGroupDialog = ref(false);
   const editingCourseGroupId = ref("");
   const courseGroupForm = ref(emptyCourseGroupForm());
@@ -82,28 +77,10 @@ export function useAcademicStructureManager(props) {
     {title: "其他科目", value: "OTHER"},
   ];
 
-  const deliveryModeOptions = [
-    {title: "随行政班", value: "ADMIN_CLASS"},
-    {title: "走班教学", value: "COURSE_GROUP"},
-    {title: "本班不开设", value: "NOT_OFFERED"},
-  ];
-  const presetOptions = [
-    {title: "仅必修随班，选科全部走班", value: "all-walking"},
-    {title: "单科定班", value: "single-fixed"},
-    {title: "三科完全定班", value: "triple-fixed"},
-    {title: "全部科目随行政班", value: "all-fixed"},
-    {title: "完全自定义", value: "custom"},
-  ];
-
   const administrativeClassOptions = computed(() => (structure.value?.administrativeClasses || []).map((item) => ({
     title: `${item.name} · ${item.code}`,
     value: item.id,
   })));
-  const selectedAdministrativeClass = computed(() => (structure.value?.administrativeClasses || [])
-    .find((item) => item.id === selectedClassId.value));
-  const electiveSubjectOptions = computed(() => (structure.value?.subjects || [])
-    .filter((subject) => subject.category !== "CORE")
-    .map((subject) => ({title: subject.name, value: subject.id})));
   const subjectOptions = computed(() => (structure.value?.subjects || []).map((subject) => ({
     title: `${subject.name} · ${subject.code}`,
     value: subject.id,
@@ -187,14 +164,6 @@ export function useAcademicStructureManager(props) {
       .find((item) => item.id === id)?.name || id).join("、");
   }
 
-  function subjectRuleSummary(modes = {}) {
-    return (structure.value?.subjects || []).map((subject) => {
-      const mode = modes[subject.id] || "NOT_OFFERED";
-      const label = deliveryModeOptions.find((item) => item.value === mode)?.title || mode;
-      return `${subject.name}：${label}`;
-    });
-  }
-
   function courseGroupSnapshot(group) {
     if (!group) return {};
     return {
@@ -217,16 +186,6 @@ export function useAcademicStructureManager(props) {
       isStudentSelectable: administrativeClass.isStudentSelectable,
       isActive: administrativeClass.isActive,
     };
-  }
-
-  function hydrateRules() {
-    const rules = new Map((selectedAdministrativeClass.value?.subjectRules || [])
-      .map((rule) => [rule.subjectId, rule.deliveryMode]));
-    ruleModes.value = Object.fromEntries((structure.value?.subjects || [])
-      .map((subject) => [subject.id, rules.get(subject.id) || "NOT_OFFERED"]));
-    preset.value = "custom";
-    presetFixedSubjectIds.value = [];
-    conflictingCourseGroups.value = [];
   }
 
   async function loadStructure() {
@@ -255,8 +214,6 @@ export function useAcademicStructureManager(props) {
       };
       if (!structure.value.administrativeClasses.some((item) => item.id === selectedClassId.value)) {
         selectedClassId.value = structure.value.administrativeClasses[0]?.id || "";
-      } else {
-        hydrateRules();
       }
     } catch (error) {
       if (!current()) return;
@@ -445,72 +402,6 @@ export function useAcademicStructureManager(props) {
         },
       })) {
         errorMessage.value = describeApiError(error, "保存学科失败");
-      }
-    } finally {
-      loading.value = false;
-    }
-  }
-
-  function applyPreset() {
-    try {
-      ruleModes.value = buildSubjectRulePreset(
-        structure.value?.subjects || [],
-        preset.value,
-        presetFixedSubjectIds.value,
-      );
-      errorMessage.value = "";
-    } catch (error) {
-      errorMessage.value = error.message;
-    }
-  }
-
-  async function saveSubjectRules(removeConflictingSources) {
-    if (!selectedClassId.value) return;
-    loading.value = true;
-    errorMessage.value = "";
-    conflictingCourseGroups.value = [];
-    try {
-      const subjectRules = (structure.value?.subjects || [])
-        .filter((subject) => ruleModes.value[subject.id] !== "NOT_OFFERED")
-        .map((subject) => ({
-          subjectId: subject.id,
-          deliveryMode: ruleModes.value[subject.id],
-          isCompulsory: ruleModes.value[subject.id] === "ADMIN_CLASS",
-        }));
-      await classworksV2Api.replaceAdministrativeClassSubjectRules(
-        props.schoolId,
-        selectedClassId.value,
-        {
-          subjectRules,
-          removeConflictingSources,
-          expectedUpdatedAt: selectedAdministrativeClass.value?.updatedAt,
-        },
-      );
-      successMessage.value = removeConflictingSources
-        ? "授课规则已保存，冲突的走班来源关系已解除。"
-        : "行政班授课规则已保存。";
-      await loadStructure();
-    } catch (error) {
-      if (error.response?.data?.code === "SUBJECT_RULE_SOURCE_CONFLICT") {
-        conflictingCourseGroups.value = error.response.data.details?.courseGroups || [];
-        errorMessage.value = "请确认是否解除冲突的走班来源关系。";
-      } else if (!await handleOrganizationConflict(error, {
-        title: `比较 ${selectedAdministrativeClass.value?.name || "行政班"} 授课规则`,
-        local: {rules: subjectRuleSummary(ruleModes.value)},
-        current: () => ({rules: subjectRuleSummary(Object.fromEntries(
-          (selectedAdministrativeClass.value?.subjectRules || []).map((rule) => [rule.subjectId, rule.deliveryMode]),
-        ))}),
-        fields: [{key: "rules", label: "授课规则", format: (value) => Array.isArray(value) ? value.join("；") : String(value)}],
-        restore: (draft) => {
-          ruleModes.value = Object.fromEntries((draft.rules || []).map((entry) => entry.split("：")).map(([name, mode]) => {
-            const subject = (structure.value?.subjects || []).find((item) => item.name === name);
-            const value = deliveryModeOptions.find((item) => item.title === mode)?.value || "NOT_OFFERED";
-            return [subject?.id, value];
-          }).filter(([id]) => id));
-          section.value = "classes";
-        },
-      })) {
-        errorMessage.value = describeApiError(error, "保存授课规则失败");
       }
     } finally {
       loading.value = false;
@@ -787,17 +678,15 @@ export function useAcademicStructureManager(props) {
     loadGeneration++; structure.value = null; schoolProfile.value = null;
     schoolForm.value = {name: "", teacherAuthMode: "LOCAL_PIN", allowOAuthTeacherLogin: false, sharedPassword: ""};
     schoolReview.value = null; schoolReceiptPending.value = null;
-    selectedClassId.value = ""; ruleModes.value = {}; loading.value = false;
+    selectedClassId.value = ""; loading.value = false;
     errorMessage.value = ""; successMessage.value = "";
     subjectDialog.value = false; gradeDialog.value = false; administrativeClassDialog.value = false;
     courseGroupDialog.value = false; batchClassDialog.value = false; conflictDialog.value = false;
     organizationConflict.value = null; cancelImpactChange(); clearUndo();
   }, {flush: "sync"});
   watch(() => [props.schoolId, props.termId], loadStructure, {immediate: true});
-  watch(selectedClassId, hydrateRules);
   watch(section, () => {
     errorMessage.value = "";
-    conflictingCourseGroups.value = [];
   });
 
   return {
@@ -817,10 +706,7 @@ export function useAcademicStructureManager(props) {
     errorMessage,
     successMessage,
     selectedClassId,
-    ruleModes,
-    preset,
-    presetFixedSubjectIds,
-    conflictingCourseGroups,
+    loadStructure,
     courseGroupDialog,
     editingCourseGroupId,
     courseGroupForm,
@@ -842,11 +728,7 @@ export function useAcademicStructureManager(props) {
     organizationConflictRows,
     teacherAuthModeOptions,
     subjectCategoryOptions,
-    deliveryModeOptions,
-    presetOptions,
     administrativeClassOptions,
-    selectedAdministrativeClass,
-    electiveSubjectOptions,
     subjectOptions,
     gradeOptions,
     courseGroupSourceOptions,
@@ -860,8 +742,6 @@ export function useAcademicStructureManager(props) {
     readSchoolProfileReceipt,
     openSubjectDialog,
     saveSubject,
-    applyPreset,
-    saveSubjectRules,
     openCourseGroupDialog,
     cancelImpactChange,
     confirmImpactChange,
