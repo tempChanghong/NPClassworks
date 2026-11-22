@@ -1053,6 +1053,15 @@ export const classworksV2Api = {
   async setTermStatus(termId, status) {
     return unwrap(await client.post(`/api/v2/admin/terms/${termId}/status`, {status}));
   },
+  async previewTermStatus(schoolId, termId, input) {
+    return unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/term-preparation/terms/${termId}/status-preview`, input));
+  },
+  async commitTermStatus(schoolId, termId, input) {
+    return unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/term-preparation/terms/${termId}/status`, input));
+  },
+  async termStatusReceipt(schoolId, requestId) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/term-preparation/status-receipts/${requestId}`));
+  },
   async cloneTerm(termId, input) {
     return unwrap(await client.post(`/api/v2/admin/terms/${termId}/clone`, input));
   },

@@ -1123,9 +1123,11 @@
                       启用前检查已通过。当前启用学期将归档，学生端将立即切换。
                     </template>
                     <template v-else>
-                      发现 {{ activationReadiness?.blockingDiagnostics?.length || 0 }} 个阻断项。建议先修复；确需切换时可勾选强制启用。
+                      发现 {{ activationReadiness?.blockingDiagnostics?.length || 0 }} 个教务阻断。
+                      {{ activationReadiness?.canForce ? '核对具体影响后，可明确选择强制启用。' : '请先处理阻断并重新检查。' }}
                     </template>
                   </v-alert>
+                  <p v-if="activationReadiness?.evidenceComplete === false" class="mt-2 text-error">大屏归属或原生授权依据不足，暂不能启用。</p>
                   <v-list
                     v-if="activationReadiness?.blockingDiagnostics?.length"
                     class="my-3"
@@ -1135,7 +1137,7 @@
                       v-for="(item, index) in activationReadiness.blockingDiagnostics"
                       :key="`${item.code}-${index}`"
                       prepend-icon="mdi-alert-circle"
-                      :subtitle="item.code"
+                      :subtitle="item.consequence || item.code"
                       :title="item.message"
                     />
                   </v-list>
@@ -1148,12 +1150,18 @@
                     v-model="activationRebindScreens"
                     color="primary"
                     label="按行政班代码迁移大屏绑定"
+                    :disabled="termBusy || Boolean(pendingTermStatus)"
+                    @update:model-value="refreshTermActivation"
                   />
+                  <div v-if="activationReadiness?.screens?.length" class="text-body-2 mb-2">
+                    <div v-for="row in activationReadiness.screens" :key="row.bindingId" class="mb-1">{{ webTermScreen(row) }}</div>
+                  </div>
                   <v-switch
-                    v-if="activationReadiness && !activationReadiness.ready"
+                    v-if="activationReadiness?.canForce && !activationReadiness.ready"
                     v-model="activationForce"
                     color="warning"
-                    label="我已了解风险，强制启用"
+                    label="我已核对阻断及迁屏选项，强制启用"
+                    :disabled="termBusy || Boolean(pendingTermStatus)"
                   />
                 </v-card-text>
                 <v-card-actions class="px-5 pb-5">
@@ -1166,11 +1174,11 @@
                   </v-btn>
                   <v-btn
                     color="success"
-                    :disabled="!activationReadiness?.ready && !activationForce"
+                    :disabled="!pendingTermStatus && (!activationReadiness || !activationReadiness.ready && (!activationReadiness.canForce || !activationForce))"
                     :loading="termBusy"
                     @click="activateTerm"
                   >
-                    确认切换学期
+                    {{ pendingTermStatus ? '核对并按原编号重试' : '确认切换学期' }}
                   </v-btn>
                 </v-card-actions>
               </v-card>
@@ -1190,7 +1198,7 @@
 </template>
 
 <script setup>
-import {computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch} from "vue";
+import {computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch} from "vue";
 import {registerAppReloadBlocker} from "@/utils/appReloadProtection";
 import {onBeforeRouteLeave, useRoute, useRouter} from "vue-router";
 import {screenAccountAccessAllowed} from "@/utils/screenTemporaryExit";
@@ -1366,6 +1374,9 @@ const termActivationDialog = ref(false);
 const activationReadiness = ref(null);
 const activationForce = ref(false);
 const activationRebindScreens = ref(true);
+const termStatusOperations = reactive(new Map());
+const pendingTermStatus = computed(() => termStatusOperations.get(selectedSchoolId.value));
+let termStatusScope = 0;
 
 const roleOptions = [
   {title: "教师", value: "TEACHER"},
@@ -1936,25 +1947,31 @@ function termStatusColor(status) {
 }
 
 async function changeTermStatus(term, status) {
-  const warning = status === "ACTIVE"
-    ? "启用该学期会自动归档当前启用学期，学生端将立即切换。"
-    : status === "ARCHIVED"
-      ? "归档后学生端不再显示该学期。"
-      : "转为草稿后学生端不再显示该学期。";
-  if (!await confirmAction({
-    title: `将学期设为${termStatusName(status)}？`,
-    message: `将“${term.name}”设为${termStatusName(status)}。`,
-    details: [warning],
-    confirmText: `设为${termStatusName(status)}`,
-    color: status === "ACTIVE" ? "success" : "warning",
-  })) return;
+  if (termBusy.value) return;
+  const school = selectedSchoolId.value;
+  const scope = termStatusScope;
+  const action = status === "ARCHIVED" ? "ARCHIVE" : "DRAFT";
   termBusy.value = true;
   try {
-    await classworksV2Api.setTermStatus(term.id, status);
+    const plan = await readWebTermPlan(school, term.id, action, false);
+    if (scope !== termStatusScope) return;
+    const details = plan ? [plan.nextActiveTerm ? `学生入口：${plan.nextActiveTerm.name}` : "学生暂无启用学期，整校迁出暂不可办。",
+      ...plan.screens.map(webTermScreen)] : ["学生端只显示启用学期。离开启用状态会使原生旧配对失效。"];
+    if (plan?.evidenceComplete === false) throw new Error("大屏归属或授权依据不足，请核对后重试。");
+    if (!await confirmAction({
+      title: `将学期设为${termStatusName(status)}？`,
+      message: `将“${term.name}”设为${termStatusName(status)}。`,
+      details,
+      confirmText: `设为${termStatusName(status)}`,
+      color: "warning",
+    }) || scope !== termStatusScope) return;
+    if (plan) await submitWebTermPlan(school, plan, false);
+    else await classworksV2Api.setTermStatus(term.id, status);
+    if (scope !== termStatusScope) return;
     successMessage.value = `学期已设为${termStatusName(status)}`;
     await bootstrap();
   } catch (error) {
-    errorMessage.value = describeApiError(error, "更新学期状态失败");
+    if (scope === termStatusScope) errorMessage.value = describeApiError(error, "更新学期状态失败");
   } finally {
     termBusy.value = false;
   }
@@ -2024,36 +2041,47 @@ async function cloneTerm() {
 }
 
 async function prepareTermActivation(term) {
+  if (termBusy.value) return;
+  const school = selectedSchoolId.value;
+  const scope = termStatusScope;
   termBusy.value = true;
   errorMessage.value = "";
   activationReadiness.value = null;
   activationForce.value = false;
   activationRebindScreens.value = true;
   try {
-    activationReadiness.value = await classworksV2Api.termTransitionReadiness(term.id);
+    const readiness = await webActivationReview(school, term.id, true);
+    if (scope !== termStatusScope) return;
+    activationReadiness.value = readiness;
     termActivationDialog.value = true;
   } catch (error) {
-    errorMessage.value = describeApiError(error, "学期启用检查失败");
+    if (scope === termStatusScope) errorMessage.value = describeApiError(error, "学期启用检查失败");
   } finally {
     termBusy.value = false;
   }
 }
 
 async function activateTerm() {
-  if (!activationReadiness.value?.term?.id) return;
+  const readiness = activationReadiness.value;
+  const school = selectedSchoolId.value;
+  const scope = termStatusScope;
+  if (termBusy.value || !readiness?.term?.id || readiness.schoolId !== school) return;
   termBusy.value = true;
   errorMessage.value = "";
   try {
-    const result = await classworksV2Api.activateTermTransition(activationReadiness.value.term.id, {
+    const result = readiness.proof ? await submitWebTermPlan(school, readiness, activationForce.value) :
+      await classworksV2Api.activateTermTransition(readiness.term.id, {
       force: activationForce.value,
       rebindScreens: activationRebindScreens.value,
-      expectedVersion: activationReadiness.value.activationVersion,
-      expectedProof: activationReadiness.value.activationProof,
+      expectedVersion: readiness.activationVersion,
+      expectedProof: readiness.activationProof,
     });
+    if (scope !== termStatusScope) return;
     successMessage.value = `已切换到${result.term.name}，迁移 ${result.reboundScreens} 台大屏。`;
     termActivationDialog.value = false;
     await bootstrap();
   } catch (error) {
+    if (scope !== termStatusScope) return;
     errorMessage.value = describeApiError(error, "启用学期失败");
     if (error.response?.data?.code === "TERM_ACTIVATION_CHANGED") {
       const changes = error.response.data.details?.changes;
@@ -2066,7 +2094,112 @@ async function activateTerm() {
   }
 }
 
+async function readWebTermPlan(school, termId, action, rebindScreens) {
+  try {
+    return await classworksV2Api.previewTermStatus(school, termId, {action, rebindScreens});
+  } catch (error) {
+    if (error.response?.status !== 404 || error.response?.data?.code === "TERM_NOT_FOUND") throw error;
+    return null;
+  }
+}
+
+function webTermScreen(row) {
+  const oldRoom = row.fromClass ? `${row.fromClass.termName} · ${row.fromClass.name}` : "原班待核对";
+  const newRoom = row.rebound && row.targetClass ? `迁入${row.targetClass.name}` : "保留原班";
+  const impact = row.nativeImpact === "VERIFY" ? "授权待核对" :
+    (row.archiveInvalidatesNative || row.nativeImpact === "REPAIR_REQUIRED") ? "旧原生配对失效，需现场重新配对" :
+      row.placementNeeded ? "无匹配班，待安排" : "";
+  return `${row.name}（${row.bindingId}） · ${oldRoom} · ${newRoom}${impact ? ` · ${impact}` : ""}`;
+}
+
+async function webActivationReview(school, termId, rebindScreens) {
+  const plan = await readWebTermPlan(school, termId, "ACTIVATE", rebindScreens);
+  if (plan) return {...plan, ready: plan.canApply && !plan.blockingDiagnostics.length,
+    mappedScreens: plan.screens.filter(row => row.rebound).length,
+    unmappedScreens: plan.screens.filter(row => row.placementNeeded)};
+  const legacy = await classworksV2Api.termTransitionReadiness(termId);
+  return {...legacy, schoolId: school};
+}
+
+async function refreshTermActivation() {
+  const prior = activationReadiness.value;
+  if (!prior || !termActivationDialog.value || termBusy.value || pendingTermStatus.value) return;
+  activationForce.value = false;
+  if (!prior.proof) return;
+  const school = selectedSchoolId.value;
+  const scope = termStatusScope;
+  termBusy.value = true;
+  try {
+    const value = await webActivationReview(school, prior.term.id, activationRebindScreens.value);
+    if (scope === termStatusScope) activationReadiness.value = value;
+  } catch (error) {
+    if (scope === termStatusScope) {
+      activationReadiness.value = null;
+      termActivationDialog.value = false;
+      errorMessage.value = describeApiError(error, "大屏选项未能重新核对");
+    }
+  } finally {
+    termBusy.value = false;
+  }
+}
+
+async function findWebTermReceipt(operation) {
+  try {
+    const result = await classworksV2Api.termStatusReceipt(operation.school, operation.body.requestId);
+    const receipt = result.receipt;
+    if (receipt?.requestId !== operation.body.requestId || receipt.term?.id !== operation.term ||
+        receipt.operation !== operation.body.action || receipt.rebindScreens !== operation.body.rebindScreens)
+      throw new Error("服务器返回的学期回执与本次操作不相符。");
+    if (termStatusOperations.get(operation.school)?.body.requestId === operation.body.requestId)
+      termStatusOperations.delete(operation.school);
+    return receipt;
+  } catch (error) {
+    if (error.response?.data?.code !== "TERM_STATUS_RECEIPT_NOT_FOUND") throw error;
+    return null;
+  }
+}
+
+async function submitWebTermPlan(school, plan, force) {
+  const scope = termStatusScope;
+  let operation = termStatusOperations.get(school);
+  if (operation) {
+    if (operation.school !== school || operation.term !== plan.term.id || operation.body.action !== plan.action)
+      throw new Error("有一笔未确认操作，请返回原学校、原学期，用原入口核对。");
+    const confirmed = await findWebTermReceipt(operation);
+    if (confirmed) return confirmed;
+  } else {
+    operation = {school, term: plan.term.id, body: {requestId: globalThis.crypto.randomUUID(),
+      proof: plan.proof, action: plan.action, rebindScreens: plan.rebindScreens, force}};
+    termStatusOperations.set(school, operation);
+  }
+  if (scope !== termStatusScope) throw new Error("学校已切换，请回原学校核对。");
+  let result;
+  try {
+    result = await classworksV2Api.commitTermStatus(school, operation.term, operation.body);
+  } catch (error) {
+    const status = error.response?.status;
+    if (!status || status === 408 || status >= 500) {
+      const confirmed = await findWebTermReceipt(operation);
+      if (confirmed) return confirmed;
+      throw new Error("暂未查到原编号回执。请用原入口再次核对。");
+    }
+    if (termStatusOperations.get(school)?.body.requestId === operation.body.requestId) termStatusOperations.delete(school);
+    throw error;
+  }
+  if (termStatusOperations.get(school)?.body.requestId === operation.body.requestId) termStatusOperations.delete(school);
+  if (result.state === "APPLIED") return result.receipt;
+  if (plan.action === "ACTIVATE" && scope === termStatusScope) {
+    termActivationDialog.value = false;
+    activationReadiness.value = null;
+  }
+  throw new Error(`本次零写入。${result.changes?.join(" ") || "请重新预览。"}`);
+}
+
 watch(selectedSchoolId, () => {
+  termStatusScope += 1;
+  activationReadiness.value = null;
+  termActivationDialog.value = false;
+  activationForce.value = false;
   const activeTerm = selectedSchoolTerms.value.find((term) => term.status === "ACTIVE");
   const preferredTerm = selectedSchoolTerms.value.find((term) => term.id === requestedTermId);
   selectedTermId.value = preferredTerm?.id || activeTerm?.id || termOptions.value[0]?.value || "";
@@ -2077,6 +2210,7 @@ watch(selectedSchoolId, () => {
   loadScreenAccounts();
   loadSchoolHomeworkSettings();
 });
+watch(signedIn, active => { if (!active) { termStatusScope += 1; termStatusOperations.clear(); } });
 watch(organizationText, () => {
   organizationReport.value = null;
 });

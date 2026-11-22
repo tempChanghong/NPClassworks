@@ -37,6 +37,9 @@
       </v-alert>
 
       <template v-if="readiness">
+        <v-alert v-if="readiness.hasActiveTerm === false" class="mb-4" type="warning" variant="tonal">
+          整校迁出需有一个启用学期。请先在学期管理核对。
+        </v-alert>
         <div class="migration-summary mb-5">
           <div>
             <span>学校</span>
@@ -191,7 +194,8 @@ const countItems = computed(() => {
     ] : []),
   ];
 });
-const canExport = computed(() => readiness.value?.role === "OWNER" && acknowledged.value && passphrase.value.length >= 12 && (
+const canExport = computed(() => readiness.value?.role === "OWNER" && readiness.value.hasActiveTerm !== false &&
+  acknowledged.value && passphrase.value.length >= 12 && (
   readiness.value?.reauthMethod === "PIN"
     ? Boolean(currentPin.value)
     : readiness.value?.reauthMethod === "OAUTH"
