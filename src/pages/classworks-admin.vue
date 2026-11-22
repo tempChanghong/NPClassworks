@@ -317,7 +317,16 @@
           </template>
         </v-window-item>
         <v-window-item value="organization">
-          <v-card class="rounded-xl">
+          <archived-organization-import
+            v-if="selectedTerm?.status === 'ARCHIVED'"
+            :key="`${selectedSchoolId}:${selectedTermId}`"
+            :school-id="selectedSchoolId"
+            :term-id="selectedTermId"
+          />
+          <v-card
+            v-else
+            class="rounded-xl"
+          >
             <v-card-title class="d-flex align-center flex-wrap ga-2 pa-5">
               高级组织批量导入
               <v-spacer />
@@ -1221,6 +1230,7 @@ import StaffResponsibilityManager from "@/components/admin/StaffResponsibilityMa
 import SchoolManagementOverview from "@/components/admin/SchoolManagementOverview.vue";
 import AuditLogViewer from "@/components/admin/AuditLogViewer.vue";
 import SchoolMigrationPanel from "@/components/admin/SchoolMigrationPanel.vue";
+import ArchivedOrganizationImport from "@/components/admin/ArchivedOrganizationImport.vue";
 import {useTimedUndo} from "@/composables/useTimedUndo";
 import {confirmAction} from "@/utils/actionDialog";
 import {
@@ -1412,6 +1422,7 @@ const selectedSchool = computed(() => managerMemberships.value.find(
 ));
 const selectedTeacherAuthMode = computed(() => selectedSchool.value?.school.teacherAuthMode || "LOCAL_PIN");
 const selectedSchoolTerms = computed(() => selectedSchool.value?.school.terms || []);
+const selectedTerm = computed(() => selectedSchoolTerms.value.find((term) => term.id === selectedTermId.value));
 const selectedTermName = computed(() => selectedSchoolTerms.value
   .find((term) => term.id === selectedTermId.value)?.name || "未选择学期");
 const {
@@ -1784,6 +1795,8 @@ function fillAssignmentExample() {
 }
 
 function importTeacherAssignments(payload, dryRun) {
+  if (selectedTerm.value?.status === "ARCHIVED")
+    throw new Error("请在 NPEduConsole 的「学期管理 → 批量更正 → 核对本年级教师访问」确认历史直接访问。");
   return selectedTeacherAuthMode.value === "OAUTH_EMAIL"
     ? classworksV2Api.importWorkspaceMemberships(payload, dryRun)
     : classworksV2Api.importLocalTeachers(payload, dryRun);

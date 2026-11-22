@@ -818,6 +818,22 @@ export const classworksV2Api = {
       params: {dryRun},
     }));
   },
+  async archivedOrganizationCatalog(schoolId, termId) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${encodeURIComponent(schoolId)}/organization-import`, {
+      params: {termId, archivedCorrection: true},
+    }));
+  },
+  async previewArchivedOrganization(schoolId, draft) {
+    return unwrap(await client.post(`/api/v2/admin/schools/${encodeURIComponent(schoolId)}/organization-import/preview`, draft));
+  },
+  async commitArchivedOrganization(schoolId, draft) {
+    return unwrap(await client.post(`/api/v2/admin/schools/${encodeURIComponent(schoolId)}/organization-import`, draft));
+  },
+  async archivedOrganizationReceipt(schoolId, requestId) {
+    return unwrap(await client.get(
+      `/api/v2/admin/schools/${encodeURIComponent(schoolId)}/organization-import/receipts/${encodeURIComponent(requestId)}`,
+    ));
+  },
   async workspaceMemberships(schoolId, termId) {
     return unwrap(await client.get(
       `/api/v2/admin/schools/${schoolId}/workspace-memberships`,
