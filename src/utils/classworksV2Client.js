@@ -902,6 +902,15 @@ export const classworksV2Api = {
       `/api/v2/admin/schools/${schoolId}/class-leaderships/${leadershipId}`,
     ));
   },
+  async staffResponsibilityPolicy(schoolId, termId) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/staff-responsibility-policy`, {params: {termId}}));
+  },
+  async previewStaffResponsibilityPolicy(schoolId, input) {
+    return unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/staff-responsibility-policy/preview`, input));
+  },
+  async staffResponsibilityPolicyReceipt(schoolId, requestId) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/staff-responsibility-policy/receipts/${requestId}`));
+  },
   async updateStaffResponsibilityPolicy(schoolId, input) {
     return unwrap(await client.put(
       `/api/v2/admin/schools/${schoolId}/staff-responsibility-policy`,

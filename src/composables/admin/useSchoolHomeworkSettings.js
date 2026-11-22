@@ -1,5 +1,6 @@
 import {computed, ref, watch} from "vue";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client";
+import {randomRequestId} from "@/utils/randomRequestId";
 import {
   DEFAULT_HOMEWORK_QUICK_DEADLINES,
   sanitizeHomeworkQuickDeadlines,
@@ -8,16 +9,6 @@ import {
   DEFAULT_HOMEWORK_QUICK_INPUTS,
   sanitizeHomeworkQuickInputs,
 } from "@/utils/homeworkQuickInputs";
-
-function saveRequestId() {
-  if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
-  // Legacy school deployments can serve the existing management page over a LAN origin.
-  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
-  bytes[6] = (bytes[6] & 15) | 64;
-  bytes[8] = (bytes[8] & 63) | 128;
-  const hex = Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
-  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join("-");
-}
 
 // Both panels share one page-owned instance, including the saved snapshot.
 export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, successMessage}) {
@@ -220,7 +211,7 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
       return;
     }
     const data = copy(sections[section].value);
-    const requestId = saveRequestId();
+    const requestId = randomRequestId();
     const body = {requestId, expectedVersions: {[section]: versions.value[section]}, [section]: data};
     await submit(section, body, true);
   }

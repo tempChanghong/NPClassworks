@@ -25,8 +25,10 @@
     <v-card-text class="pa-5 pt-3">
       <v-alert
         v-if="errorMessage"
+        ref="staffErrorAlert"
         class="mb-4"
         closable
+        tabindex="-1"
         type="error"
         variant="tonal"
         @click:close="errorMessage = ''"
@@ -44,7 +46,10 @@
         {{ successMessage }}
       </v-alert>
 
-      <v-row class="mb-2">
+      <v-row
+        v-if="!policyDenied"
+        class="mb-2"
+      >
         <v-col
           v-for="item in summaryItems"
           :key="item.label"
@@ -69,7 +74,10 @@
         </v-col>
       </v-row>
 
-      <div class="d-flex flex-wrap ga-2 mb-4">
+      <div
+        v-if="!policyDenied"
+        class="d-flex flex-wrap ga-2 mb-4"
+      >
         <v-btn
           color="primary"
           prepend-icon="mdi-account-tie-hat-outline"
@@ -103,6 +111,7 @@
       />
 
       <v-tabs
+        v-if="!policyDenied"
         v-model="section"
         class="section-tabs--desktop mb-4"
         color="primary"
@@ -131,6 +140,7 @@
         </v-tab>
       </v-tabs>
       <v-select
+        v-if="!policyDenied"
         v-model="section"
         class="section-tabs--mobile mb-4"
         density="comfortable"
@@ -144,6 +154,7 @@
       />
 
       <v-window
+        v-if="!policyDenied"
         v-model="section"
         :touch="false"
       >
@@ -456,43 +467,12 @@
         </v-window-item>
 
         <v-window-item value="policy">
-          <v-card
-            class="rounded-lg"
-            variant="tonal"
-          >
-            <v-card-text>
-              <v-switch
-                v-model="policyForm.gradeLeaderMustBeHomeroom"
-                color="primary"
-                label="年级组长必须同时担任本年级班主任"
-              />
-              <v-switch
-                v-model="policyForm.gradeLeaderMustTeach"
-                color="primary"
-                label="年级组长必须至少有一项本年级任课关系"
-              />
-              <v-switch
-                v-model="policyForm.homeroomMustTeach"
-                color="primary"
-                label="班主任必须至少有一项本年级任课关系"
-              />
-              <v-alert
-                class="mb-4"
-                type="info"
-                variant="tonal"
-              >
-                检查年级组长、班主任和任课关系的配置情况。
-              </v-alert>
-              <v-btn
-                color="primary"
-                :loading="saving"
-                prepend-icon="mdi-content-save-outline"
-                @click="savePolicy"
-              >
-                保存联动规则
-              </v-btn>
-            </v-card-text>
-          </v-card>
+          <SchoolStaffPolicyEditor
+            :school-id="props.schoolId"
+            :term-id="props.termId"
+            @changed="loadOverview({preserveMessages: true})"
+            @denied="clearRevokedScope"
+          />
         </v-window-item>
       </v-window>
     </v-card-text>
@@ -615,8 +595,9 @@
 </template>
 
 <script setup>
-import {computed, onMounted, onScopeDispose, ref, watch} from "vue";
+import {computed, nextTick, onMounted, onScopeDispose, ref, watch} from "vue";
 import AdminUndoSnackbar from "@/components/admin/AdminUndoSnackbar.vue";
+import SchoolStaffPolicyEditor from "@/components/admin/SchoolStaffPolicyEditor.vue";
 import {useTimedUndo} from "@/composables/useTimedUndo";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client";
 import {confirmAction} from "@/utils/actionDialog";
@@ -629,8 +610,10 @@ const props = defineProps({
 const loading = ref(false);
 const saving = ref(false);
 const errorMessage = ref("");
+const staffErrorAlert = ref(null);
 const successMessage = ref("");
 const overview = ref(null);
+const policyDenied = ref(false);
 const section = ref("organization");
 const sectionOptions = computed(() => [
   {title: "组织视角", value: "organization"},
@@ -650,8 +633,6 @@ const gradeDialog = ref(false);
 const classDialog = ref(false);
 const gradeForm = ref({accountId: "", gradeId: "", position: "PRIMARY"});
 const classForm = ref({accountId: "", administrativeClassId: "", position: "HEAD_TEACHER"});
-const policyForm = ref({gradeLeaderMustBeHomeroom: true, gradeLeaderMustTeach: true, homeroomMustTeach: true});
-let policySnapshot = JSON.stringify(policyForm.value);
 const {undoOffer, undoBusy, remainingSeconds, offerUndo, executeUndo, clearUndo} = useTimedUndo();
 let scopeVersion = 0, loadVersion = 0, disposed = false;
 const mutations = new Set();
@@ -933,18 +914,6 @@ async function undoLastRemoval() {
   }
 }
 
-async function savePolicy() {
-  const scope = operationScope(), input = {...policyForm.value};
-  const saved = await runMutation(
-    () => classworksV2Api.updateStaffResponsibilityPolicy(scope.schoolId, input),
-    "岗位联动规则已保存。",
-    scope,
-  );
-  if (saved && scope.current() && JSON.stringify(policyForm.value) !== policySnapshot) {
-    successMessage.value = "岗位联动规则已保存；之后输入的修改仍未保存。";
-  }
-}
-
 async function loadOverview(options = {}) {
   const scope = operationScope(), version = ++loadVersion;
   if (!scope.current()) return;
@@ -955,17 +924,11 @@ async function loadOverview(options = {}) {
   try {
     const result = await classworksV2Api.staffResponsibilities(scope.schoolId, scope.termId);
     if (!current()) return;
+    policyDenied.value = false;
     overview.value = result;
     if (permissionAccountId.value && !overview.value.people.some((person) => person.account.id === permissionAccountId.value)) {
       permissionAccountId.value = "";
     }
-    const policy = {
-      gradeLeaderMustBeHomeroom: overview.value.school.gradeLeaderMustBeHomeroom,
-      gradeLeaderMustTeach: overview.value.school.gradeLeaderMustTeach,
-      homeroomMustTeach: overview.value.school.homeroomMustTeach,
-    };
-    if (JSON.stringify(policyForm.value) === policySnapshot) policyForm.value = policy;
-    policySnapshot = JSON.stringify(policy);
   } catch (error) {
     if (current()) errorMessage.value = describeApiError(error, "读取人员职责失败");
   } finally {
@@ -973,15 +936,36 @@ async function loadOverview(options = {}) {
   }
 }
 
+function clearRevokedScope() {
+  const revokedScope = ++scopeVersion;
+  loadVersion++;
+  mutations.clear();
+  overview.value = null;
+  policyDenied.value = true;
+  loading.value = saving.value = false;
+  successMessage.value = "";
+  errorMessage.value = "当前账号已无法管理本校。请刷新学校权限或切换到仍有权限的学校。";
+  permissionAccountId.value = "";
+  gradeDialog.value = classDialog.value = false;
+  gradeForm.value = {accountId: "", gradeId: "", position: "PRIMARY"};
+  classForm.value = {accountId: "", administrativeClassId: "", position: "HEAD_TEACHER"};
+  clearUndo();
+  void nextTick(() => window.requestAnimationFrame(() => {
+    if (disposed || revokedScope !== scopeVersion) return;
+    const alert = staffErrorAlert.value?.$el;
+    alert?.focus({preventScroll: true});
+    alert?.scrollIntoView({block: "center", behavior: "instant"});
+  }));
+}
+
 watch(() => [props.schoolId, props.termId], () => {
   scopeVersion++; loadVersion++; mutations.clear();
   overview.value = null; loading.value = false; saving.value = false;
+  policyDenied.value = false;
   errorMessage.value = ""; successMessage.value = ""; permissionAccountId.value = "";
   gradeDialog.value = false; classDialog.value = false; clearUndo();
   gradeForm.value = {accountId: "", gradeId: "", position: "PRIMARY"};
   classForm.value = {accountId: "", administrativeClassId: "", position: "HEAD_TEACHER"};
-  policyForm.value = {gradeLeaderMustBeHomeroom: true, gradeLeaderMustTeach: true, homeroomMustTeach: true};
-  policySnapshot = JSON.stringify(policyForm.value);
   void loadOverview();
 }, {flush: "sync"});
 onMounted(loadOverview);
