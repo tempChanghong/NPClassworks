@@ -1,7 +1,7 @@
 <template>
   <section class="study-reports">
     <h3>自习记录</h3>
-    <p>按班级、日期和运行模式查看统计、摄像头捕获与退出记录。中断恢复的片段归在同一次安排下，缺样不记作安静。</p>
+    <p>本校所有者及管理员可按班级、日期和运行模式查看统计、照片及退出记录。中断恢复的片段归在同一次安排下，缺样不记作安静。</p>
     <v-alert
       type="info"
       variant="tonal"
@@ -227,14 +227,22 @@ function thresholdText(series, line) {
 }
 const reason=v=>({Noise:'连续超限',ExitIntent:'点击退出后台',ProcessRecovery:'异常恢复',Timeout:'管理验证超时',InvalidSecret:'管理口令未通过'}[v]||v);
 const query=()=>({termId:term.value,classId:classId.value,...(mode.value?{mode:mode.value}:{}),...(date.value?{date:date.value}:{})});
-function problem(e){if(e.code!=='ERR_CANCELED')error.value='请求未完成，请核对权限、服务器版本与班级范围后重试。';}
+function problem(e){
+  if(e.code==='ERR_CANCELED')return;
+  if([401,403].includes(e.response?.status)){
+    reset();
+    error.value='当前登录已失效或已无本校报告查看权限。请重新核对账号和学校。';
+    return;
+  }
+  error.value='请求未完成，请核对权限、服务器版本与班级范围后重试。';
+}
 watch(()=>[props.schoolId,props.termId],async()=>{
   reset();catalogController?.abort();classes.value=[];classId.value=null;term.value=null;
   const n=++catalogGeneration;catalogController=new AbortController();
   try{const r=await npepSeatingApi.catalog(props.schoolId,props.termId,{signal:catalogController.signal});if(n===catalogGeneration){classes.value=r.data.classes;term.value=r.data.termId;}}
   catch(e){if(n===catalogGeneration)problem(e);}
-},{immediate:true});
-watch([classId,mode,date],reset);
+},{immediate:true,flush:'sync'});
+watch([classId,mode,date],reset,{flush:'sync'});
 async function request(params){return npepAdminApi.studySessions(props.schoolId,{params,signal:controller.signal});}
 async function load(next=null){
   if(!classId.value||!term.value||busy.value)return;const n=generation;controller=new AbortController();busy.value=true;error.value='';selected.value=null;closePreview();

@@ -370,11 +370,17 @@ export function describeApiError(error, fallback = "请求失败") {
 // Web uses administrator or screen credentials, never native device secrets.
 // Short pairing codes are displayed transiently, never persisted here.
 async function npepAdminRequest(method, path, {body, signal, params, version = "0.1", requestId = globalThis.crypto.randomUUID()} = {}) {
-  const session = version === "0.14" || version === "0.15" ? accountSession() : null;
-  const response = await client.request({method, url: `/api/v2/npep${path}`, signal, params, timeout: 10000,
-    headers: {"X-NPEP-Version": version, ...(method === "get" || version === "0.14" || version === "0.15" ? {"X-Request-Id": requestId} : {})},
-    ...(body ? {data: {...body, requestId}} : {}),
-  });
+  const session = ["0.14", "0.15", "0.17"].includes(version) ? accountSession() : null;
+  let response;
+  try {
+    response = await client.request({method, url: `/api/v2/npep${path}`, signal, params, timeout: 10000,
+      headers: {"X-NPEP-Version": version, ...(method === "get" || version === "0.14" || version === "0.15" ? {"X-Request-Id": requestId} : {})},
+      ...(body ? {data: {...body, requestId}} : {}),
+    });
+  } catch (error) {
+    if (session && !isCurrentAccountSession(session)) throw staleAccountRequest();
+    throw error;
+  }
   if (session && !isCurrentAccountSession(session)) throw staleAccountRequest();
   const value = response.data;
   if (value?.protocolVersion !== version || value.requestId !== requestId || !Number.isFinite(Date.parse(value.serverTime)) || !value.data) {

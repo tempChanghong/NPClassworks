@@ -68,6 +68,35 @@ test('photo deletion carries one stable request ID in headers and JSON',async()=
   assert.equal((await h.api.npepStudyPhotosApi.remove('school',id)).data.state,'Deleted');
 });
 
+test('revoked permission clears both class lists and session detail including old preview URLs',async()=>{
+  catalog();
+  const id=randomUUID(), url='blob:old-study-preview';
+  const listPath='GET /api/v2/npep/schools/school/study-photos';
+  const sessionPath='GET /api/v2/npep/schools/school/study-sessions';
+  h.routes.set(listPath,(req,reply)=>reply(envelope(req,{items:[photo(id)],cursor:null}),200,true));
+  h.routes.set(sessionPath,(req,reply)=>reply(envelope(req,{items:[{groupId:'group'}],cursor:null},'0.17'),200,true));
+  const {state:photos}=await h.openComponent('/src/components/admin/NpepStudyPhotos.vue',{schoolId:'school',termId:'term'});
+  const {state:reports}=await h.openComponent('/src/components/admin/NpepStudyReports.vue',{schoolId:'school',termId:'term'});
+  await eventually(()=>assert.equal(photos.classes.value.length + reports.classes.value.length,4));
+  photos.classId.value=reports.classId.value='one';
+  await photos.load();
+  await reports.detail({groupId:'group'});
+  assert.equal(photos.items.value.length,1);
+  assert.equal(reports.selected.value.groupId,'group');
+  photos.preview.value={url};
+  reports.preview.value=url;
+  h.routes.set(listPath,(req,reply)=>reply({error:{code:'SCHOOL_ADMIN_REQUIRED'}},403,true));
+  h.routes.set(sessionPath,(req,reply)=>reply({error:{code:'SCHOOL_ADMIN_REQUIRED'}},403,true));
+  await photos.load();
+  await reports.detail({groupId:'group'});
+  assert.equal(photos.items.value.length,0);
+  assert.equal(photos.preview.value,null);
+  assert.equal(reports.selected.value,null);
+  assert.equal(reports.preview.value,null);
+  assert.match(photos.error.value,/无本校照片查看权限/);
+  assert.match(reports.error.value,/无本校报告查看权限/);
+});
+
 test('recovery records and manual photos have distinct wording, and manual reports cannot inherit scheduled provenance',async()=>{
   catalog();const {state:s}=await h.openComponent('/src/components/admin/NpepStudyPhotos.vue',{schoolId:'school',termId:'term'});
   assert.match(s.description({...photo(randomUUID()),sessionKind:'Manual'}),/手动自习/);
