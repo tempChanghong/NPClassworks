@@ -771,6 +771,7 @@
             :admin-memberships-status="adminMembershipsStatus"
             :admin-role-options="adminRoleOptions"
             :busy="accountBusy"
+            :can-manage-administrators="selectedSchool?.role === 'OWNER'"
             :has-manager-membership="Boolean(managerMemberships.length)"
             :has-recent-credentials="Boolean(recentCredentials.length)"
             :profile-id="profile?.id"

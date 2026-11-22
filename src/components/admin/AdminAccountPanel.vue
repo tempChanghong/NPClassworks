@@ -39,12 +39,13 @@
 
     <v-row>
       <v-col
+        v-if="canManageAdministrators"
         cols="12"
         lg="4"
       >
         <v-card class="rounded-xl">
           <v-card-title class="pa-5 pb-2">
-            创建第二管理员
+            新建管理账号
           </v-card-title>
           <v-card-text class="px-5 pb-5">
             <v-text-field
@@ -86,14 +87,14 @@
               type="info"
               variant="tonal"
             >
-              建议至少保留两个 OWNER/ADMIN，并将 PIN 分别交由不同负责人保管。
+              新账号须用个人 PIN 重新登录。学校管理权限包含查看全校自习照片。交接所有者可在 Console 的「账号与权限」办理。
             </v-alert>
           </v-card-text>
         </v-card>
       </v-col>
       <v-col
         cols="12"
-        lg="8"
+        :lg="canManageAdministrators ? 8 : 12"
       >
         <v-card class="rounded-xl">
           <v-card-title class="d-flex align-center pa-5">
@@ -143,7 +144,7 @@
                   </v-avatar>
                 </template>
                 <template #append>
-                  <div class="admin-row-actions admin-row-actions--desktop">
+                  <div v-if="canMaintain(account)" class="admin-row-actions admin-row-actions--desktop">
                     <v-btn
                       v-if="account.id !== profileId"
                       size="small"
@@ -180,7 +181,7 @@
                       注销权限
                     </v-btn>
                   </div>
-                  <v-menu v-if="account.id !== profileId || account.disabled">
+                  <v-menu v-if="canMaintain(account) && (account.id !== profileId || account.disabled)">
                     <template #activator="{props: menuProps}">
                       <v-btn
                         v-bind="menuProps"
@@ -215,7 +216,7 @@
                         v-if="account.id !== profileId"
                         class="text-error"
                         prepend-icon="mdi-account-remove-outline"
-                        title="注销全部权限"
+                        title="注销本校权限"
                         @click="$emit('deactivate', account)"
                       />
                     </v-list>
@@ -237,18 +238,23 @@
 </template>
 
 <script setup>
-defineProps({
+const props = defineProps({
   accounts: {type: Array, default: () => []},
   accountSummary: {type: Function, required: true},
   adminMembershipsStatus: {type: String, required: true},
   adminRoleOptions: {type: Array, default: () => []},
   busy: Boolean,
+  canManageAdministrators: Boolean,
   hasManagerMembership: Boolean,
   hasRecentCredentials: Boolean,
   profileId: {type: String, default: ""},
   schoolOptions: {type: Array, default: () => []},
   statusOptions: {type: Array, default: () => []},
 });
+
+function canMaintain(account) {
+  return props.canManageAdministrators || !["OWNER", "ADMIN"].includes(account.schoolRole);
+}
 
 defineEmits([
   "create-administrator", "deactivate", "download-credentials", "download-roster",

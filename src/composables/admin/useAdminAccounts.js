@@ -26,6 +26,7 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
   const newAdminName = ref("");
   const newAdminPin = ref("");
   const newAdminRole = ref("ADMIN");
+  watch(selectedSchoolId, () => { newAdminPin.value = ""; }, {flush: "sync"});
   const accountStatusOptions = [
     {title: "全部状态", value: "ALL"},
     {title: "正常使用", value: "ACTIVE"},
@@ -47,8 +48,8 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
       const matchesStatus = accountStatusFilter.value === "ALL" ||
         (accountStatusFilter.value === "ACTIVE" && !account.disabled) ||
         (accountStatusFilter.value === "DISABLED" && account.disabled) ||
-        (accountStatusFilter.value === "ADMIN" && Boolean(account.schoolRole)) ||
-        (accountStatusFilter.value === "TEACHER" && !account.schoolRole);
+        (accountStatusFilter.value === "ADMIN" && ["OWNER", "ADMIN"].includes(account.schoolRole)) ||
+        (accountStatusFilter.value === "TEACHER" && !["OWNER", "ADMIN"].includes(account.schoolRole));
       return matchesText && matchesStatus;
     });
   });
@@ -97,10 +98,17 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
         newAdminName.value = "";
         newAdminPin.value = "";
       }
-      successMessage.value = "第二管理员已创建；可用账号管理工具栏的下载按钮导出本次凭据。";
+      successMessage.value = "管理账号已创建。请交付本次凭据，由接任者重新登录。";
       await Promise.all([bootstrap(), loadLocalAccounts()]);
     } catch (error) {
-      if (scope.current()) errorMessage.value = describeApiError(error, "创建管理员失败");
+      if (scope.current()) {
+        errorMessage.value = describeApiError(error, "创建管理员失败");
+        if (error.response?.data?.code === "LOCAL_USERNAME_EXISTS") {
+          accountSearch.value = input.username.trim().toLowerCase();
+          accountStatusFilter.value = "ALL";
+          await loadLocalAccounts();
+        }
+      }
     } finally {
       accountCreating.value = false;
     }
@@ -172,16 +180,16 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
     const scope = operationScope();
     if (!scope.current()) return;
     if (!await confirmAction({
-      title: "注销账号全部权限？",
-      message: `将移除“${account.name || account.username}”在本校的管理和教学权限。`,
-      details: ["账号将停用", "发布历史会保留", "此操作无法从页面撤销"],
+      title: "注销本校权限？",
+      message: `将移除“${account.name || account.username}”的本校角色和直接教学空间关系。`,
+      details: ["本校本地登录将停用，结束现有会话", "任课、岗位职责、发布历史和审计记录保留"],
       confirmText: "注销权限",
       color: "error",
     }) || !scope.current()) return;
     try {
       await classworksV2Api.deactivateLocalAccount(scope.schoolId, account.id);
       if (!scope.current()) return;
-      successMessage.value = "账号已停用，学校与教学空间权限已移除。";
+      successMessage.value = "本地登录已停用，本校角色和直接教学空间关系已移除。";
       await Promise.all([bootstrap(), loadLocalAccounts(), loadRoster()]);
     } catch (error) {
       if (scope.current()) errorMessage.value = describeApiError(error, "注销账号权限失败");
