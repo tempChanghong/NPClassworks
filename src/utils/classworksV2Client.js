@@ -183,8 +183,9 @@ export async function verifyInstanceSetupLogin(input) {
   return unwrap(await client.post("/api/v2/setup/verify-login", input, {headers: setupHeaders()}));
 }
 
-export async function completeInstanceSetup() {
-  const result = unwrap(await client.post("/api/v2/setup/complete", {}, {headers: setupHeaders()}));
+export async function completeInstanceSetup(schoolId) {
+  const path = schoolId ? "/api/v2/setup/desktop-complete" : "/api/v2/setup/complete";
+  const result = unwrap(await client.post(path, schoolId ? {schoolId} : {}, {headers: setupHeaders()}));
   clearSetupToken();
   return result;
 }
@@ -194,21 +195,32 @@ export async function previewInstanceMigration(file, passphrase) {
     headers: {
       ...setupHeaders(),
       "Content-Type": "application/vnd.npclassworks.transfer+json",
-      "X-NPClassworks-Migration-Passphrase": passphrase,
+      ...migrationPassphraseHeaders(passphrase),
     },
     timeout: 180000,
   }));
 }
 
-export async function importInstanceMigration(file, passphrase) {
+export async function importInstanceMigration(file, passphrase, previewToken) {
   return unwrap(await client.post("/api/v2/setup/migration/import", file, {
     headers: {
       ...setupHeaders(),
       "Content-Type": "application/vnd.npclassworks.transfer+json",
-      "X-NPClassworks-Migration-Passphrase": passphrase,
+      ...migrationPassphraseHeaders(passphrase),
+      ...(previewToken ? {"X-NPClassworks-Migration-Preview": previewToken} : {}),
     },
     timeout: 180000,
   }));
+}
+
+function migrationPassphraseHeaders(passphrase) {
+  if (/^[\x20-\x7E]+$/.test(passphrase)) return {"X-NPClassworks-Migration-Passphrase": passphrase};
+  const bytes = new TextEncoder().encode(passphrase);
+  return {"X-NPClassworks-Migration-Passphrase-B64": btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")};
+}
+
+export async function readInstanceMigrationReceipt(migrationId) {
+  return unwrap(await client.get(`/api/v2/setup/migration/receipts/${encodeURIComponent(migrationId)}`, {headers: setupHeaders()}));
 }
 
 function screenHeaders(extra = {}) {
@@ -971,6 +983,15 @@ export const classworksV2Api = {
     return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/migration/readiness`, {
       timeout: 120000,
     }));
+  },
+  async beginSchoolMigrationReauthentication(schoolId, requestId) {
+    const started = unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/migration/reauth`, {requestId}));
+    if (!/^[A-Za-z0-9_-]{43}$/.test(started?.reauthId) || started.browserPath !== `accounts/oauth/migration/${started.reauthId}`)
+      throw new Error("服务器返回的迁移认证地址无效");
+    return {...started, uri: new URL(started.browserPath, `${baseUrl()}/`).href};
+  },
+  async schoolMigrationReauthenticationState(schoolId, reauthId) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/migration/reauth/${encodeURIComponent(reauthId)}`));
   },
   async exportSchoolMigration(schoolId, input) {
     try {

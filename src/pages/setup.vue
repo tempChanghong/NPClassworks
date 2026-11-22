@@ -974,7 +974,7 @@
 <script setup>
 import {computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref} from "vue";
 import {useRouter} from "vue-router";
-import {completeInstanceSetup, createInstanceSetupScreen, createInstanceSetupSession, describeApiError, getInstanceSetupContext, getInstanceSetupOrganizationTemplate, getInstanceSetupStaffConfigurationTemplate, getInstanceSetupStatus, importInstanceMigration, importInstanceSetupOrganization, importInstanceSetupStaffConfiguration, importInstanceSetupTeachers, initializeInstanceCore, previewInstanceMigration, verifyInstanceSetupLogin} from "@/utils/classworksV2Client";
+import {completeInstanceSetup, createInstanceSetupScreen, createInstanceSetupSession, describeApiError, getInstanceSetupContext, getInstanceSetupOrganizationTemplate, getInstanceSetupStaffConfigurationTemplate, getInstanceSetupStatus, importInstanceMigration, importInstanceSetupOrganization, importInstanceSetupStaffConfiguration, importInstanceSetupTeachers, initializeInstanceCore, loginWithSchoolAccount, previewInstanceMigration, readInstanceMigrationReceipt, verifyInstanceSetupLogin} from "@/utils/classworksV2Client";
 import {getServerUrl} from "@/utils/socketClient";
 import SetupCompletionPanel from "@/components/setup/SetupCompletionPanel.vue";
 
@@ -1259,7 +1259,14 @@ async function importMigration() {
   saving.value = true;
   errorMessage.value = "";
   try {
-    migrationResult.value = await importInstanceMigration(selectedMigrationFile.value, migrationPassphrase.value);
+    const preview = migrationPreview.value;
+    try {
+      migrationResult.value = await importInstanceMigration(selectedMigrationFile.value, migrationPassphrase.value, preview.previewToken);
+    } catch (error) {
+      const status = error.response?.status;
+      if (!preview.previewToken || (status && status !== 408 && status < 500)) throw error;
+      migrationResult.value = await readInstanceMigrationReceipt(preview.manifest.migrationId);
+    }
     migrationPassphrase.value = "";
     migrationFile.value = null;
     migrationPreview.value = null;
@@ -1437,14 +1444,21 @@ async function runLoginTest() {
   loginTest.message = "";
   loginTest.error = "";
   try {
-    const result = await verifyInstanceSetupLogin({
+    const credentials = {
       kind: loginTest.kind,
       schoolCode: setupContext.value?.school?.code || form.schoolCode,
       username: loginTest.username,
       password: loginTest.password,
-    });
+    };
+    const result = await verifyInstanceSetupLogin(credentials);
+    if (credentials.kind === "OWNER" && setupContext.value?.migrationId) {
+      await loginWithSchoolAccount(credentials);
+      loginTest.password = "";
+      loginTest.message = `${result.name || result.account} 已在目标服务器以学校所有者身份登录。`;
+    } else {
+      loginTest.message = `${result.name || result.account} 的${credentialTypes[loginTest.kind]}登录凭据验证通过；未签发登录令牌，也未绑定设备。`;
+    }
     verifiedKinds[loginTest.kind] = true;
-    loginTest.message = `${result.name || result.account} 的${credentialTypes[loginTest.kind]}登录凭据验证通过；未签发登录令牌，也未绑定设备。`;
   } catch (error) {
     verifiedKinds[loginTest.kind] = false;
     loginTest.error = describeApiError(error, "登录凭据验证失败");
@@ -1454,7 +1468,13 @@ async function runLoginTest() {
 }
 async function finishSetup() {
   saving.value = true; errorMessage.value = "";
-  try { status.value = await completeInstanceSetup(); clearCredentialMemory(); await router.replace("/classworks-admin"); } catch (error) { errorMessage.value = describeApiError(error, "无法完成初始化"); } finally { saving.value = false; }
+  try {
+    const restoredSchool = setupContext.value?.migrationId ? setupContext.value.school.id : undefined;
+    status.value = await completeInstanceSetup(restoredSchool);
+    clearCredentialMemory();
+    await router.replace("/classworks-admin");
+  } catch (error) { errorMessage.value = describeApiError(error, "无法完成初始化"); }
+  finally { saving.value = false; }
 }
 onMounted(loadStatus);
 onBeforeUnmount(clearCredentialMemory);

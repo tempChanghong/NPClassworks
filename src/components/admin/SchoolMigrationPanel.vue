@@ -58,6 +58,9 @@
           variant="tonal"
         >
           迁移后网页账号需要重新登录；大屏账号和 PIN 会保留，但设备令牌会失效，每台大屏需要重新登录绑定。OAuth 用户也需要重新授权。
+          <template v-if="readiness.retained">
+            {{ readiness.retained.photos }} 张在期自习照片、{{ readiness.retained.exitEvents }} 条退出记录留在源服务器。
+          </template>
         </v-alert>
 
         <div class="text-subtitle-1 font-weight-bold mb-3">
@@ -112,14 +115,12 @@
           type="password"
           variant="outlined"
         />
-        <v-text-field
-          v-else
-          v-model.trim="confirmationSchoolCode"
-          :hint="`请输入 ${readiness.school.code}`"
-          label="完整学校代码"
-          persistent-hint
-          variant="outlined"
-        />
+        <p v-else-if="readiness.reauthMethod === 'OAUTH'">
+          导出时会打开新的浏览器窗口，必须用同一身份提供方重新验证本校所有者。
+        </p>
+        <p v-else>
+          此提供方暂无法核实本次重新认证。普通登录仍可用，请联系运维或由本校有效的本地所有者办理。
+        </p>
 
         <v-checkbox
           v-model="acknowledged"
@@ -158,7 +159,7 @@
 </template>
 
 <script setup>
-import {computed, onMounted, ref, watch} from "vue";
+import {computed, onBeforeUnmount, onMounted, ref, watch} from "vue";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client";
 
 const props = defineProps({schoolId: {type: String, required: true}});
@@ -170,8 +171,10 @@ const downloaded = ref(false);
 const passphrase = ref("");
 const showPassphrase = ref(false);
 const currentPin = ref("");
-const confirmationSchoolCode = ref("");
 const acknowledged = ref(false);
+let generation = 0;
+let disposed = false;
+const isCurrent = (scope, schoolId) => !disposed && generation === scope && props.schoolId === schoolId;
 
 const countItems = computed(() => {
   const counts = readiness.value?.counts || {};
@@ -182,12 +185,16 @@ const countItems = computed(() => {
     {label: "作业与通知", value: counts.publications || 0},
     {label: "历史版本", value: counts.revisions || 0},
     {label: "审计记录", value: counts.auditLogs || 0},
+    ...(readiness.value?.formatVersion === 2 ? [
+      {label: "自习策略", value: counts.studySettings},
+      {label: "座位表版本", value: counts.seatVersions},
+    ] : []),
   ];
 });
 const canExport = computed(() => readiness.value?.role === "OWNER" && acknowledged.value && passphrase.value.length >= 12 && (
   readiness.value?.reauthMethod === "PIN"
     ? Boolean(currentPin.value)
-    : confirmationSchoolCode.value.toUpperCase() === readiness.value?.school?.code?.toUpperCase()
+    : readiness.value?.reauthMethod === "OAUTH"
 ));
 
 function generatePassphrase() {
@@ -201,52 +208,82 @@ async function copyPassphrase() {
 }
 async function loadReadiness() {
   if (!props.schoolId) return;
+  const scope = generation, school = props.schoolId;
   loading.value = true;
   errorMessage.value = "";
   try {
-    readiness.value = await classworksV2Api.schoolMigrationReadiness(props.schoolId);
+    const current = await classworksV2Api.schoolMigrationReadiness(school);
+    if (isCurrent(scope, school)) readiness.value = current;
   } catch (error) {
+    if (!isCurrent(scope, school)) return;
     readiness.value = null;
     errorMessage.value = describeApiError(error, "无法读取迁移数据统计");
   } finally {
-    loading.value = false;
+    if (isCurrent(scope, school)) loading.value = false;
   }
 }
 async function exportPackage() {
+  if (!canExport.value || exporting.value) return;
+  const scope = generation, school = props.schoolId, useBrowser = readiness.value.reauthMethod === "OAUTH";
+  const browser = useBrowser ? window.open("about:blank", "_blank") : null;
+  if (browser) browser.opener = null;
+  if (useBrowser && !browser) { errorMessage.value = "请允许打开认证窗口后重试。"; return; }
   exporting.value = true;
   errorMessage.value = "";
   downloaded.value = false;
+  const requestId = crypto.randomUUID(), password = passphrase.value, pin = currentPin.value;
+  passphrase.value = "";
+  currentPin.value = "";
+  showPassphrase.value = false;
   try {
-    const result = await classworksV2Api.exportSchoolMigration(props.schoolId, {
-      passphrase: passphrase.value,
-      currentPin: currentPin.value,
-      confirmationSchoolCode: confirmationSchoolCode.value,
+    let reauthId;
+    if (useBrowser) {
+      const started = await classworksV2Api.beginSchoolMigrationReauthentication(school, requestId);
+      if (!isCurrent(scope, school)) return;
+      browser.location.replace(started.uri);
+      const until = Date.now() + started.expiresIn * 1000;
+      while (isCurrent(scope, school) && Date.now() < until) {
+        const status = await classworksV2Api.schoolMigrationReauthenticationState(school, started.reauthId);
+        if (status.state === "VERIFIED") { reauthId = started.reauthId; break; }
+        if (!["PENDING", "AUTHENTICATING", "VERIFYING"].includes(status.state)) break;
+        await new Promise(resolve => setTimeout(resolve, 1800));
+      }
+      if (!isCurrent(scope, school)) return;
+      if (!reauthId) throw new Error("尚未核实同一所有者的本次重新认证，请重试。");
+    }
+    const result = await classworksV2Api.exportSchoolMigration(school, {
+      passphrase: password,
+      ...(useBrowser ? {requestId, reauthId} : {currentPin: pin}),
     });
+    if (!isCurrent(scope, school)) return;
     const url = URL.createObjectURL(result.blob);
     const link = document.createElement("a");
     link.href = url;
     link.download = result.filename;
     link.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    currentPin.value = "";
-    confirmationSchoolCode.value = "";
     downloaded.value = true;
   } catch (error) {
-    errorMessage.value = describeApiError(error, "迁移包生成失败");
+    if (isCurrent(scope, school)) errorMessage.value = describeApiError(error, error.message || "迁移包生成失败");
   } finally {
-    exporting.value = false;
+    browser?.close();
+    if (isCurrent(scope, school)) exporting.value = false;
   }
 }
 
 watch(() => props.schoolId, () => {
+  generation++;
   readiness.value = null;
   downloaded.value = false;
   acknowledged.value = false;
   currentPin.value = "";
-  confirmationSchoolCode.value = "";
+  passphrase.value = "";
+  showPassphrase.value = false;
+  exporting.value = false;
   void loadReadiness();
 });
 onMounted(loadReadiness);
+onBeforeUnmount(() => { disposed = true; });
 </script>
 
 <style scoped>
