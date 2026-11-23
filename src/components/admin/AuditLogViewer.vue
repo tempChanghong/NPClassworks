@@ -15,7 +15,6 @@
         label="操作来源"
         style="max-width: 180px"
         variant="outlined"
-        @update:model-value="load(true)"
       />
       <v-btn
         :loading="loading"
@@ -35,7 +34,6 @@
           item-value="value"
           label="操作类型"
           variant="outlined"
-          @update:model-value="load(true)"
         />
         <v-select
           v-model="resultFilter"
@@ -45,7 +43,6 @@
           item-value="value"
           label="执行结果"
           variant="outlined"
-          @update:model-value="load(true)"
         />
         <v-text-field
           v-model="fromDate"
@@ -53,7 +50,6 @@
           label="开始日期"
           type="date"
           variant="outlined"
-          @update:model-value="load(true)"
         />
         <v-text-field
           v-model="toDate"
@@ -61,7 +57,6 @@
           label="结束日期"
           type="date"
           variant="outlined"
-          @update:model-value="load(true)"
         />
       </div>
       <v-alert
@@ -118,7 +113,7 @@
         </template>
       </v-list>
       <v-empty-state
-        v-if="!items.length && !loading"
+        v-if="!items.length && !loading && !error"
         icon="mdi-text-box-outline"
         text="暂无审计记录"
       />
@@ -161,6 +156,7 @@
           {{ selectedItem.summary || actionName(selectedItem.action) }}
         </v-alert>
         <dl class="audit-details-grid">
+          <dt>记录编号</dt><dd>{{ selectedItem.id }}</dd>
           <dt>操作者</dt><dd>{{ actorName(selectedItem) }}</dd>
           <dt>时间</dt><dd>{{ new Date(selectedItem.createdAt).toLocaleString('zh-CN') }}</dd>
           <dt>操作</dt><dd>{{ actionName(selectedItem.action) }}</dd>
@@ -181,7 +177,7 @@
 </template>
 
 <script setup>
-import {computed, ref, watch} from "vue";
+import {computed, onUnmounted, ref, watch} from "vue";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client.js";
 
 const props = defineProps({schoolId: {type: String, required: true}});
@@ -196,6 +192,11 @@ const loading = ref(false);
 const error = ref("");
 const detailsDialog = ref(false);
 const selectedItem = ref(null);
+let request;
+onUnmounted(() => {
+  request?.abort();
+  request = null;
+});
 const actorOptions = [
   {title: "全部来源", value: ""},
   {title: "管理员与教师", value: "ACCOUNT"},
@@ -235,6 +236,7 @@ const actionNames = {
   LOCAL_ACCOUNT_CHANGED: "修改本地账号",
   LOCAL_ACCOUNT_PROVISIONED: "批量创建本地账号",
   WORKSPACE_MEMBERSHIP_CHANGED: "修改教学空间成员",
+  ARCHIVED_WORKSPACE_INVITATION_REVOKED: "撤回归档教学空间邀请",
   HOMEWORK_SETTINGS_CHANGED: "修改作业设置",
   SUBJECT_RULES_PREVIEW: "预览整班授课规则",
   SUBJECT_RULES_CHANGED: "修改授课规则",
@@ -293,36 +295,61 @@ function formatMetadata(metadata) {
   return JSON.stringify(metadata, null, 2);
 }
 
-function localDateBoundary(value, endOfDay = false) {
+function localDateBoundary(value, nextDay = false) {
   if (!value) return undefined;
-  const suffix = endOfDay ? "T23:59:59.999" : "T00:00:00.000";
-  return new Date(`${value}${suffix}`).toISOString();
+  const day = new Date(`${value}T00:00:00.000`);
+  if (nextDay) day.setDate(day.getDate() + 1);
+  return day;
+}
+
+function clearResults() {
+  items.value = [];
+  nextCursor.value = null;
+  detailsDialog.value = false;
+  selectedItem.value = null;
 }
 
 async function load(reset) {
-  if (!props.schoolId || loading.value) return;
-  loading.value = true;
+  if (!reset && (loading.value || !nextCursor.value)) return;
+  request?.abort();
+  if (reset) clearResults();
   error.value = "";
+  if (!props.schoolId) {
+    request = null;
+    loading.value = false;
+    return;
+  }
+  const call = new globalThis.AbortController();
+  request = call;
+  loading.value = true;
   try {
+    const before = localDateBoundary(toDate.value, true);
     const response = await classworksV2Api.auditLogs(props.schoolId, {
       actorType: actorType.value || undefined,
       action: action.value || undefined,
       success: resultFilter.value === "ALL" ? undefined : resultFilter.value === "SUCCESS",
-      from: localDateBoundary(fromDate.value),
-      to: localDateBoundary(toDate.value, true),
+      from: localDateBoundary(fromDate.value)?.toISOString(),
+      before: before?.toISOString(),
+      to: before ? new Date(before.getTime() - 1).toISOString() : undefined,
       cursor: reset ? undefined : nextCursor.value,
       limit: 50,
-    });
+    }, call.signal);
+    if (request !== call) return;
     items.value = reset ? response.items : [...items.value, ...response.items];
     nextCursor.value = response.nextCursor;
   } catch (requestError) {
+    if (request !== call) return;
+    if ([401, 403].includes(requestError?.response?.status)) clearResults();
     error.value = describeApiError(requestError, "读取审计记录失败");
   } finally {
-    loading.value = false;
+    if (request === call) {
+      request = null;
+      loading.value = false;
+    }
   }
 }
 
-watch(() => props.schoolId, () => load(true), {immediate: true});
+watch([() => props.schoolId, actorType, action, resultFilter, fromDate, toDate], () => load(true), {immediate: true});
 </script>
 
 <style scoped>

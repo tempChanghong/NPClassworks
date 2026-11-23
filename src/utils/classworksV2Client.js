@@ -1016,8 +1016,8 @@ export const classworksV2Api = {
       {type, payload},
     ));
   },
-  async auditLogs(schoolId, params = {}) {
-    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/audit-logs`, {params}));
+  async auditLogs(schoolId, params = {}, signal) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/audit-logs`, {params, signal}));
   },
   async schoolMigrationReadiness(schoolId) {
     return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/migration/readiness`, {
