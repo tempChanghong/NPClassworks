@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>学校网页连接检查 · NPClassworks</title>
+  <link rel="stylesheet" href="/src/styles/connection-check.css">
+</head>
+<body>
+  <main>
+    <h1>学校网页连接检查</h1>
+    <dl>
+      <dt>师生网页地址</dt><dd id="school-address"></dd>
+      <dt>此网页使用的 KV 地址</dt><dd id="api-address"></dd>
+      <dt id="expected-label" hidden>Console 所选 KV 地址</dt><dd id="expected-address" hidden></dd>
+    </dl>
+    <p id="comparison" hidden></p>
+    <section aria-live="polite" aria-atomic="true">
+      <h2>学校服务</h2><p id="http-status">等待检查</p>
+      <h2>实时连接</h2><p id="socket-status">等待检查</p>
+    </section>
+    <button id="retry" type="button">重新检查</button>
+    <noscript>请启用 JavaScript 以从这个浏览器检查学校服务。</noscript>
+  </main>
+  <script type="module" src="/src/connection-check.js"></script>
+</body>
+</html>

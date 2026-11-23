@@ -9,7 +9,7 @@ COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 
 COPY . .
-ARG VITE_DEFAULT_KV_SERVER=https://api.newfires.top
+ARG VITE_DEFAULT_KV_SERVER=
 ARG VITE_ENABLE_ANALYTICS=false
 ARG VITE_SITE_ORIGIN
 ENV VITE_DEFAULT_KV_SERVER=$VITE_DEFAULT_KV_SERVER

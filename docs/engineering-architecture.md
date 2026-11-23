@@ -380,7 +380,7 @@ Socket 连接状态、大屏 HTTP 心跳和业务上传状态分别记录，并�
 
 前端关注 `VITE_SERVER_URL`、`VITE_DEFAULT_KV_SERVER`、`VITE_ENABLE_ANALYTICS`；后端关注 `DATABASE_URL`、外部/前端地址、允许来源、代理信任、JWT/刷新令牌密钥、初始化密钥、监控令牌及可选 OAuth 配置。
 
-当前有一个值得优先处理的默认值差异：前端 `.env.example` 描述“后端地址留空则同源”，客户端代码也支持该行为；但前端 Dockerfile 和后端两套生产 Compose 的前端 build arg 默认会回落到 `https://api.newfires.top`。因此，**Compose 中留空不等于一定访问本机后端**。按现有配置自托管时应显式提供实际后端 HTTPS 根地址；统一这些默认值可减少联调和部署误连。
+前端生产构建、Dockerfile 和两套 Compose 的 KV 地址留空时均使用打开网页的来源。分离部署须在构建时设置实际 API 地址。Console 读取网页根目录的 `/.well-known/npclassworks-deployment.json` 核对当前构建使用的地址。管理员在师生网站打开 `/connection-check.html` 可以用浏览器分别检查安装状态接口和实时连接。
 
 行为分析只有 `VITE_ENABLE_ANALYTICS=true` 的构建才会包含对应第三方 SDK 分支，默认关闭；本机设备 ID 由浏览器随机生成并持久化。Sentry 文件和依赖存在，但 `main.js` 中初始化调用目前被注释，不能把它计为已启用的前端集中错误上报。
 
