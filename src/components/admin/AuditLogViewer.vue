@@ -364,7 +364,7 @@ watch([() => props.schoolId, actorType, action, resultFilter, fromDate, toDate],
   grid-template-columns: max-content minmax(0, 1fr);
   margin: 0;
 }
-.audit-details-grid dt { color: rgb(var(--v-theme-on-surface-variant)); }
+.audit-details-grid dt { color: rgba(var(--v-theme-on-surface), 0.75); }
 .audit-details-grid dd { margin: 0; overflow-wrap: anywhere; }
 .audit-metadata {
   background: rgba(var(--v-theme-surface-variant), 0.45);
