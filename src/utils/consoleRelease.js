@@ -1,0 +1,120 @@
+const directory = '/downloads/npeduconsole/';
+const manifestPath = directory + 'console-release.json';
+const requestOptions = {mode: 'same-origin', redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer'};
+
+export function setupAddresses(site, backend) {
+  function normalize(value) {
+    const url = new URL(value);
+    const loopback = url.hostname === 'localhost' || url.hostname === '[::1]' || /^127\./.test(url.hostname) && /^[\d.]+$/.test(url.hostname);
+    if (url.protocol !== 'https:' && !(loopback && url.protocol === 'http:') || url.username || url.password || url.search || url.hash) throw Error();
+    return url.href.replace(/\/+$/, '');
+  }
+  try {
+    const website = normalize(site), api = normalize(backend);
+    return {website, api, separate: website !== api};
+  } catch {
+    return null;
+  }
+}
+
+export function parseConsoleRelease(value) {
+  if (value?.schemaVersion !== 1 || value.platform !== 'win-x64' ||
+    typeof value.version !== 'string' || !/^[0-9][A-Za-z0-9.+-]{0,63}$/.test(value.version) ||
+    value.fileName !== `NPEduConsole-${value.version}-win-x64.zip` ||
+    !Number.isSafeInteger(value.sizeBytes) || value.sizeBytes < 1 || value.sizeBytes > 256 * 1024 * 1024 ||
+    typeof value.sha256 !== 'string' || !/^[a-f\d]{64}$/i.test(value.sha256)) return null;
+  return {version: value.version, fileName: value.fileName, sizeBytes: value.sizeBytes,
+    sha256: value.sha256.toLowerCase(), path: directory + value.fileName};
+}
+
+async function readLimited(response, maxBytes) {
+  const reader = response.body.getReader(), chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel();
+        throw Error('文件大小与发行信息不符。');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return new Blob(chunks);
+}
+
+// Link the page lifetime to a bounded request on browsers that predate AbortSignal.any.
+export async function withRequestTimeout(signal, milliseconds, action) {
+  const controller = new globalThis.AbortController();
+  const abort = () => controller.abort();
+  if (signal.aborted) abort();
+  else signal.addEventListener('abort', abort, {once: true});
+  const timer = globalThis.setTimeout(abort, milliseconds);
+  try {
+    return await action(controller.signal);
+  } finally {
+    globalThis.clearTimeout(timer);
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+function isZipResponse(response, release) {
+  const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+  const length = response.headers.get('Content-Length');
+  return response.status === 200 && ['application/zip', 'application/octet-stream', 'application/x-zip-compressed'].includes(type) &&
+    (length === null || response.headers.has('Content-Encoding') || Number(length) === release.sizeBytes);
+}
+
+// Earlier frontends may have no declaration. A published declaration identifies the API for this site.
+export async function checkSetupDeployment(addresses, signal) {
+  if (!addresses) throw Error('网页或 KV 地址无效，请联系部署人员核对。');
+  return withRequestTimeout(signal, 4500, deadline => readSetupDeclaration(addresses, deadline));
+}
+
+async function readSetupDeclaration(addresses, signal) {
+  const response = await fetch('/.well-known/npclassworks-deployment.json', {...requestOptions, signal});
+  if ([401, 403, 404, 410].includes(response.status) || response.ok &&
+    response.headers.get('Content-Type')?.toLowerCase().startsWith('text/html')) return false;
+  if (!response.ok) throw Error('暂时无法核对网页部署地址，请重试。');
+  let declared;
+  try {
+    const info = JSON.parse(await (await readLimited(response, 16384)).text());
+    if (info?.schemaVersion === 1 && (typeof info.apiBaseUrl === 'string' || info.apiBaseUrl === null)) {
+      declared = setupAddresses(addresses.website, info.apiBaseUrl ?? addresses.website)?.api;
+    }
+  } catch { /* Display a public configuration error, independently of the response body. */ }
+  if (!declared) throw Error('学校网页的部署声明无效，请联系部署人员核对。');
+  if (declared !== addresses.api) throw Error(`此网页版本使用 ${addresses.api}，本站当前声明 ${declared}。请更新或刷新网页后重开首次配置。`);
+  return true;
+}
+
+export async function getConsoleRelease(signal) {
+  try {
+    return await withRequestTimeout(signal, 3500, async deadline => {
+      const options = {...requestOptions, signal: deadline};
+      const response = await fetch(manifestPath, options);
+      if (response.status !== 200 || response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return null;
+      const release = parseConsoleRelease(JSON.parse(await (await readLimited(response, 4096)).text()));
+      if (!release || !isZipResponse(await fetch(release.path, {...options, method: 'HEAD'}), release)) return null;
+      return release;
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function downloadConsoleRelease(release, signal) {
+  const response = await fetch(release.path, {...requestOptions, signal});
+  if (!isZipResponse(response, release)) throw Error('发行包暂时不可用。');
+  const blob = await readLimited(response, release.sizeBytes);
+  if (blob.size !== release.sizeBytes) throw Error('下载的文件不完整。');
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', await blob.arrayBuffer()));
+  const actual = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+  if (actual !== release.sha256) throw Error('下载内容与公布的 SHA-256 不一致。');
+  if (signal.aborted) throw Error('下载已取消。');
+  return blob;
+}

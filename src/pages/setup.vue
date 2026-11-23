@@ -74,6 +74,26 @@
           </v-empty-state>
         </v-card>
 
+        <div
+          v-else-if="checkingEntry && !webSelected"
+          class="d-flex flex-wrap align-center ga-3"
+          aria-live="polite"
+        >
+          <span>正在检查可用的配置方式…</span>
+          <v-btn
+            variant="text"
+            @click="continueOnWeb"
+          >
+            继续使用网页版
+          </v-btn>
+        </div>
+        <SetupDesktopHandoff
+          v-else-if="showDesktop"
+          :release="desktopRelease"
+          :addresses="desktopAddresses"
+          :resuming="status.state === 'CONFIGURING'"
+          @continue-web="continueOnWeb"
+        />
         <template v-else>
           <v-card
             class="rounded-xl mb-5"
@@ -977,6 +997,8 @@ import {useRouter} from "vue-router";
 import {completeInstanceSetup, createInstanceSetupScreen, createInstanceSetupSession, describeApiError, getInstanceSetupContext, getInstanceSetupOrganizationTemplate, getInstanceSetupStaffConfigurationTemplate, getInstanceSetupStatus, importInstanceMigration, importInstanceSetupOrganization, importInstanceSetupStaffConfiguration, importInstanceSetupTeachers, initializeInstanceCore, loginWithSchoolAccount, previewInstanceMigration, readInstanceMigrationReceipt, verifyInstanceSetupLogin} from "@/utils/classworksV2Client";
 import {getServerUrl} from "@/utils/socketClient";
 import SetupCompletionPanel from "@/components/setup/SetupCompletionPanel.vue";
+import SetupDesktopHandoff from "@/components/setup/SetupDesktopHandoff.vue";
+import {checkSetupDeployment, getConsoleRelease, setupAddresses} from "@/utils/consoleRelease.js";
 
 const ValidationSummary = defineComponent({
   props: {report: {type: Object, required: true}},
@@ -996,6 +1018,15 @@ const errorMessage = ref("");
 const status = ref(null);
 const statusLoadError = ref("");
 const apiServerUrl = getServerUrl();
+const desktopAddresses = setupAddresses(window.location.origin, apiServerUrl);
+const desktopRelease = ref(null);
+const checkingEntry = ref(true);
+const webSelected = ref(false);
+const entryRequest = new window.AbortController();
+const setupLifetime = new window.AbortController();
+const desktopEligible = computed(() => desktopAddresses && status.value?.canStart === true &&
+  status.value.supportsDesktopSetup === true && ["NEW", "CONFIGURING"].includes(status.value.state));
+const showDesktop = computed(() => !webSelected.value && desktopEligible.value && desktopRelease.value);
 const setupContext = ref(null);
 const setupMode = ref("QUICK");
 const stage = ref(1);
@@ -1209,11 +1240,21 @@ async function testCredential(item) {
   useCredentialForTest(item);
   await runLoginTest();
 }
+let declarationSeen = false;
+async function verifySetupAddress() {
+  const matches = await checkSetupDeployment(desktopAddresses, setupLifetime.signal);
+  if (declarationSeen && !matches) throw Error("先前可读的网页部署声明已不可用，请联系部署人员核对后重试。");
+  if (matches) declarationSeen = true;
+}
 async function loadStatus() {
   loading.value = true;
   statusLoadError.value = "";
   try {
-    status.value = await getInstanceSetupStatus();
+    const latest = await getInstanceSetupStatus();
+    if (latest.supportsDesktopSetup && desktopAddresses) {
+      await verifySetupAddress();
+    }
+    status.value = latest;
   } catch (error) {
     status.value = null;
     statusLoadError.value = describeApiError(error, "请检查 API 域名、HTTPS 反向代理和 CORS 配置");
@@ -1232,6 +1273,16 @@ async function authorizeSetup() {
   saving.value = true;
   errorMessage.value = "";
   try {
+    if (status.value?.supportsDesktopSetup && desktopAddresses) {
+      try {
+        await verifySetupAddress();
+      } catch (error) {
+        setupKey.value = "";
+        status.value = null;
+        statusLoadError.value = describeApiError(error, "暂时无法核对网页与 KV 地址。");
+        return;
+      }
+    }
     await createInstanceSetupSession(setupKey.value);
     setupKey.value = "";
     if (status.value?.counts?.owners && status.value?.counts?.activeTerms) {
@@ -1476,8 +1527,37 @@ async function finishSetup() {
   } catch (error) { errorMessage.value = describeApiError(error, "无法完成初始化"); }
   finally { saving.value = false; }
 }
-onMounted(loadStatus);
-onBeforeUnmount(clearCredentialMemory);
+async function checkEntry() {
+  try {
+    await loadStatus();
+    if (!entryRequest.signal.aborted && desktopEligible.value && window.crypto?.subtle) {
+      desktopRelease.value = await getConsoleRelease(entryRequest.signal);
+    }
+  } finally {
+    checkingEntry.value = false;
+  }
+}
+
+function continueOnWeb() {
+  webSelected.value = true;
+  entryRequest.abort();
+  if (!loading.value) void loadStatus();
+}
+
+function refreshDesktopStatus() {
+  if (document.visibilityState === "visible" && showDesktop.value && !loading.value) void loadStatus();
+}
+
+onMounted(() => {
+  void checkEntry();
+  document.addEventListener("visibilitychange", refreshDesktopStatus);
+});
+onBeforeUnmount(() => {
+  entryRequest.abort();
+  setupLifetime.abort();
+  document.removeEventListener("visibilitychange", refreshDesktopStatus);
+  clearCredentialMemory();
+});
 </script>
 
 <style scoped>

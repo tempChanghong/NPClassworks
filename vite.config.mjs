@@ -101,10 +101,11 @@ export default defineConfig(({ mode }) => {
           '**/*.{js,css,html,ico,png,svg,webmanifest,txt,json,woff2}',
         ],
         // The retained legacy banner is not used by the app or current share metadata.
-        globIgnores: ['sounds/**', 'backgrounds/**', 'banner.png', 'handwriting/**', 'connection-check.html', '.well-known/npclassworks-deployment.json'],
+        globIgnores: ['sounds/**', 'backgrounds/**', 'banner.png', 'handwriting/**', 'downloads/npeduconsole/**', 'connection-check.html', '.well-known/npclassworks-deployment.json'],
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [
           /^\/connection-check\.html$/,
+          /^\/downloads\/npeduconsole\//,
           /^\/\.well-known\//,
           /\/handwriting\//,
           /^\/api\//,
@@ -122,7 +123,8 @@ export default defineConfig(({ mode }) => {
         runtimeCaching: [
           {
             urlPattern: ({url, sameOrigin}) => sameOrigin &&
-              ['/connection-check.html', '/.well-known/npclassworks-deployment.json'].includes(url.pathname),
+              (url.pathname.startsWith('/downloads/npeduconsole/') ||
+                ['/connection-check.html', '/.well-known/npclassworks-deployment.json'].includes(url.pathname)),
             handler: 'NetworkOnly',
           },
           {

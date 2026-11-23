@@ -121,9 +121,13 @@ function setupHeaders() {
 }
 
 export async function getInstanceSetupStatus({timeout} = {}) {
-  return unwrap(await client.get("/api/v2/setup/status", {
+  const status = unwrap(await client.get("/api/v2/setup/status", {
     ...(Number.isFinite(timeout) && timeout > 0 ? {timeout} : {}),
   }));
+  if (!["NEW", "CONFIGURING", "COMPLETED"].includes(status?.state)) {
+    throw new Error("该地址没有返回 KV 安装状态，请检查网页版本和 /api 网关转发。");
+  }
+  return status;
 }
 
 export async function createInstanceSetupSession(setupKey) {
@@ -215,7 +219,7 @@ export async function importInstanceMigration(file, passphrase, previewToken) {
 
 function migrationPassphraseHeaders(passphrase) {
   if (/^[\x20-\x7E]+$/.test(passphrase)) return {"X-NPClassworks-Migration-Passphrase": passphrase};
-  const bytes = new TextEncoder().encode(passphrase);
+  const bytes = new globalThis.TextEncoder().encode(passphrase);
   return {"X-NPClassworks-Migration-Passphrase-B64": btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")};
 }
 

@@ -169,7 +169,13 @@ docker compose --env-file deploy/.env.production logs --tail=200 backend fronten
 https://cs.example.com/setup
 ```
 
-使用 `BOOTSTRAP_SETUP_KEY` 进入初始化向导，依次完成：
+管理员的 Windows x64 电脑可以从该页获取 NPEduConsole。部署人员把发行包的 ZIP 与同批 `console-release.json` 放在**前端**静态目录 `/downloads/npeduconsole/`。例如使用 Compose 时，将准备好的目录只读挂载到前端容器 `/usr/share/nginx/html/downloads/npeduconsole`。升级先放新 ZIP，再替换清单。两个文件须允许同站匿名 GET，ZIP 同时支持 HEAD，清单以 `application/json` 提供，ZIP 以 `application/zip` 或 `application/octet-stream` 提供。部署目录只放可公开分发的发行件。撤下清单后，下次打开页面直接使用网页向导。
+
+支持桌面开通的 KV 在未完成初始化时会提供两种入口。选择「获取 Windows 管理端」后，网页核对文件大小和 SHA-256，管理员解压并打开 `NPEduConsole.App.exe`，选择「首次配置学校服务器」。同源部署复制一次学校网页地址；分离部署还需勾选「使用独立 KV 地址」，复制含实际端口的 KV 服务地址。部署密钥在选定的向导内输入。桌面创建或恢复学校后，首位所有者真实登录即可进入「开学配置」。
+
+已有学校可用同一地址续办未完成的初始化。已经开通的实例显示管理登录入口。缺少可用发行包、使用旧 KV 或手头只有浏览器时，使用原网页流程；正在网页上操作的管理员可继续完成当前步骤。
+
+选择「继续使用网页版」时，使用 `BOOTSTRAP_SETUP_KEY` 进入原向导，依次完成：
 
 1. 创建首位 OWNER 管理员；
 2. 创建学校和启用学期；
