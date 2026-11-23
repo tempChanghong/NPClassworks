@@ -12,7 +12,7 @@
             variant="tonal"
           >
             <v-icon
-              icon="mdi-server-cog-outline"
+              icon="mdi-server-network"
               size="32"
             />
           </v-avatar>
