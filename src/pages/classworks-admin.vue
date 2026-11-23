@@ -98,7 +98,7 @@
                 :key="provider.id"
                 :color="provider.brandColor || provider.color || 'primary'"
                 variant="tonal"
-                @click="startOAuthLogin(provider.id, '/classworks-admin')"
+                @click="openAdminOAuth(provider.id)"
               >
                 使用 {{ provider.displayName || provider.name }} 登录
               </v-btn>
@@ -883,7 +883,31 @@
         </v-window-item>
 
         <v-window-item value="audit">
+          <v-alert
+            v-if="auditScopeUnavailable"
+            class="mb-4"
+            type="warning"
+            variant="tonal"
+          >
+            {{ managerMemberships.length ? "原学校不可访问。请选择你有权限的学校以查看审计记录。" : "原学校不可访问。当前账号无可查看审计记录的学校。" }}
+          </v-alert>
           <template v-if="managerMemberships.length">
+            <v-alert
+              v-if="!continueWebAudit"
+              class="mb-4"
+              type="info"
+              variant="tonal"
+            >
+              也可在 NPEduConsole 查看：登录并选择学校后，在左栏打开「审计记录」。网页版仍可办理查询。
+              <v-btn
+                class="ml-2"
+                size="small"
+                variant="text"
+                @click="continueWebAudit = true"
+              >
+                继续使用网页版
+              </v-btn>
+            </v-alert>
             <v-card class="mb-5 rounded-xl">
               <v-card-text class="pa-5">
                 <v-select
@@ -898,6 +922,7 @@
             </v-card>
             <AuditLogViewer
               v-if="selectedSchoolId"
+              :key="selectedSchoolId"
               :school-id="selectedSchoolId"
             />
           </template>
@@ -1245,8 +1270,11 @@ import {
   startOAuthLogin,
 } from "@/utils/classworksV2Client";
 const ADMIN_CONTEXT_KEY = "npclassworks-admin-context:v1";
+const ADMIN_AUDIT_RETURN_KEY = "npclassworks-admin-audit-return:v1";
 const ADMIN_TABS = new Set(["overview", "structure", "students", "organization", "teachers", "accounts", "screens", "npep-devices", "npep-study", "npep-seating", "migration", "audit", "terms"]);
 const studentRosterDirty = ref(false);
+const continueWebAudit = ref(false);
+const auditScopeUnavailable = ref(false);
 
 function loadAdminContext() {
   try {
@@ -1259,10 +1287,12 @@ function loadAdminContext() {
 const route = useRoute();
 const router = useRouter();
 const savedAdminContext = loadAdminContext();
-const requestedSchoolId = String(route.query.school || savedAdminContext.schoolId || "");
+const signedIn = ref(Boolean(getAccountTokens().accessToken));
+const returnedAudit = takeAuditReturn();
+const explicitAuditSchoolId = normalizeAuditTarget(route.query.section, route.query.school) ?? returnedAudit?.schoolId;
+const requestedSchoolId = String(route.query.school || returnedAudit?.schoolId || savedAdminContext.schoolId || "");
 let requestedTermId = String(route.query.term || savedAdminContext.termId || "");
 
-const signedIn = ref(Boolean(getAccountTokens().accessToken));
 const providers = ref([]);
 const publicSchools = ref([]);
 const localAuthStatus = ref({bootstrapRequired: false, bootstrapAvailable: false});
@@ -1270,8 +1300,9 @@ const profile = ref(null);
 const schoolMemberships = ref([]);
 const adminMembershipsStatus = ref("idle");
 const normalizeAdminSection = value => value === "npep" ? "npep-devices" : value === "npep-noise" ? "npep-study" : String(value || "");
-const tab = ref(ADMIN_TABS.has(normalizeAdminSection(route.query.section || savedAdminContext.tab))
-  ? normalizeAdminSection(route.query.section || savedAdminContext.tab)
+const entrySection = normalizeAdminSection(route.query.section || (returnedAudit ? "audit" : savedAdminContext.tab));
+const tab = ref(ADMIN_TABS.has(entrySection)
+  ? entrySection
   : "overview");
 const errorMessage = ref("");
 const successMessage = ref("");
@@ -1553,6 +1584,38 @@ function validationFromError(error) {
   return error?.response?.data?.data || null;
 }
 
+function takeAuditReturn() {
+  try {
+    const intent = JSON.parse(sessionStorage.getItem(ADMIN_AUDIT_RETURN_KEY) || "null");
+    sessionStorage.removeItem(ADMIN_AUDIT_RETURN_KEY);
+    if (signedIn.value && !route.query.section && intent?.expiresAt > Date.now() && typeof intent.schoolId === "string")
+      return intent;
+  } catch {
+    // An unavailable session store does not change the login flow.
+  }
+  return null;
+}
+
+function normalizeAuditTarget(section, school) {
+  return section === "audit" && typeof school === "string" && school.length > 0 ? school : null;
+}
+
+async function openAdminOAuth(provider) {
+  try {
+    sessionStorage.removeItem(ADMIN_AUDIT_RETURN_KEY);
+    if (tab.value === "audit")
+      sessionStorage.setItem(ADMIN_AUDIT_RETURN_KEY, JSON.stringify({schoolId: requestedSchoolId, expiresAt: Date.now() + 15 * 60_000}));
+  } catch {
+    // Keep the fixed OAuth return path even when local return context cannot be stored.
+  }
+  try {
+    await startOAuthLogin(provider, "/classworks-admin");
+  } catch (error) {
+    try { sessionStorage.removeItem(ADMIN_AUDIT_RETURN_KEY); } catch { /* restricted session storage */ }
+    errorMessage.value = describeApiError(error, "无法启动浏览器登录");
+  }
+}
+
 function parseOrganization() {
   try {
     const organization = JSON.parse(organizationText.value);
@@ -1579,7 +1642,7 @@ async function bootstrap() {
       getLocalAuthStatus(),
     ]);
     if (!loginSchoolCode.value && publicSchools.value.length) {
-      loginSchoolCode.value = publicSchools.value[0].code;
+      loginSchoolCode.value = (publicSchools.value.find(school => school.id === requestedSchoolId) || publicSchools.value[0]).code;
     }
     if (!signedIn.value) return;
     adminMembershipsStatus.value = "loading";
@@ -1588,10 +1651,16 @@ async function bootstrap() {
       classworksV2Api.mySchools(),
     ]);
     adminMembershipsStatus.value = "loaded";
+    const canManage = id => managerMemberships.value.some(({school}) => school.id === id);
+    const selectedSchoolLost = selectedSchoolId.value && !canManage(selectedSchoolId.value);
+    if (selectedSchoolLost) selectedSchoolId.value = "";
+    if (tab.value === "audit" && !selectedSchoolId.value &&
+      (selectedSchoolLost || auditScopeUnavailable.value || (explicitAuditSchoolId && !canManage(explicitAuditSchoolId)))) {
+      auditScopeUnavailable.value = true;
+      return;
+    }
     if (!selectedSchoolId.value && managerMemberships.value.length) {
-      selectedSchoolId.value = managerMemberships.value.some(
-        (membership) => membership.school.id === requestedSchoolId,
-      ) ? requestedSchoolId : managerMemberships.value[0].school.id;
+      selectedSchoolId.value = canManage(requestedSchoolId) ? requestedSchoolId : managerMemberships.value[0].school.id;
     }
   } catch (error) {
     if (signedIn.value) adminMembershipsStatus.value = "error";
@@ -2209,6 +2278,7 @@ async function submitWebTermPlan(school, plan, force) {
 }
 
 watch(selectedSchoolId, () => {
+  if (selectedSchoolId.value) auditScopeUnavailable.value = false;
   termStatusScope += 1;
   activationReadiness.value = null;
   termActivationDialog.value = false;

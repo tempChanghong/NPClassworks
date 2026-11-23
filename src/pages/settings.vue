@@ -666,6 +666,10 @@
               </SettingsPanel>
             </template>
 
+            <LocalDiagnosticPanel
+              v-else-if="activeSection === 'diagnostics'"
+              page="settings-diagnostics"
+            />
             <AboutNpClassworks v-else />
           </main>
         </div>
@@ -697,6 +701,7 @@ import SettingsPanel from "@/components/v2/settings/SettingsPanel.vue";
 import SettingRow from "@/components/v2/settings/SettingRow.vue";
 import ScopeChip from "@/components/v2/settings/ScopeChip.vue";
 import AboutNpClassworks from "@/components/v2/settings/AboutNpClassworks.vue";
+import LocalDiagnosticPanel from "@/components/admin/LocalDiagnosticPanel.vue";
 import {getSetting, setSetting} from "@/utils/settings";
 import {playProminentNotificationSound} from "@/utils/prominentNotificationSound";
 import {screenNotificationSoundProfile} from "@/utils/notificationAlerts";
@@ -760,26 +765,28 @@ const commonItems = [
   {id: "appearance", title: "外观", icon: "mdi-palette-outline"},
 ];
 const navItems = computed(() => {
+  const maintenance = [
+    {id: "device", title: "设备与维护", icon: "mdi-devices"},
+    {id: "diagnostics", title: "故障诊断", icon: "mdi-file-cog-outline"},
+    {id: "about", title: "关于", icon: "mdi-information-outline"},
+  ];
   if (context.value === "screen") return [
     ...commonItems,
     {id: "screen-display", title: "显示与布局", icon: "mdi-monitor-eye"},
     {id: "screen-notifications", title: "通知与声音", icon: "mdi-bell-outline"},
     {id: "screen-performance", title: "性能与屏保", icon: "mdi-speedometer-slow"},
     {id: "classroom-tools", title: "课堂工具", icon: "mdi-toolbox-outline"},
-    {id: "device", title: "设备与维护", icon: "mdi-devices"},
-    {id: "about", title: "关于", icon: "mdi-information-outline"},
+    ...maintenance,
   ];
   if (context.value === "teacher") return [
     ...commonItems,
     {id: "teacher", title: "教师账号", icon: "mdi-account-tie-outline"},
-    {id: "device", title: "设备与维护", icon: "mdi-devices"},
-    {id: "about", title: "关于", icon: "mdi-information-outline"},
+    ...maintenance,
   ];
   return [
     ...commonItems,
     {id: "classes", title: "我的班级", icon: "mdi-account-school-outline"},
-    {id: "device", title: "设备与维护", icon: "mdi-devices"},
-    {id: "about", title: "关于", icon: "mdi-information-outline"},
+    ...maintenance,
   ];
 });
 
@@ -821,7 +828,7 @@ watch(() => [context.value, screenSettings.value.performanceMode], () => {
 
 onMounted(async () => {
   const bootstrap = {
-    student: () => store.bootstrapStudent(),
+    student: () => store.bootstrapStudent({promptForSelection: false}),
     teacher: () => store.bootstrapTeacher(),
     screen: () => store.bootstrapClassroomScreen(),
   }[context.value];

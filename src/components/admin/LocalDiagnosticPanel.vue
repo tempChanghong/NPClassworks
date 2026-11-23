@@ -28,7 +28,7 @@
         type="info"
         variant="tonal"
       >
-        文件保存在当前设备，不会自动上传。诊断包包含版本与运行环境、最近接口和同步错误，以及当前管理总览中的大屏异常；不包含账号凭据、作业正文或请求内容。
+        文件保存在当前设备。诊断包包含版本、运行环境和本浏览器最近记录的接口及同步错误。{{ managementOverview ? "此处还会包含已加载的管理总览证据。" : "" }}
       </v-alert>
       <div class="d-flex flex-wrap ga-2 mb-4">
         <v-chip
@@ -120,6 +120,7 @@ import {getServerUrl} from "@/utils/socketClient";
 
 const props = defineProps({
   managementOverview: {type: Object, default: null},
+  page: {type: String, default: "school-management-overview"},
 });
 
 const diagnostics = ref(getLocalDiagnostics());
@@ -165,7 +166,7 @@ async function download() {
       app: {name: "NPClassworks", version: packageInfo.version, codename: packageInfo.codename, codenameZh: packageInfo.codenameZh},
       backendUrl: getServerUrl(),
       managementOverview: props.managementOverview,
-      context: {page: "school-management-overview"},
+      context: {page: props.page},
     });
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
     downloadDiagnosticBundle(bundle, `NPClassworks-diagnostics-${stamp}.json`);
