@@ -133,9 +133,6 @@ const writes = [
   {name: "class", panel: panels[0], endpoint: "class-leaderships", prepare(s) {
     s.openClassDialog(); Object.assign(s.classForm.value, {accountId: "teacher", administrativeClassId: "class"});
   }, run: s => s.saveClassRole(), busy: s => s.saving.value},
-  {name: "policy", panel: panels[0], endpoint: "staff-responsibility-policy", prepare(s) {
-    s.policyForm.value.gradeLeaderMustTeach = false;
-  }, run: s => s.savePolicy(), busy: s => s.saving.value},
   {name: "single assignment", panel: panels[1], endpoint: "teaching-assignments", prepare(s) {
     s.openAssignmentDialog({id: "class", name: "一班"}, {id: "math", name: "数学"}, []);
     s.singleForm.value.accountId = "teacher";
@@ -192,7 +189,7 @@ for (const action of writes.filter(item => ["grade", "class"].includes(item.name
 }
 
 test("a single assignment's completion preserves an editor opened for another class", async () => {
-  const action = writes[3], {state: s} = await open(action.panel), started = deferred(), release = deferred();
+  const action = writes.find(item => item.name === "single assignment"), {state: s} = await open(action.panel), started = deferred(), release = deferred();
   h.routes.set(`PUT ${base}/school/${action.endpoint}`, async (_req, reply) => {
     started.resolve(); await release.promise; reply({});
   });
@@ -209,7 +206,7 @@ test("a single assignment's completion preserves an editor opened for another cl
 });
 
 test("a batch assignment's completion preserves the next teacher and workspace selection", async () => {
-  const action = writes[4], {state: s} = await open(action.panel), started = deferred(), release = deferred();
+  const action = writes.find(item => item.name === "batch assignment"), {state: s} = await open(action.panel), started = deferred(), release = deferred();
   let input;
   h.routes.set(`PUT ${base}/school/${action.endpoint}`, async (req, reply) => {
     input = req.body; started.resolve(); await release.promise; reply({count: 1});
@@ -225,22 +222,65 @@ test("a batch assignment's completion preserves the next teacher and workspace s
   assert.match(s.successMessage.value, /之后输入的修改仍未保存/);
 });
 
-test("staff policy refreshes preserve switches changed during saving", async () => {
-  const {state: s} = await open(panels[0]), started = deferred(), release = deferred();
-  let saved = snapshot();
-  h.routes.set(`GET ${base}/school/staff-responsibilities`, (_req, reply) => reply(saved));
-  h.routes.set(`PUT ${base}/school/staff-responsibility-policy`, async (req, reply) => {
-    started.resolve(); await release.promise; saved = {...saved, school: {...req.body}}; reply({});
-  });
-  s.policyForm.value.gradeLeaderMustTeach = false;
-  const save = s.savePolicy(); await started.promise;
-  s.policyForm.value.homeroomMustTeach = false;
-  release.resolve(); await save;
-  assert.equal(s.policyForm.value.gradeLeaderMustTeach, false);
-  assert.equal(s.policyForm.value.homeroomMustTeach, false);
-  assert.match(s.successMessage.value, /之后输入的修改仍未保存/);
-  await s.loadOverview();
-  assert.equal(s.policyForm.value.homeroomMustTeach, false);
-  await s.savePolicy();
-  assert.equal(saved.school.homeroomMustTeach, false);
+const policyPath = school => `${base}/${school}/staff-responsibility-policy`;
+const policy = school => ({schoolId: school, term: {id: "term"}, scopeVersion: school,
+  policies: {gradeLeaderMustBeHomeroom: true, gradeLeaderMustTeach: true, homeroomMustTeach: true}});
+async function openPolicy() {
+  for (const school of ["school", "other-school"]) {
+    h.routes.set(`GET ${policyPath(school)}`, (_req, reply) => reply(policy(school)));
+    h.routes.set(`POST ${policyPath(school)}/preview`, (_req, reply) =>
+      reply({state: "READY", version: school, current: policy(school), added: [], removed: []}));
+  }
+  const m = await h.openComponent("/src/components/admin/SchoolStaffPolicyEditor.vue", {schoolId: "school", termId: "term"});
+  await eventually(() => assert.equal(m.state.baseline.value?.schoolId, "school"));
+  return m;
+}
+for (const success of [false, true]) test(`a late policy save (success=${success}) leaves the other school's pending save intact`, async () => {
+  const m = await openPolicy(), s = m.state;
+  const first = deferred(), second = deferred();
+  for (const [school, gate] of [["school", first], ["other-school", second]]) {
+    h.routes.set(`PUT ${policyPath(school)}`, async (req, reply) => {
+      await gate.promise;
+      if (school === "school" && !success) return reply({message: "原校操作过期"}, 409);
+      const current = policy(school);
+      Object.assign(current.policies, req.body.changes);
+      reply({state: "APPLIED", current, receipt: {requestId: req.body.requestId, policies: current.policies, changedFields: Object.keys(req.body.changes)}});
+    });
+  }
+  async function submit() {
+    s.form.value.gradeLeaderMustTeach = false;
+    await s.run(s.check);
+    return s.run(s.save);
+  }
+  const oldSave = submit();
+  await eventually(() => assert.ok(s.pending.value?.requestId));
+  m.props.schoolId = "other-school";
+  await eventually(() => assert.equal(s.baseline.value?.schoolId, "other-school"));
+  const newSave = submit();
+  try {
+    await eventually(() => assert.ok(s.pending.value?.requestId));
+    const nextId = s.pending.value.requestId;
+    first.resolve(); await oldSave;
+    assert.equal(s.pending.value?.requestId, nextId);
+    assert.equal(s.busy.value, true);
+    assert.equal(s.message.value, "");
+  } finally { first.resolve(); second.resolve(); await Promise.all([oldSave, newSave]); }
+  assert.equal(s.baseline.value.schoolId, "other-school");
+  assert.equal(s.form.value.gradeLeaderMustTeach, false);
+  assert.match(s.message.value, /本账号的保存回执/);
+});
+
+test("a policy recheck preserves the draft while adopting a newer server snapshot", async () => {
+  const {state: s} = await openPolicy();
+  const current = policy("school");
+  current.policies.homeroomMustTeach = false;
+  h.routes.set(`POST ${policyPath("school")}/preview`, (_req, reply) => reply({state: "STALE", current}));
+  s.form.value.gradeLeaderMustTeach = false;
+  await s.run(s.check);
+  assert.equal(s.comparison.value.policies.homeroomMustTeach, false);
+  s.acceptComparison();
+  assert.equal(s.form.value.homeroomMustTeach, false);
+  assert.equal(s.form.value.gradeLeaderMustTeach, false);
+  assert.equal(s.dirty.value, true);
+  assert.equal(h.requests.filter(r => r.method === "PUT").length, 0);
 });

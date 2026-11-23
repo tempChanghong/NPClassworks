@@ -23,17 +23,6 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
   const homeworkSettingsBusy = computed(() => loading.value || saving.value);
   const homeworkSettingsReady = computed(() => Boolean(selectedSchoolId.value)
     && loadedSchoolId.value === selectedSchoolId.value && !loading.value);
-  watch(selectedSchoolId, () => {
-    requestVersion++;
-    loadedSchoolId.value = "";
-    homeworkSettingsSnapshot.value = "";
-    versions.value = null;
-    reviews.value = {};
-    pending.value = null;
-    canRetry.value = false;
-    loading.value = false;
-    saving.value = false;
-  }, {flush: "sync"});
   const homeworkQuickDeadlines = ref(DEFAULT_HOMEWORK_QUICK_DEADLINES.map((item) => ({...item})));
   const homeworkQuickInputs = ref(DEFAULT_HOMEWORK_QUICK_INPUTS.map((item) => ({...item, subjectIds: []})));
   const homeworkQuickInputSubjects = ref([]);
@@ -52,6 +41,31 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
   const copy = value => JSON.parse(JSON.stringify(value));
   const editable = computed(() => homeworkSettingsReady.value && !!versions.value);
   let baseline = {};
+  function clearSchoolSettings() {
+    requestVersion++;
+    loadedSchoolId.value = "";
+    homeworkSettingsSnapshot.value = "";
+    homeworkQuickDeadlines.value = [];
+    homeworkQuickInputs.value = [];
+    homeworkQuickInputSubjects.value = [];
+    baseline = {};
+    versions.value = null;
+    reviews.value = {};
+    pending.value = null;
+    canRetry.value = false;
+    loading.value = false;
+    saving.value = false;
+  }
+  watch(selectedSchoolId, clearSchoolSettings, {flush: "sync"});
+
+  function clearIfAccessLost(error) {
+    const response = error?.response;
+    if (response?.status !== 401 && !(response?.status === 403 && response.data?.code === "SCHOOL_ADMIN_REQUIRED")) return false;
+    clearSchoolSettings();
+    successMessage.value = "";
+    errorMessage.value = describeApiError(error, "请重新核对当前学校的管理权限。");
+    return true;
+  }
   const quickDeadlineDayOptions = [
     ...Array.from({length: 15}, (_, dayOffset) => ({
     title: dayOffset === 0 ? "当天" : dayOffset === 1 ? "明天" : dayOffset === 2 ? "后天" : `${dayOffset}天后`,
@@ -133,7 +147,7 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
       homeworkQuickInputSubjects.value = subjects;
       loadedSchoolId.value = schoolId;
     } catch (error) {
-      if (current()) errorMessage.value = describeApiError(error, "加载作业快捷时间失败");
+      if (current() && !clearIfAccessLost(error)) errorMessage.value = describeApiError(error, "加载作业快捷时间失败");
     } finally {
       if (current()) loading.value = false;
     }
@@ -231,7 +245,7 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
           if (current()) accept(receipt, receipt.settings);
           return;
         } catch (error) {
-          if (!current()) return;
+          if (!current() || clearIfAccessLost(error)) return;
           const status = error?.response?.status;
           if (status && status !== 408 && status !== 429 && status < 500) {
             pending.value = null;
@@ -261,7 +275,7 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
         errorMessage.value = "尚未找到本次保存的回执。当前配置以学校服务为准，可继续核对或重试原请求。";
       }
     } catch (error) {
-      if (current()) errorMessage.value = pending.value ? "保存结果仍待核对。请恢复连接后核对原请求。"
+      if (current() && !clearIfAccessLost(error)) errorMessage.value = pending.value ? "保存结果仍待核对。请恢复连接后核对原请求。"
         : describeApiError(error, "保存作业录入设置失败");
     } finally {
       if (current()) saving.value = false;

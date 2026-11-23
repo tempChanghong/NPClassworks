@@ -135,6 +135,39 @@ test("failed reload preserves known settings and an empty school resets only thi
   assert.equal(second.state.homeworkQuickInputs.value[0].text, "完成练习");
 });
 
+for (const operation of ["reload", "save", "receipt"]) {
+  test(`a revoked school becomes unreadable after a denied ${operation} and a fresh read restores access`, async () => {
+    const {state: s} = await openSettings();
+    s.homeworkQuickInputs.value[0].text = "原学校草稿";
+    const deny = (_req, reply) => reply({code: "SCHOOL_ADMIN_REQUIRED", message: "本校管理权限已撤回"}, 403);
+    let writes = 0;
+    if (operation === "reload") {
+      h.routes.set(`GET ${path}`, deny);
+      await s.loadSchoolHomeworkSettings(true);
+    } else {
+      h.routes.set(`PUT ${path}`, (req, reply) => {
+        writes++;
+        if (operation === "save") return deny(req, reply);
+        h.routes.set(`GET ${path}/receipts/${req.body.requestId}`, deny);
+        reply({message: "暂时无法确认"}, 503);
+      });
+      await s.saveSchoolHomeworkSettings("quickInputs");
+    }
+    assert.equal(s.homeworkSettingsReady.value, false);
+    assert.equal(s.homeworkSettingsEditable.value, false);
+    assert.equal(s.homeworkSettingsPending.value, null);
+    assert.deepEqual(s.homeworkQuickInputs.value, []);
+    assert.deepEqual(s.homeworkQuickInputSubjects.value, []);
+    await s.checkHomeworkSettings(true);
+    await s.saveSchoolHomeworkSettings("quickInputs");
+    assert.equal(writes, operation === "reload" ? 0 : 1);
+    h.routes.set(`GET ${path}`, (_req, reply) => reply(savedSettings()));
+    await s.loadSchoolHomeworkSettings();
+    assert.equal(s.homeworkSettingsEditable.value, true);
+    assert.equal(s.homeworkQuickInputs.value[0].text, "完成练习");
+  });
+}
+
 test("deadline rules, add limits and reset preserve existing editor behavior", async () => {
   const {state: s} = await openSettings();
   const preset = s.homeworkQuickDeadlines.value[0];

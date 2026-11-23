@@ -24,9 +24,9 @@ beforeEach(() => {
   h.routes.set(`GET ${base}/profile`, (_req, reply) => reply(profile));
   h.routes.set(`POST ${base}/profile/preview`, (_req, reply) => reply({fingerprint: 'preview-v1', impact: {summary: {}, rows: []}}));
   h.routes.set(`PATCH ${base}/profile`, (req, reply) => {
-    const {expectedUpdatedAt, requestId, expectedFingerprint, sharedPassword, ...input} = req.body;
+    const {expectedUpdatedAt, name, teacherAuthMode, allowOAuthTeacherLogin} = req.body;
     if (expectedUpdatedAt !== profile.updatedAt) return reply({code: "ORGANIZATION_VERSION_CONFLICT"}, 409);
-    profile = {...profile, ...input, updatedAt: "v3"};
+    profile = {...profile, name, teacherAuthMode, allowOAuthTeacherLogin, updatedAt: "v3"};
     reply(profile);
   });
 });
@@ -56,7 +56,16 @@ function observeStructureLoads() {
 test("academic manager keeps reactive school/term inputs and class rules after extraction", async () => {
   const {state, props, unmount} = await openManager();
   assert.equal(state.selectedClassId.value, "class-a");
-  assert.deepEqual(state.ruleModes.value, {math: "ADMIN_CLASS"});
+  const serveRules = (school, term, classroom, mode) => {
+    h.routes.set(`GET /api/v2/admin/schools/${school}/administrative-classes/${classroom}/subject-rules`, (req, reply) => {
+      assert.equal(req.query.get("termId"), term);
+      reply({term: {id: term, status: "ACTIVE"}, rows: [{subjectId: "math", mode, compulsory: true}], version: classroom});
+    });
+  };
+  serveRules("school", props.termId, "class-a", "ADMIN_CLASS");
+  const rules = await h.openComponent("/src/components/admin/ClassSubjectRulesEditor.vue",
+    {schoolId: props.schoolId, termId: props.termId, classId: state.selectedClassId.value, active: true});
+  await eventually(() => assert.equal(rules.state.draft.value.math?.mode, "ADMIN_CLASS"));
   h.routes.set("GET /api/v2/admin/schools/other/academic-structure", (req, reply) => {
     assert.equal(req.query.get("termId"), "next-term");
     reply({...structure, administrativeClasses: [{...structure.administrativeClasses[0], id: "class-b",
@@ -66,7 +75,10 @@ test("academic manager keeps reactive school/term inputs and class rules after e
   Object.assign(props, {schoolId: "other", termId: "next-term"});
   await eventually(() => assert.equal(state.schoolForm.value.name, "另一所学校"));
   assert.equal(state.selectedClassId.value, "class-b");
-  assert.deepEqual(state.ruleModes.value, {math: "COURSE_GROUP"});
+  serveRules("other", "next-term", "class-b", "COURSE_GROUP");
+  Object.assign(rules.props, {schoolId: props.schoolId, termId: props.termId, classId: state.selectedClassId.value});
+  await eventually(() => assert.equal(rules.state.draft.value.math?.mode, "COURSE_GROUP"));
+  rules.unmount();
   unmount();
   const count = h.requests.length;
   props.termId = "after-unmount";
