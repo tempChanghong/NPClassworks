@@ -108,17 +108,30 @@ export async function getConsoleRelease(signal) {
   }
 }
 
-export async function getAdminAuditNavigationPilot(signal) {
+async function readPublicDeployment(signal) {
   try {
     return await withRequestTimeout(signal, 3500, async deadline => {
       const response = await fetch(deploymentPath, {...requestOptions, signal: deadline});
-      if (response.status !== 200 || response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return false;
+      if (response.status !== 200 || response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return null;
       const declaration = JSON.parse(await (await readLimited(response, 16384)).text());
-      return declaration?.schemaVersion === 1 && declaration.adminAuditNavigationPilot === true;
+      return declaration?.schemaVersion === 1 ? declaration : null;
     });
   } catch {
-    return false;
+    return null;
   }
+}
+
+export async function getAdminAuditNavigationPilot(signal) {
+  return (await readPublicDeployment(signal))?.adminAuditNavigationPilot === true;
+}
+
+export async function getSchoolManagementHandoffPolicy(addresses, signal) {
+  const declaration = await readPublicDeployment(signal);
+  if (declaration?.adminManagementHandoffPilot !== true) return 'OFF';
+  const api = declaration.apiBaseUrl;
+  const declared = addresses && (typeof api === 'string' || api === null)
+    ? setupAddresses(addresses.website, api ?? addresses.website)?.api : null;
+  return declared && declared === addresses.api ? 'READY' : 'ADDRESS_UNVERIFIED';
 }
 
 export async function downloadConsoleRelease(release, signal) {
@@ -133,15 +146,16 @@ export async function downloadConsoleRelease(release, signal) {
   return blob;
 }
 
-export async function saveConsoleRelease(release, signal) {
+export async function saveConsoleRelease(release, signal, canSave = () => true) {
   const blob = await withRequestTimeout(signal, 300000, deadline => downloadConsoleRelease(release, deadline));
-  if (signal.aborted) return;
+  if (signal.aborted || !canSave()) return false;
   const url = URL.createObjectURL(blob);
   try {
     const link = document.createElement('a');
     link.href = url;
     link.download = release.fileName;
     link.click();
+    return true;
   } finally {
     window.setTimeout(() => URL.revokeObjectURL(url), 30000);
   }

@@ -120,8 +120,9 @@ function setupHeaders() {
   return {"X-Classworks-Setup-Token": sessionStorage.getItem(SETUP_TOKEN_KEY) || ""};
 }
 
-export async function getInstanceSetupStatus({timeout} = {}) {
+export async function getInstanceSetupStatus({timeout, signal} = {}) {
   const status = unwrap(await client.get("/api/v2/setup/status", {
+    signal,
     ...(Number.isFinite(timeout) && timeout > 0 ? {timeout} : {}),
   }));
   if (!["NEW", "CONFIGURING", "COMPLETED"].includes(status?.state)) {
@@ -612,8 +613,8 @@ export async function startOAuthLogin(provider, returnPath = "/") {
 }
 
 export const classworksV2Api = {
-  async schools() {
-    return unwrap(await client.get("/api/v2/catalog/schools"));
+  async schools({signal} = {}) {
+    return unwrap(await client.get("/api/v2/catalog/schools", {signal}));
   },
   async currentTerm(schoolId) {
     return unwrap(await client.get("/api/v2/catalog/terms/current", {params: {schoolId}}));
@@ -690,10 +691,11 @@ export const classworksV2Api = {
   async myWorkspaces() {
     return unwrap(await client.get("/api/v2/me/workspaces"));
   },
-  async mySchools() {
+  async mySchools({signal} = {}) {
     // 权限上下文不能复用浏览器、代理或旧版 Service Worker 的缓存。
     // 时间戳也保证首次升级到新缓存策略前，旧 SW 不会命中历史响应。
     return unwrap(await client.get("/api/v2/me/schools", {
+      signal,
       params: {_permissionsAt: Date.now()},
     }));
   },

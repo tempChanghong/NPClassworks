@@ -189,6 +189,12 @@ https://cs.example.com/setup
 
 审计导航试点默认关闭。学校验收通过后，可在前端 `/.well-known/npclassworks-deployment.json` 的版本 `1` 声明中加入布尔字段 `"adminAuditNavigationPilot": true`，或在构建前端时设置 `VITE_ADMIN_AUDIT_NAVIGATION_PILOT=true`。保留原 `schemaVersion` 和 `apiBaseUrl`。启用后，网页管理页把「审计记录」移到「网页版兼容」，现有审计书签仍直接打开查询。已发布本站 Windows x64 发行包时，查询页也会提供校验下载。回退时删去试点字段或改为 `false`，刷新网页即可恢复原导航。
 
+#### 学校管理入口试点
+
+在本站核验已发布的 Windows x64 管理端和配套 KV 后，可另行开启常规入口试点。在同一份版本 `1` 部署声明中设置布尔字段 `"adminManagementHandoffPilot": true`，或构建时设置 `VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT=true`。首页角色卡、教师账号菜单、设置和已完成初始化页会进入共用引导，列出学校代码和 Console 登录所需的 KV 地址。分域部署会同时标明师生网页地址。浏览器核对声明、KV 开通状态和同站发行件。核对失败可使用「继续使用网页版」。
+
+该开关默认关闭，与审计试点独立。回退时改为 `false` 或删除字段，再刷新网页。原书签、OAuth 回调、登录前 OWNER 恢复及完成初始化的原跳转继续使用 `/classworks-admin`。无需 KV 或数据库更新。
+
 ### 3.5 上线验收
 
 ```bash

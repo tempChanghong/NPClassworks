@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {downloadConsoleRelease, getAdminAuditNavigationPilot, getConsoleRelease, parseConsoleRelease, setupAddresses} from '../src/utils/consoleRelease.js';
+import {downloadConsoleRelease, getAdminAuditNavigationPilot, getConsoleRelease, getSchoolManagementHandoffPolicy, parseConsoleRelease, setupAddresses} from '../src/utils/consoleRelease.js';
 import {deploymentDeclaration} from '../scripts/deployment-declaration.js';
 
 const bytes = new Uint8Array([80, 75, 3, 4, 4, 3, 2, 1]);
@@ -21,6 +21,9 @@ test('front-end builds opt in explicitly and preserve the API declaration', () =
   assert.deepEqual(declaration({}), {schemaVersion: 1, apiBaseUrl: null});
   assert.deepEqual(declaration({VITE_DEFAULT_KV_SERVER: 'https://api.example.test', VITE_ADMIN_AUDIT_NAVIGATION_PILOT: 'true'}), {
     schemaVersion: 1, apiBaseUrl: 'https://api.example.test', adminAuditNavigationPilot: true,
+  });
+  assert.deepEqual(declaration({VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT: 'true'}), {
+    schemaVersion: 1, apiBaseUrl: null, adminManagementHandoffPilot: true,
   });
 });
 
@@ -45,6 +48,23 @@ test('only a version-one same-site declaration with a Boolean opt-in moves the a
   assert.equal(await getAdminAuditNavigationPilot(controller.signal), false);
   response = new globalThis.Response('<html/>', {headers: {'Content-Type': 'text/html'}});
   assert.equal(await getAdminAuditNavigationPilot(controller.signal), false);
+});
+
+test('the management handoff requires its own opt-in and verifies the actual API in either topology', async t => {
+  const {signal} = new AbortController();
+  const website = 'https://school.example.test';
+  const same = setupAddresses(website, website);
+  const split = setupAddresses(website, 'https://api.example.test:8443/kv');
+  let declaration = {schemaVersion: 1, apiBaseUrl: null, adminAuditNavigationPilot: true};
+  t.mock.method(globalThis, 'fetch', async () => globalThis.Response.json(declaration));
+  assert.equal(await getSchoolManagementHandoffPolicy(same, signal), 'OFF');
+  declaration.adminManagementHandoffPilot = true;
+  assert.equal(await getSchoolManagementHandoffPolicy(same, signal), 'READY');
+  assert.equal(await getSchoolManagementHandoffPolicy(split, signal), 'ADDRESS_UNVERIFIED');
+  declaration.apiBaseUrl = 'https://api.example.test:8443/kv/';
+  assert.equal(await getSchoolManagementHandoffPolicy(split, signal), 'READY');
+  declaration.apiBaseUrl = 'https://api.example.test:8443/kv?key=not-an-address';
+  assert.equal(await getSchoolManagementHandoffPolicy(split, signal), 'ADDRESS_UNVERIFIED');
 });
 
 test('copyable setup addresses keep the real port and API path; the two inputs collapse only for identical roots', () => {

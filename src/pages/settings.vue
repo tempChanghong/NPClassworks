@@ -278,7 +278,7 @@
                     <v-btn
                       color="primary"
                       prepend-icon="mdi-shield-account-outline"
-                      to="/classworks-admin"
+                      :to="schoolManagementEntryPath"
                       variant="tonal"
                     >
                       进入管理后台
@@ -718,6 +718,7 @@ import {
 import {resetScreenOobe} from "@/utils/classworksOobe";
 import {confirmAction} from "@/utils/actionDialog";
 import {clearApplicationResourceCaches} from "@/utils/appRecovery";
+import {schoolManagementEntryPath} from "@/utils/schoolManagementEntry.js";
 
 const route = useRoute();
 const router = useRouter();

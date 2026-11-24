@@ -45,12 +45,13 @@ import {useRoute, useRouter} from "vue-router";
 import {useClassworksV2Store} from "@/stores/classworksV2";
 import {installScreenSessionLifecycle} from "@/utils/screenSessionLifecycle";
 import {screenExitState} from "@/utils/screenTemporaryExit";
+import {isSchoolManagementPath} from "@/utils/schoolManagementEntry.js";
 import {findBackgroundPreset, loadPresetBackground, pruneBackgroundCache} from "@/utils/backgroundPresets";
 
 const currentRoute = useRoute();
 const router = useRouter();
 const store = useClassworksV2Store();
-const hideLockedManagement = computed(() => currentRoute.path === "/classworks-admin"
+const hideLockedManagement = computed(() => isSchoolManagementPath(currentRoute.path)
   && screenExitState.value.bound && !screenExitState.value.unlocked);
 let stopScreenLifecycle;
 

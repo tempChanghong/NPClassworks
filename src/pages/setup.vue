@@ -60,7 +60,7 @@
               <v-btn
                 color="primary"
                 prepend-icon="mdi-view-dashboard-outline"
-                to="/classworks-admin"
+                :to="schoolManagementEntryPath"
               >
                 进入学校管理
               </v-btn>
@@ -1034,6 +1034,7 @@ import {getServerUrl} from "@/utils/socketClient";
 import SetupCompletionPanel from "@/components/setup/SetupCompletionPanel.vue";
 import SetupDesktopHandoff from "@/components/setup/SetupDesktopHandoff.vue";
 import {checkSetupDeployment, getConsoleRelease, setupAddresses} from "@/utils/consoleRelease.js";
+import {schoolManagementEntryPath} from "@/utils/schoolManagementEntry.js";
 
 const ValidationSummary = defineComponent({
   props: {report: {type: Object, required: true}},

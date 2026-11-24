@@ -15,7 +15,9 @@ export function deploymentDeclaration() {
         }
       }
       const adminAuditNavigationPilot = config.env.VITE_ADMIN_AUDIT_NAVIGATION_PILOT === 'true';
-      json = JSON.stringify({schemaVersion: 1, apiBaseUrl, ...(adminAuditNavigationPilot && {adminAuditNavigationPilot})});
+      const adminManagementHandoffPilot = config.env.VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT === 'true';
+      json = JSON.stringify({schemaVersion: 1, apiBaseUrl,
+        ...(adminAuditNavigationPilot && {adminAuditNavigationPilot}), ...(adminManagementHandoffPilot && {adminManagementHandoffPilot})});
     },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
