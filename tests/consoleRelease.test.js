@@ -25,6 +25,15 @@ test('front-end builds opt in explicitly and preserve the API declaration', () =
   assert.deepEqual(declaration({VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT: 'true'}), {
     schemaVersion: 1, apiBaseUrl: null, adminManagementHandoffPilot: true,
   });
+  const site = {VITE_DEFAULT_KV_SERVER: 'https://api.example.test/kv', VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT: 'true',
+    VITE_ADMIN_AUDIT_NAVIGATION_PILOT: 'true', VITE_ADMIN_RETIRED_SECTIONS: ' terms,overview, terms '};
+  const expected = {schemaVersion: 1, apiBaseUrl: 'https://api.example.test/kv', adminAuditNavigationPilot: true,
+    adminManagementHandoffPilot: true, adminRetiredSections: ['terms', 'overview']};
+  assert.deepEqual(declaration(site), expected);
+  assert.deepEqual(declaration(site), expected, 'rebuild uses the same site configuration');
+  assert.deepEqual(declaration({...site, VITE_ADMIN_RETIRED_SECTIONS: 'overview'}), {...expected, adminRetiredSections: ['overview']});
+  assert.equal(declaration({...site, VITE_ADMIN_RETIRED_SECTIONS: ''}).adminRetiredSections, undefined);
+  assert.throws(() => declaration({...site, VITE_ADMIN_RETIRED_SECTIONS: 'terms,unknown'}), /VITE_ADMIN_RETIRED_SECTIONS.*unknown/);
 });
 
 test('only a version-one same-site declaration with a Boolean opt-in moves the audit navigation', async t => {

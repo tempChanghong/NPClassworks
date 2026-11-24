@@ -3061,7 +3061,9 @@ async function checkOriginalTermOperation() {
         await bootstrap();
       } else {
         termCanRetry.value = true;
-        successMessage.value = '暂未查到原编号回执。网页兼容入口可明确选择按原编号重试。';
+        successMessage.value = interceptSection.value
+          ? '暂未查到原编号回执。本站学期运维只可在网页核对。请在 Console 查看原学期，或联系站点管理员恢复该栏目后再办理。'
+          : '暂未查到原编号回执。网页兼容入口可明确选择按原编号重试。';
       }
       return;
     }

@@ -3,6 +3,8 @@ import {createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {test, expect} from '@playwright/test';
 import {api, origin} from './environment.js';
+import {retireableAdminSections} from '../../src/utils/consoleRelease.js';
+import {termOperationStorageKey} from '../../src/utils/schoolManagementEntry.js';
 
 test.use({channel: 'msedge', headless: true, serviceWorkers: 'block'});
 
@@ -32,28 +34,234 @@ async function prepare(browser, {width = 1440, localStorage = [], policy = {}, m
   const context = await browser.newContext({viewport: {width, height: 940}, serviceWorkers: 'block', storageState: {
     cookies: [], origins: [{origin, localStorage}],
   }});
-  const trace = {deployments: 0, releases: [], errors: []};
+  const trace = {deployments: 0, releases: [], business: [], errors: []};
+  context.on('request', request => {
+    if (request.url().startsWith(api + '/api/v2/admin/')) trace.business.push(request.url());
+  });
   await context.route(origin + deploymentFile, route => {
     trace.deployments++;
+    if (policy.declarationError) return route.fulfill({status: policy.declarationError, body: ''});
     if (policy.html) return route.fulfill({contentType: 'text/html', body: '<p>Unsupported declaration</p>'});
     return route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminManagementHandoffPilot: true, ...policy.declaration}});
   });
-  await context.route(origin + directory + '**', route => {
+  await context.route(origin + directory + '**', async route => {
     const path = new URL(route.request().url()).pathname;
     trace.releases.push([route.request().method(), path]);
-    if (path.endsWith('console-release.json')) return route.fulfill({json: release});
+    if (path.endsWith('console-release.json') && policy.manifestError) return route.fulfill({status: policy.manifestError, body: ''});
+    if (path.endsWith('console-release.json')) return route.fulfill({json: policy.release ?? release});
     if (policy.missing) return route.fulfill({status: 404, body: ''});
+    const get = route.request().method() === 'GET';
+    if (get && policy.beforeDownload) await policy.beforeDownload();
+    if (get && policy.downloadError === 404) return route.fulfill({status: 404, body: ''});
+    const body = policy.downloadError === 'hash' ? Buffer.alloc(bytes.length) : bytes;
     return route.fulfill({contentType: 'application/zip', headers: {'Content-Length': String(bytes.length)},
-      ...(route.request().method() === 'GET' && {body: bytes})});
+      ...(get && {body})});
   });
-  await context.route(api + '/api/v2/setup/status', route => route.fulfill({json: {data: policy.status || {state: 'COMPLETED', supportsDesktopSetup: true}}}));
+  await context.route(api + '/api/v2/setup/status', route => policy.statusError
+    ? route.fulfill({status: policy.statusError, body: ''})
+    : route.fulfill({json: {data: policy.status || {state: 'COMPLETED', supportsDesktopSetup: true}}}));
   await context.route(api + '/accounts/local/status', route => route.fulfill({json: {data: {bootstrapRequired: false}}}));
   await context.route(api + '/api/v2/catalog/schools', route => route.fulfill({json: {data: schools}}));
-  await context.route(url => url.origin === api && url.pathname === '/api/v2/me/schools', route => route.fulfill({json: {data: memberRows}}));
+  await context.route(url => url.origin === api && url.pathname === '/api/v2/me/schools', route => route.fulfill({json: {data: policy.memberRows ?? memberRows}}));
+  await context.route(api + '/accounts/profile*', route => policy.profileError ? route.fulfill({status: policy.profileError, body: ''})
+    : route.fulfill({json: {data: {id: 'handoff-owner'}}}));
   const page = await context.newPage();
   page.on('pageerror', error => trace.errors.push(error.message));
   return {context, page, trace};
 }
+
+function fullRetirement(downloadError) {
+  return {
+    declaration: {adminRetiredSections: retireableAdminSections},
+    release: {...release, version: '0.1.14', fileName: 'NPEduConsole-0.1.14-win-x64.zip'},
+    status: {state: 'COMPLETED', supportsDesktopSetup: true, supportsOrganizationRetirement: true,
+      supportsSchoolMigrationExport: true, supportsDesktopTermManagement: true, supportsDesktopManagementAccounts: true,
+      supportsDesktopStructure: true, supportsDesktopTeacherAllocation: true, supportsDesktopScreenDutyHistory: true,
+      supportsDesktopDeviceConnections: true, supportsDesktopManagementOverview: true},
+    downloadError,
+  };
+}
+
+const regularWeb = page => page.getByRole('link', {name: /继续使用网页版|查看网页版可办栏目/});
+
+for (const error of [404, 'hash']) test(`failed ZIP GET (${error}) at a fully retired site leaves no false web fallback`, async ({browser}, info) => {
+  const policy = fullRetirement(error);
+  const {context, page, trace} = await prepare(browser, {policy, width: error === 404 ? 1440 : 390, localStorage: teacherStorage});
+  try {
+    await page.goto(origin + '/school-management?school=alpha');
+    await expect(page.getByText('A100', {exact: true})).toBeVisible();
+    await expect(regularWeb(page)).toHaveCount(0);
+    const downloads = [];
+    page.on('download', file => downloads.push(file.suggestedFilename()));
+    await page.getByRole('button', {name: '获取 Windows 管理端'}).click();
+    await expect(page.getByRole('status')).toContainText('本站的网页版管理栏目均已停办');
+    await expect(regularWeb(page)).toHaveCount(0);
+    await expect(page.getByRole('link', {name: '浏览器故障诊断'})).toBeVisible();
+    expect(trace.releases.filter(([, path]) => path.endsWith('.zip')).map(([method]) => method)).toEqual(['HEAD', 'GET', 'HEAD']);
+    expect(downloads).toEqual([]);
+    expect(trace.business).toEqual([]);
+    await page.screenshot({path: info.outputPath('download-failed.png'), fullPage: true, animations: 'disabled'});
+    policy.downloadError = null;
+    const saved = page.waitForEvent('download');
+    await page.getByRole('button', {name: '重试下载 Windows 管理端'}).click();
+    expect((await saved).suggestedFilename()).toBe(policy.release.fileName);
+    await expect(page.getByRole('status')).toContainText('文件校验通过');
+  } finally { await context.close(); }
+});
+
+for (const failure of ['statusError', 'manifestError', 'declarationError']) test(`failed ZIP keeps verified retirement when ${failure} blocks rechecking`, async ({browser}) => {
+  const policy = fullRetirement(404);
+  const {context, page, trace} = await prepare(browser, {policy, localStorage: teacherStorage});
+  try {
+    await page.goto(origin + '/school-management?school=alpha');
+    await expect(page.getByText('A100', {exact: true})).toBeVisible();
+    await expect(regularWeb(page)).toHaveCount(0);
+    policy[failure] = 503;
+    await page.getByRole('button', {name: '获取 Windows 管理端'}).click();
+    await expect(page.getByRole('status')).toContainText('暂时无法核对本站的网页版办理范围');
+    await expect(regularWeb(page)).toHaveCount(0);
+    expect(trace.business).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test('a removed release manifest stops retries against a remaining old ZIP until a new publication is verified', async ({browser}) => {
+  const policy = fullRetirement('hash');
+  const {context, page, trace} = await prepare(browser, {policy, localStorage: teacherStorage});
+  const zipGets = () => trace.releases.filter(([method, path]) => method === 'GET' && path.endsWith('.zip'));
+  try {
+    await page.goto(origin + '/school-management?school=alpha');
+    await expect(page.getByText('A100', {exact: true})).toBeVisible();
+    policy.manifestError = 404;
+    await page.getByRole('button', {name: '获取 Windows 管理端'}).click();
+    await expect(page.getByRole('status')).toContainText('本站暂未提供发行包');
+    await expect(regularWeb(page)).toHaveAttribute('href', /\/classworks-admin\?section=entry&school=alpha$/);
+    expect(zipGets()).toEqual([['GET', directory + policy.release.fileName]]);
+
+    policy.downloadError = null;
+    const recheck = page.getByRole('button', {name: '重新检查 Windows 管理端'});
+    await recheck.click();
+    await expect(page.getByRole('status')).toContainText('本站暂未提供发行包');
+    expect(zipGets()).toHaveLength(1);
+    await expect(page.getByRole('button', {name: '重试下载 Windows 管理端'})).toHaveCount(0);
+
+    policy.release = {...policy.release, version: '0.1.15', fileName: 'NPEduConsole-0.1.15-win-x64.zip'};
+    policy.manifestError = null;
+    await recheck.click();
+    await expect(page.getByRole('status')).toContainText('已重新核对本站发行包');
+    await expect(regularWeb(page)).toHaveCount(0);
+    const saved = page.waitForEvent('download');
+    await page.getByRole('button', {name: '重试下载 Windows 管理端'}).click();
+    expect((await saved).suggestedFilename()).toBe(policy.release.fileName);
+    expect(zipGets()).toHaveLength(2);
+    expect(trace.business).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test('failed ZIP rechecks a single restored section and links to the selected original school', async ({browser}, info) => {
+  const policy = fullRetirement(404);
+  const {context, page, trace} = await prepare(browser, {policy, width: 390, localStorage: teacherStorage});
+  try {
+    await page.goto(origin + '/school-management?school=alpha');
+    await expect(page.getByText('A100', {exact: true})).toBeVisible();
+    await expect(regularWeb(page)).toHaveCount(0);
+    policy.declaration.adminRetiredSections = retireableAdminSections.filter(section => section !== 'audit');
+    await page.getByRole('button', {name: '获取 Windows 管理端'}).click();
+    await expect(page.getByRole('status')).toContainText('甲校（A100）');
+    await expect(regularWeb(page)).toHaveAttribute('href', /\/classworks-admin\?section=entry&school=alpha$/);
+    await page.screenshot({path: info.outputPath('restored-audit.png'), fullPage: true, animations: 'disabled'});
+    await regularWeb(page).click();
+    const entry = page.getByRole('region', {name: '学校管理办理入口'});
+    await expect(entry.getByRole('button', {name: '审计记录', exact: true})).toBeVisible();
+    await expect(entry.getByRole('button', {name: '学生名单', exact: true})).toHaveCount(0);
+    expect(trace.business).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test('failed ZIP leaves the original retired term operation available for its owner to read once', async ({browser}) => {
+  const policy = fullRetirement('hash');
+  policy.profileError = 503;
+  const term = {id: 'alpha-archive', name: '秋季归档', academicYear: 2025, semester: 1, status: 'ARCHIVED'};
+  policy.memberRows = [{role: 'OWNER', school: {...alpha, terms: [term]}}, roles[1]];
+  const {context, page, trace} = await prepare(browser, {policy, localStorage: teacherStorage});
+  const requestId = 'fb7f84e9-052b-4d63-a813-b849bbd9183e';
+  const receiptPath = `/api/v2/admin/schools/alpha/term-preparation/status-receipts/${requestId}`;
+  const methods = [];
+  await context.route(api + receiptPath, route => {
+    methods.push(route.request().method());
+    return route.fulfill({status: 404, json: {code: 'TERM_STATUS_RECEIPT_NOT_FOUND'}});
+  });
+  await page.addInitScript(({key, operation}) => sessionStorage.setItem(key, JSON.stringify(operation)), {
+    key: termOperationStorageKey(api, 'handoff-owner', alpha.id), operation: {kind: 'status', school: alpha.id,
+      term: term.id, label: '秋季归档 · 学期状态', body: {action: 'ARCHIVE', requestId, rebindScreens: false}},
+  });
+  try {
+    await page.goto(origin + '/school-management?school=alpha');
+    await page.getByRole('button', {name: '获取 Windows 管理端'}).click();
+    await expect(page.getByRole('status')).toContainText('本站的网页版管理栏目均已停办');
+    await expect(regularWeb(page)).toHaveCount(0);
+    const pending = page.getByRole('link', {name: '核对原网页学期操作'});
+    await expect(pending).toHaveCount(0);
+    policy.profileError = null;
+    await page.getByRole('button', {name: '重新核对本人学期操作'}).click();
+    await expect(pending).toHaveAttribute('href', /\/classworks-admin\?section=terms&school=alpha&term=alpha-archive$/);
+    await pending.click();
+    await expect(page.getByText(/待核对：秋季归档/)).toBeVisible();
+    await page.getByRole('button', {name: '只读核对原操作'}).click();
+    await expect(page.getByText(/本站学期运维只可在网页核对/)).toBeVisible();
+    await expect(page.getByRole('button', {name: '按原编号重试'})).toHaveCount(0);
+    expect(methods).toEqual(['GET']);
+    expect(trace.business).toEqual([api + receiptPath]);
+  } finally { await context.close(); }
+});
+
+test('revocation during download clears the original school and leaves other schools unselected', async ({browser}) => {
+  const policy = fullRetirement(404);
+  const {context, page, trace} = await prepare(browser, {policy, localStorage: teacherStorage});
+  try {
+    await page.goto(origin + '/school-management?school=alpha');
+    await expect(page.getByText('A100', {exact: true})).toBeVisible();
+    policy.memberRows = [roles[1]];
+    policy.declaration.adminRetiredSections = retireableAdminSections.filter(section => section !== 'audit');
+    await page.getByRole('button', {name: '获取 Windows 管理端'}).click();
+    await expect(page.getByRole('status')).toContainText('原学校已不可访问');
+    await expect(page.locator('.management-entry__context strong')).toHaveCount(0);
+    await expect(regularWeb(page)).toHaveCount(0);
+    await chooseSchool(page, beta);
+    await expect(regularWeb(page)).toHaveAttribute('href', /\/classworks-admin\?section=entry&school=beta$/);
+    expect(trace.business).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test('a late ZIP failure cannot publish a fallback for a different school or account', async ({browser}) => {
+  const policy = fullRetirement(404);
+  const {context, page, trace} = await prepare(browser, {policy, localStorage: teacherStorage});
+  let finishDownload, startDownload;
+  const started = new Promise(resolve => { startDownload = resolve; });
+  const hold = new Promise(resolve => { finishDownload = resolve; });
+  policy.beforeDownload = () => { startDownload(); return hold; };
+  try {
+    await page.goto(origin + '/school-management?school=alpha');
+    await page.getByRole('button', {name: '获取 Windows 管理端'}).click();
+    await started;
+    await page.evaluate(() => document.querySelector('#app').__vue_app__.config.globalProperties.$router.push({
+      path: '/school-management', query: {school: 'beta'},
+    }));
+    await expect(page.getByText('B200', {exact: true})).toBeVisible();
+    const otherTab = await context.newPage();
+    await otherTab.route(origin + '/__test/session-switch', route => route.fulfill({contentType: 'text/html', body: '<title>session switch</title>'}));
+    await otherTab.goto(origin + '/__test/session-switch');
+    policy.memberRows = [roles[0]];
+    await otherTab.evaluate(() => {
+      localStorage.setItem('classworks-v2-access-token', 'other-user');
+      localStorage.setItem('classworks-v2-refresh-token', 'other-session');
+    });
+    await expect(page.getByText('原学校不可访问。请选择你可以管理的学校。')).toBeVisible();
+    finishDownload();
+    await expect(page.getByRole('status').filter({hasText: /下载未完成/})).toHaveCount(0);
+    await expect(regularWeb(page)).toHaveCount(0);
+    expect(trace.business).toEqual([]);
+  } finally { finishDownload(); await context.close(); }
+});
 
 async function chooseSchool(page, school, allowPublic = false) {
   const picker = page.getByRole('combobox', {name: '选择学校', exact: true});

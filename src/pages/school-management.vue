@@ -74,9 +74,17 @@
             prepend-icon="mdi-download"
             :loading="downloading"
             :disabled="!selectedSchool"
-            @click="download"
+            @click="download()"
           >
-            获取 Windows 管理端
+            {{ downloadReview ? '重试下载 Windows 管理端' : '获取 Windows 管理端' }}
+          </v-btn>
+          <v-btn
+            v-else-if="selectedSchool && sectionPolicy && !problem"
+            color="primary"
+            :loading="downloading"
+            @click="download(true)"
+          >
+            重新检查 Windows 管理端
           </v-btn>
           <v-btn
             v-if="webAvailable"
@@ -85,6 +93,21 @@
             :to="webTarget"
           >
             {{ webLabel }}
+          </v-btn>
+          <v-btn
+            v-if="pendingTermAvailable"
+            variant="outlined"
+            :to="{path: legacySchoolManagementPath, query: {section: 'terms', school: selectedSchool.id, term: pendingTerm.term}}"
+          >
+            核对原网页学期操作
+          </v-btn>
+          <v-btn
+            v-if="!checking && selectedSchool && pendingActorProblem && downloadReview !== 'school-unverified'"
+            variant="text"
+            :loading="checkingActor"
+            @click="checkPendingActor(lifetime)"
+          >
+            重新核对本人学期操作
           </v-btn>
           <v-btn
             v-if="portalRetired"
@@ -130,6 +153,7 @@ const checking = ref(true);
 const downloading = ref(false);
 const problem = ref('');
 const notice = ref('');
+const downloadReview = ref('');
 const release = ref(null);
 const schools = ref([]);
 const selectedSchoolId = ref('');
@@ -146,6 +170,8 @@ const requestedSchool = computed(() => {
 });
 const sectionPolicy = ref(null);
 const pendingActor = ref(null);
+const checkingActor = ref(false);
+const pendingActorProblem = ref(false);
 const addressRows = addresses?.separate ? [
   {label: 'Console 登录用 KV 服务地址', value: addresses.api},
   {label: '师生网页地址', value: addresses.website},
@@ -154,21 +180,55 @@ const portalRetired = computed(() => retireableAdminSections.every(section => se
 const pendingTerm = computed(() => selectedSchool.value && pendingActor.value
   ? readWebTermOperation(termOperationStorageKey(getServerUrl(), pendingActor.value, selectedSchool.value.id), selectedSchool.value.id)
   : null);
-const webAvailable = computed(() => !checking.value && (!portalRetired.value || !openingAccount ||
-  pendingActor.value === null || pendingTerm.value || problem.value));
+const pendingTermAvailable = computed(() => !checking.value && pendingTerm.value &&
+  !['checking', 'school-unverified'].includes(downloadReview.value));
+const webAvailable = computed(() => !checking.value && (!portalRetired.value || !openingAccount) &&
+  (!downloadReview.value || downloadReview.value === 'verified' && selectedSchool.value));
 const webLabel = computed(() => portalRetired.value && !openingAccount ? '管理员登录与 OWNER 恢复' :
-  pendingTerm.value ? '核对原网页学期操作' :
-    sectionPolicy.value?.retired.length ? '查看网页版可办栏目' : '继续使用网页版');
+  sectionPolicy.value?.retired.length ? '查看网页版可办栏目' : '继续使用网页版');
 const webTarget = computed(() => {
   const school = selectedSchool.value?.id ?? requestedSchool.value;
-  const section = pendingTerm.value ? 'terms' : sectionPolicy.value?.retired.length ? adminEntrySection : undefined;
-  return {path: legacySchoolManagementPath, query: {section, school,
-    ...(pendingTerm.value && {term: pendingTerm.value.term})}};
+  const section = sectionPolicy.value?.retired.length ? adminEntrySection : undefined;
+  return {path: legacySchoolManagementPath, query: {section, school}};
 });
 
 function isCurrent(attempt) {
   return attempt === lifetime && !attempt.signal.aborted &&
     screenAccountAccessAllowed() && accountKey() === openingAccount;
+}
+
+async function readSchools(signal) {
+  const source = await withRequestTimeout(signal, 4500, requestSignal => openingAccount
+    ? classworksV2Api.mySchools({signal: requestSignal}) : classworksV2Api.schools({signal: requestSignal}));
+  if (!Array.isArray(source)) throw Error();
+  const allowed = openingAccount
+    ? source.filter(membership => ['OWNER', 'ADMIN'].includes(membership?.role)).map(membership => membership.school) : source;
+  const rows = new Map();
+  for (const school of allowed) {
+    if (typeof school?.id === 'string' && school.id && typeof school.name === 'string' && school.name && typeof school.code === 'string' && school.code)
+      rows.set(school.id, {id: school.id, code: school.code, title: `${school.name}（${school.code}）`});
+  }
+  return rows;
+}
+
+async function readPendingActor(signal) {
+  const profile = await withRequestTimeout(signal, 4500, requestSignal => classworksV2Api.profile({signal: requestSignal}));
+  return typeof profile?.id === 'string' ? profile.id : null;
+}
+
+async function checkPendingActor(attempt) {
+  if (checkingActor.value || !isCurrent(attempt)) return;
+  checkingActor.value = true;
+  try {
+    const actor = await readPendingActor(attempt.signal);
+    if (!isCurrent(attempt)) return;
+    pendingActor.value = actor;
+    pendingActorProblem.value = !actor;
+  } catch {
+    if (isCurrent(attempt)) pendingActorProblem.value = true;
+  } finally {
+    if (isCurrent(attempt)) checkingActor.value = false;
+  }
 }
 
 async function readGuide() {
@@ -183,7 +243,10 @@ async function readGuide() {
   release.value = null;
   sectionPolicy.value = null;
   pendingActor.value = null;
+  checkingActor.value = false;
+  pendingActorProblem.value = false;
   downloading.value = false;
+  downloadReview.value = '';
   notice.value = '';
   if (!screenAccountAccessAllowed()) {
     await router.replace('/');
@@ -206,20 +269,11 @@ async function readGuide() {
       problem.value = '当前 KV 尚未完成开通，或未报告桌面支持。请从网页版继续。';
       return;
     }
-    const [source, availableRelease] = await Promise.all([
-      withRequestTimeout(signal, 4500, requestSignal => openingAccount
-        ? classworksV2Api.mySchools({signal: requestSignal}) : classworksV2Api.schools({signal: requestSignal})),
+    const [rows, availableRelease] = await Promise.all([
+      readSchools(signal),
       window.crypto?.subtle ? getConsoleRelease(signal) : null,
     ]);
     if (!isCurrent(attempt)) return;
-    const allowed = Array.isArray(source) ? (openingAccount
-      ? source.filter(membership => ['OWNER', 'ADMIN'].includes(membership?.role)).map(membership => membership.school)
-      : source) : [];
-    const rows = new Map();
-    for (const school of allowed) {
-      if (typeof school?.id === 'string' && school.id && typeof school.name === 'string' && school.name && typeof school.code === 'string' && school.code)
-        rows.set(school.id, {id: school.id, code: school.code, title: `${school.name}（${school.code}）`});
-    }
     if (!rows.size) {
       problem.value = openingAccount ? '当前账号没有可管理的学校。请继续在网页版核对登录。' : '暂未核对到可选学校。请继续使用网页版。';
       return;
@@ -230,18 +284,13 @@ async function readGuide() {
       : schools.value.length === 1 ? schools.value[0].id : '';
     if (!availableRelease) {
       problem.value = '本站暂未提供可校验的 Windows x64 发行包。请继续使用网页版。';
-      return;
     }
     release.value = availableRelease;
     try {
       const sections = await getAdminSectionPolicy(addresses, signal, () => status, availableRelease);
       if (!isCurrent(attempt)) return;
-      if (openingAccount && retireableAdminSections.every(section => sections.retired.includes(section))) {
-        const profile = await withRequestTimeout(signal, 4500, requestSignal => classworksV2Api.profile({signal: requestSignal}));
-        if (!isCurrent(attempt)) return;
-        pendingActor.value = profile?.id ?? null;
-      }
       sectionPolicy.value = sections;
+      if (openingAccount && sections.retired.includes('terms')) await checkPendingActor(attempt);
     } catch {
       // The dedicated administrator route will recheck its own policy and can offer the compatibility choice.
     }
@@ -252,20 +301,72 @@ async function readGuide() {
   }
 }
 
-async function download() {
+async function reviewDownloadOptions(signal, currentDownload, checkingRelease) {
+  downloadReview.value = 'checking';
+  notice.value = checkingRelease ? '正在重新核对本站的发行包和办理入口…'
+    : '下载或文件校验未完成。正在重新核对本站的办理入口…';
+  const mode = {requireVerifiedRead: true};
+  const releaseCheck = getConsoleRelease(signal, mode);
+  const [membership, policy, packageInfo] = await Promise.allSettled([
+    readSchools(signal),
+    releaseCheck.then(checked => getAdminSectionPolicy(addresses, signal, getInstanceSetupStatus, checked, mode)),
+    releaseCheck,
+  ]);
+  if (!currentDownload()) return;
+
+  if (policy.status === 'fulfilled') sectionPolicy.value = policy.value;
+  if (packageInfo.status === 'fulfilled') release.value = packageInfo.value;
+  if (membership.status === 'fulfilled') {
+    schools.value = [...membership.value.values()];
+  } else if ([401, 403].includes(membership.reason?.response?.status)) {
+    schools.value = [];
+  } else {
+    downloadReview.value = 'school-unverified';
+    notice.value = '下载未完成。暂时无法核对所选学校，请重试。';
+    return;
+  }
+  if (!selectedSchool.value) {
+    selectedSchoolId.value = '';
+    downloadReview.value = 'school-unverified';
+    notice.value = '下载未完成。原学校已不可访问。请选择你可以管理的学校。';
+    return;
+  }
+  if (openingAccount && !pendingActor.value && sectionPolicy.value?.retired.includes('terms')) pendingActorProblem.value = true;
+  if (policy.status === 'rejected') {
+    downloadReview.value = 'policy-unverified';
+    const retry = release.value ? '重试下载' : '重新检查发行包';
+    notice.value = `暂时无法核对本站的网页版办理范围。可以${retry}，或使用已安装的 Console。`;
+    return;
+  }
+  downloadReview.value = 'verified';
+  if (checkingRelease && release.value) {
+    notice.value = '已重新核对本站发行包，可以下载 Windows 管理端。';
+  } else if (portalRetired.value) {
+    notice.value = '下载未完成。本站的网页版管理栏目均已停办。可以重试下载、使用已安装的 Console，或联系站点管理员恢复所需栏目。';
+  } else {
+    const retry = release.value ? '下载未完成。可以重试下载' : '本站暂未提供发行包。可以重新检查发行包';
+    notice.value = `${retry}，或查看${selectedSchool.value.title}在本站仍可使用的网页版栏目。`;
+  }
+}
+
+async function download(checkingRelease = false) {
   const attempt = lifetime;
   const school = selectedSchool.value;
-  if (!isCurrent(attempt) || !school || !release.value || downloading.value) return;
+  if (!isCurrent(attempt) || !school || !checkingRelease && !release.value || downloading.value) return;
   const request = downloadAttempt = new window.AbortController();
   const {signal} = request;
   const currentDownload = () => isCurrent(attempt) && !signal.aborted && school === selectedSchool.value;
   downloading.value = true;
   notice.value = '正在下载并核对文件…';
   try {
-    if (await saveConsoleRelease(release.value, signal, currentDownload))
+    if (checkingRelease) {
+      await reviewDownloadOptions(signal, currentDownload, true);
+    } else if (await saveConsoleRelease(release.value, signal, currentDownload)) {
+      downloadReview.value = '';
       notice.value = '文件校验通过。完整解压后打开 NPEduConsole.App.exe。';
+    }
   } catch {
-    if (currentDownload()) notice.value = '下载或文件校验未完成。可以重试，也可以继续使用网页版。';
+    if (!checkingRelease && currentDownload()) await reviewDownloadOptions(signal, currentDownload, false);
   } finally {
     if (downloadAttempt === request) {
       downloadAttempt = null;
@@ -280,6 +381,7 @@ watch(selectedSchoolId, () => {
   downloadAttempt = null;
   downloading.value = false;
   notice.value = '';
+  downloadReview.value = '';
 }, {flush: 'sync'});
 onMounted(() => {
   void readGuide();

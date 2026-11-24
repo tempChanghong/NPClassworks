@@ -197,13 +197,26 @@ https://cs.example.com/setup
 
 #### 学校管理入口试点
 
-在本站核验已发布的 Windows x64 管理端和配套 KV 后，可另行开启常规入口试点。在同一份版本 `1` 部署声明中设置布尔字段 `"adminManagementHandoffPilot": true`，或构建时设置 `VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT=true`。首页角色卡、教师账号菜单、设置和已完成初始化页会进入共用引导，列出学校代码和 Console 登录所需的 KV 地址。分域部署会同时标明师生网页地址。浏览器核对声明、KV 开通状态和同站发行件。核对失败可使用「继续使用网页版」。
+在本站核验已发布的 Windows x64 管理端和配套 KV 后，可另行开启常规入口试点。在同一份版本 `1` 部署声明中设置布尔字段 `"adminManagementHandoffPilot": true`，或构建时设置 `VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT=true`。首页角色卡、教师账号菜单、设置和已完成初始化页会进入共用引导，列出学校代码和 Console 登录所需的 KV 地址。分域部署会同时标明师生网页地址。浏览器核对声明、KV 开通状态和同站发行件。下载失败后，浏览器重新核对本站栏目和所选学校权限。确认仍有开放栏目时，从原学校继续。暂时核对失败时可重试下载或使用已安装的 Console。全部停办时也可请站点管理员恢复所需栏目。原学期未决操作保留原编号的网页只读查询。暂时查不到本人身份时，从引导页重新核对即可。
 
 该开关默认关闭，与审计试点独立。回退时改为 `false` 或删除字段，再刷新网页。原书签、OAuth 回调、登录前 OWNER 恢复及完成初始化的原跳转继续使用 `/classworks-admin`。无需 KV 或数据库更新。
+
+如果复核确认发行清单或 ZIP 已下架，页面会丢弃原清单。重新发布清单和 ZIP 后，可在原页点「重新检查 Windows 管理端」，核对完成后再下载。
 
 #### 网页栏目停办试点
 
 校方用本站实际 KV 验收后，可在同一份站点声明的 `adminRetiredSections` 中加入准备停办的项，例如 `"adminRetiredSections": ["organization"]`。数组默认空。保留 `schemaVersion: 1` 及 `apiBaseUrl`，分域时填网页实际使用的 KV 地址，同源时可保留 `null`。这项设置影响使用该前端站点的所有学校，与常规入口和审计导航试点各自独立。
+
+为保留站点配置，请把启用项放在用于重建的站点环境文件中。两种 Compose 部署都使用后端仓的 `deploy/.env.production`，静态前端单独构建可用 `.env.production.local`。单独构建 Docker 镜像时，用同名 `--build-arg`。例如先试停学生名单及审计：
+
+```dotenv
+VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT=true
+VITE_ADMIN_RETIRED_SECTIONS=students,audit
+```
+
+构建会把逗号分隔的栏目 ID 写入原部署声明。留空表示各栏目照常开放。未知 ID 会报构建错误，两个管理入口试点开关仍分别生效。已有由网关提供的同路径部署声明可继续使用，由站点维护那一份内容。直接改 `dist` 或容器内生成的声明会在替换前端时丢失。
+
+调整后只重建并更新前端服务。独占网关模式执行 `docker compose --env-file deploy/.env.production up -d --no-deps --build frontend`。共享网关模式在 `up` 前加 `-f docker-compose.shared.yml`。只恢复一栏时从名单删除该 ID，重建后刷新浏览器，并从原学校书签核对恢复的栏目。全部撤回时清空名单。常规入口试点另将 `VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT` 改为 `false`。如由网关提供声明，更新那份声明后刷新即可。
 
 | 值 | 启用条件 |
 | --- | --- |

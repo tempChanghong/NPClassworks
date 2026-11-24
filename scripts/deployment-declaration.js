@@ -1,4 +1,5 @@
 import {configuredServerUrl} from '../src/utils/serverUrl.js';
+import {retireableAdminSections} from '../src/utils/consoleRelease.js';
 
 const filename = '.well-known/npclassworks-deployment.json';
 
@@ -16,8 +17,14 @@ export function deploymentDeclaration() {
       }
       const adminAuditNavigationPilot = config.env.VITE_ADMIN_AUDIT_NAVIGATION_PILOT === 'true';
       const adminManagementHandoffPilot = config.env.VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT === 'true';
+      const sections = new Set((config.env.VITE_ADMIN_RETIRED_SECTIONS ?? '').split(',').map(value => value.trim()).filter(Boolean));
+      for (const section of sections) {
+        if (!retireableAdminSections.includes(section)) throw new Error(`VITE_ADMIN_RETIRED_SECTIONS 有未知栏目：${section}`);
+      }
+      const adminRetiredSections = retireableAdminSections.filter(section => sections.has(section));
       json = JSON.stringify({schemaVersion: 1, apiBaseUrl,
-        ...(adminAuditNavigationPilot && {adminAuditNavigationPilot}), ...(adminManagementHandoffPilot && {adminManagementHandoffPilot})});
+        ...(adminAuditNavigationPilot && {adminAuditNavigationPilot}), ...(adminManagementHandoffPilot && {adminManagementHandoffPilot}),
+        ...(adminRetiredSections.length && {adminRetiredSections})});
     },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {

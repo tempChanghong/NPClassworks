@@ -93,17 +93,23 @@ async function readSetupDeclaration(addresses, signal) {
   return true;
 }
 
-export async function getConsoleRelease(signal) {
+export async function getConsoleRelease(signal, {requireVerifiedRead = false} = {}) {
   try {
     return await withRequestTimeout(signal, 3500, async deadline => {
       const options = {...requestOptions, signal: deadline};
       const response = await fetch(manifestPath, options);
-      if (response.status !== 200 || response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return null;
+      if ([404, 410].includes(response.status)) return null;
+      if (response.status !== 200 || response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
+        throw Error('无法核对本站的发行清单。');
       const release = parseConsoleRelease(JSON.parse(await (await readLimited(response, 4096)).text()));
-      if (!release || !isZipResponse(await fetch(release.path, {...options, method: 'HEAD'}), release)) return null;
+      if (!release) throw Error('无法核对本站的发行清单。');
+      const archive = await fetch(release.path, {...options, method: 'HEAD'});
+      if ([404, 410].includes(archive.status)) return null;
+      if (!isZipResponse(archive, release)) throw Error('无法核对本站的发行包。');
       return release;
     });
-  } catch {
+  } catch (error) {
+    if (requireVerifiedRead) throw error;
     return null;
   }
 }
@@ -138,7 +144,7 @@ function supportsRelease(release, minimumPatch) {
   return major > 0 || minor > 1 || minor === 1 && patch >= minimumPatch;
 }
 
-export async function getAdminSectionPolicy(addresses, signal, readSetupStatus, checkedRelease) {
+export async function getAdminSectionPolicy(addresses, signal, readSetupStatus, checkedRelease, {requireVerifiedRead = false} = {}) {
   const declaration = await fetchPublicDeployment(signal);
   const configured = declaration?.adminRetiredSections;
   if (configured !== undefined && !Array.isArray(configured)) throw Error();
@@ -152,7 +158,7 @@ export async function getAdminSectionPolicy(addresses, signal, readSetupStatus, 
   const auditNavigationPilot = declaration?.adminAuditNavigationPilot === true;
   const needsSetupStatus = retired.some(section => ['organization', 'migration', 'terms', 'accounts', 'structure', 'teachers', 'screens', 'npep-devices', 'overview'].includes(section));
   if (!retired.includes('npep-study') && !needsSetupStatus) return {retired, auditNavigationPilot};
-  const release = checkedRelease === undefined ? await getConsoleRelease(signal) : checkedRelease;
+  const release = checkedRelease === undefined ? await getConsoleRelease(signal, {requireVerifiedRead}) : checkedRelease;
   const studyRelease = retired.includes('npep-study') && supportsRelease(release, 7) ? release : null;
   let organizationRelease = null;
   let migrationRelease = null;
@@ -166,6 +172,8 @@ export async function getAdminSectionPolicy(addresses, signal, readSetupStatus, 
   if (needsSetupStatus && supportsRelease(release, 8) && readSetupStatus) {
     try {
       const status = await readSetupStatus({signal, timeout: 3500});
+      if (requireVerifiedRead && !['NEW', 'CONFIGURING', 'COMPLETED'].includes(status?.state))
+        throw Error('无法核对 KV 是否支持桌面办理。');
       if (status.state === 'COMPLETED') {
         if (retired.includes('organization') && status.supportsOrganizationRetirement === true) organizationRelease = release;
         if (retired.includes('migration') && status.supportsSchoolMigrationExport === true) migrationRelease = release;
@@ -177,7 +185,10 @@ export async function getAdminSectionPolicy(addresses, signal, readSetupStatus, 
         if (retired.includes('npep-devices') && supportsRelease(release, 12) && status.supportsDesktopDeviceConnections === true) deviceConnectionsRelease = release;
         if (retired.includes('overview') && supportsRelease(release, 13) && status.supportsDesktopManagementOverview === true) overviewRelease = release;
       }
-    } catch { /* Keep the compatibility entry if the target cannot confirm support. */ }
+    } catch (error) {
+      if (requireVerifiedRead) throw error;
+      // Keep the compatibility entry on a first visit when the target cannot confirm desktop support.
+    }
   }
   return {retired: retired.filter(section => (section !== 'npep-study' || studyRelease) &&
     (section !== 'organization' || organizationRelease) && (section !== 'migration' || migrationRelease) &&
