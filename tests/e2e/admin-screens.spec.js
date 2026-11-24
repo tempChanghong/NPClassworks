@@ -864,27 +864,30 @@ for (const [width, role] of [[1440, "OWNER"], [540, "ADMIN"]]) {
       const row = username => page.locator(".admin-entity-list .v-list-item").filter({hasText: `@${username}`});
       await expect(row("self")).toBeVisible();
       await expect(row("self").getByRole("button")).toHaveCount(0);
-      await page.locator(".v-select").filter({hasText: "学校角色"}).getByRole("combobox").first().click();
-      if (role === "OWNER") await page.getByRole("option", {name: "学校所有者", exact: true}).click();
-      else {
-        await expect(page.getByRole("option", {name: "学校所有者", exact: true})).toHaveCount(0);
-        await page.getByRole("option", {name: "管理员", exact: true}).click();
+      if (role === "OWNER") {
+        await page.locator(".v-select").filter({hasText: "学校角色"}).getByRole("combobox").first().click();
+        await page.getByRole("option", {name: "学校所有者", exact: true}).click();
+        await page.getByLabel("管理员短账号", {exact: true}).fill("new-admin");
+        await page.getByLabel("管理员姓名", {exact: true}).fill("新管理员");
+        await page.getByLabel("初始 PIN", {exact: true}).fill("1234");
+        await page.getByRole("button", {name: "返回教师工作台"}).click();
+        await expect(page.getByRole("dialog")).toContainText("放弃未保存的修改？");
+        await page.getByRole("dialog").getByRole("button", {name: "取消", exact: true}).click();
+        await page.getByRole("button", {name: "创建管理员", exact: true}).click();
+        await expect(row("new-admin")).toBeVisible();
+        expect(writes[0].body).toEqual({username: "new-admin", name: "新管理员", pin: "1234", role});
+        await expect(page.getByLabel("初始 PIN", {exact: true})).toHaveValue("");
+        const downloaded = page.waitForEvent("download");
+        await page.getByRole("button", {name: "下载本次初始凭据", exact: true}).click();
+        const download = await downloaded;
+        const csv = await readFile(await download.path(), "utf8");
+        expect(csv).toContain("new-admin"); expect(csv).toContain("1234");
+      } else {
+        await expect(page.getByRole("button", {name: "创建管理员", exact: true})).toHaveCount(0);
+        await expect(page.getByRole("button", {name: "下载本次初始凭据", exact: true})).toHaveCount(0);
+        expect(writes).toHaveLength(0);
       }
-      await page.getByLabel("管理员短账号", {exact: true}).fill("new-admin");
-      await page.getByLabel("管理员姓名", {exact: true}).fill("新管理员");
-      await page.getByLabel("初始 PIN", {exact: true}).fill("1234");
-      await page.getByRole("button", {name: "返回教师工作台"}).click();
-      await expect(page.getByRole("dialog")).toContainText("放弃未保存的修改？");
-      await page.getByRole("dialog").getByRole("button", {name: "取消", exact: true}).click();
-      await page.getByRole("button", {name: "创建管理员", exact: true}).click();
-      await expect(row("new-admin")).toBeVisible();
-      expect(writes[0].body).toEqual({username: "new-admin", name: "新管理员", pin: "1234", role});
-      await expect(page.getByLabel("初始 PIN", {exact: true})).toHaveValue("");
-      const downloaded = page.waitForEvent("download");
-      await page.getByRole("button", {name: "下载本次初始凭据", exact: true}).click();
-      const download = await downloaded;
-      const csv = await readFile(await download.path(), "utf8");
-      expect(csv).toContain("new-admin"); expect(csv).toContain("1234");
+      const writesBeforeAccountActions = writes.length;
       const action = async (desktop, mobile) => {
         if (width > 959) await row("teacher-a").getByRole("button", {name: desktop, exact: true}).click();
         else {
@@ -895,14 +898,14 @@ for (const [width, role] of [[1440, "OWNER"], [540, "ADMIN"]]) {
       await action("重置 PIN", "重置 PIN");
       await expect(page.getByRole("dialog")).toContainText("重置账号 PIN");
       await page.getByRole("dialog").getByRole("button", {name: "取消", exact: true}).click();
-      expect(writes).toHaveLength(1);
+      expect(writes).toHaveLength(writesBeforeAccountActions);
       await action("停用", "停用账号");
       await page.getByRole("dialog").getByRole("button", {name: "停用", exact: true}).click();
       await expect(row("teacher-a")).toContainText("已停用");
       await page.getByRole("button", {name: "撤销", exact: true}).click();
       await expect(row("teacher-a")).toContainText("可登录");
-      expect(writes.slice(1).map(req => req.body)).toEqual([{disabled: true}, {disabled: false}]);
-      await page.getByLabel("搜索姓名或账号", {exact: true}).fill("new-admin");
+      expect(writes.slice(writesBeforeAccountActions).map(req => req.body)).toEqual([{disabled: true}, {disabled: false}]);
+      await page.getByLabel("搜索姓名或账号", {exact: true}).fill(role === "OWNER" ? "new-admin" : "teacher-a");
       await expect(page.locator(".admin-entity-list .v-list-item")).toHaveCount(1);
       expect(errors).toEqual([]);
     } finally { await context.close(); }

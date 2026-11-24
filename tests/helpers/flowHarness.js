@@ -42,12 +42,17 @@ export async function createFlowHarness() {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const originals = new Map();
   const storage = memoryStorage();
+  const fetch = globalThis.fetch;
   const browser = Object.assign(new globalThis.EventTarget(), {
-    localStorage: storage, CustomEvent: globalThis.CustomEvent, setInterval, clearInterval, setTimeout, clearTimeout,
+    localStorage: storage, CustomEvent: globalThis.CustomEvent, AbortController: globalThis.AbortController,
+    setInterval, clearInterval, setTimeout, clearTimeout,
     location: {origin: "http://127.0.0.1", pathname: "/", hash: ""},
   });
   for (const [key, value] of Object.entries({
     window: browser, localStorage: storage, sessionStorage: memoryStorage(),
+    // This fixture represents a compatible site that does not publish a retirement policy.
+    fetch: (url, options) => url === '/.well-known/npclassworks-deployment.json'
+      ? Promise.resolve(new globalThis.Response(null, {status: 404})) : fetch(url, options),
     document: Object.assign(new globalThis.EventTarget(), {visibilityState: "visible"}),
     navigator: {onLine: true, locks: createBrowserLocks()},
   })) {
@@ -188,7 +193,7 @@ export async function createFlowHarness() {
       app.provide(matchedRouteKey, ref(router.currentRoute.value.matched[0]));
       app.provide(ssrContextKey, {});
       app.mount({}); mounted.push(app);
-      return {state, unmount() { mounted.splice(mounted.indexOf(app), 1); app.unmount(); }};
+      return {state, router, unmount() { mounted.splice(mounted.indexOf(app), 1); app.unmount(); }};
     },
     async openNpepManager() {
       const {useNpepManager} = await vite.ssrLoadModule('/src/composables/admin/useNpepManager.js');
@@ -324,8 +329,8 @@ export async function createFlowHarness() {
       const {default: manager} = await vite.ssrLoadModule("/src/components/admin/AcademicStructureManager.vue");
       const props = reactive({...initialProps});
       let state;
-      const app = renderer.createApp({setup() {
-        state = manager.setup(props, {expose() {}});
+      const app = renderer.createApp({setup(_, context) {
+        state = manager.setup(props, context);
         return () => null;
       }});
       app.provide(ssrContextKey, {});

@@ -1559,7 +1559,16 @@
         />
       </section>
     </template>
+    <AdminAccountUndoBar
+      v-if="signedIn && tab === 'accounts' && undoOffer"
+      :busy="undoBusy"
+      :message="undoOffer.message"
+      :remaining-seconds="remainingSeconds"
+      @dismiss="clearUndo"
+      @undo="undoAdminOperation"
+    />
     <AdminUndoSnackbar
+      v-else-if="tab !== 'accounts'"
       :busy="undoBusy"
       :offer="undoOffer"
       :remaining-seconds="remainingSeconds"
@@ -1575,6 +1584,7 @@ import {registerAppReloadBlocker} from "@/utils/appReloadProtection";
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter} from "vue-router";
 import {screenAccountAccessAllowed} from "@/utils/screenTemporaryExit";
 import ValidationReport from "@/components/v2/ValidationReport.vue";
+import AdminAccountUndoBar from "@/components/admin/AdminAccountUndoBar.vue";
 import AdminUndoSnackbar from "@/components/admin/AdminUndoSnackbar.vue";
 import AdminNavigationPanel from "@/components/admin/AdminNavigationPanel.vue";
 import AdminScreenAccountPanel from "@/components/admin/AdminScreenAccountPanel.vue";

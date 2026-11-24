@@ -20,7 +20,8 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, active, erro
   onScopeDispose(() => { disposed = true; loadGeneration++; scopeGeneration++; });
   function operationScope() {
     const schoolId = selectedSchoolId.value, generation = scopeGeneration;
-    return {schoolId, schoolName: selectedSchool.value?.school.name || "",
+    const school = selectedSchool.value?.school;
+    return {schoolId, schoolName: school?.name || "", schoolCode: school?.code,
       current: () => !disposed && active.value && Boolean(schoolId) && generation === scopeGeneration && schoolId === selectedSchoolId.value};
   }
   const accountSearch = ref("");
@@ -179,8 +180,10 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, active, erro
       successMessage.value = `账号已${action}，可在下方短时撤销。`;
       await loadLocalAccounts();
       if (!scope.current()) return;
+      const schoolLabel = `${scope.schoolName || "学校"}（${scope.schoolCode ? `学校代码 ${scope.schoolCode}` : `编号 ${schoolId}`}）`;
+      const accountLabel = `${account.name || "账号"}（${account.username ? `短账号 ${account.username}` : `编号 ${account.id}`}）`;
       offerUndo({
-        message: `已${action}账号“${account.name || account.username}”`,
+        message: `${schoolLabel} · 已${action}账号“${accountLabel}”`,
         undo: async () => {
           await classworksV2Api.updateLocalAccount(schoolId, account.id, {disabled: !disabled});
           if (!scope.current()) return;
