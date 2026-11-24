@@ -26,6 +26,10 @@
       >
         原教学空间编号：{{ teachingTarget.space }} · 科目编号：{{ teachingTarget.subject }}<span v-if="teachingTarget.teacher"> · 教师编号：{{ teachingTarget.teacher }}</span>
       </p>
+      <template v-if="screenTarget">
+        <p v-if="screenTarget.classId" class="text-break">原班级编号：{{ screenTarget.classId }}</p>
+        <p v-if="screenTarget.binding" class="text-break">原大屏绑定编号：{{ screenTarget.binding }}</p>
+      </template>
       <p class="mt-2">
         {{ guide.instructions }}
       </p>
@@ -93,6 +97,7 @@ const props = defineProps({
   term: {type: Object, default: null},
   accountId: {type: String, default: ''},
   teachingTarget: {type: Object, default: null},
+  screenTarget: {type: Object, default: null},
   originalTerm: Boolean,
   checkedRelease: {type: Object, default: null},
 });
@@ -112,7 +117,9 @@ const guides = {
   structure: {title: '组织与班级', emptyTerm: '尚未指定学期。请在原学校的学期管理中选择要办理的学期。',
     instructions: '在 NPEduConsole 0.1.10 或更新版本登录，选择原学校。维护年级或班级请从「班级与教务 → 学期管理 → 选中原学期 → 班级与名单」进入。办理科目与任课请打开该学期的「教学安排与师资」，总览待办可直接打开原对象。校名与教师登录方式从「账号与权限 → 教师登录设置」办理。'},
   teachers: {title: '教师分配', emptyTerm: '只建教师账号及全校快捷词可以不选学期。',
-    instructions: '使用 NPEduConsole 0.1.11 或更新版本。打开「班级与教务 → 教师账号 → 批量导入与分配」核对成员、邀请及本批新账号的初始 PIN。已有账号需要改 PIN 或恢复时，从教师账号页单独办理。岗位从原学期的「教学安排与师资」进入，快捷词从「作业录入设置」维护。'},
+    instructions: '使用 NPEduConsole 0.1.11 或更新版本。打开「班级与教务 → 教师账号 → 批量导入与分配」核对访问、邀请及本批初始 PIN。单个教师改 PIN 或恢复从教师账号页办理，岗位从原学期的「教学安排与师资」进入，岗位联动规则在「师资核对」，快捷词在「作业录入设置」。'},
+  screens: {title: '大屏设备', emptyTerm: '没有启用学期时，仍可按原学期和绑定编号核对历史大屏。',
+    instructions: '使用 NPEduConsole 0.1.11 或更新版本，选择原学校，打开「教室设备 → 大屏账号与值守」。核对原学期、班级和绑定编号，同班有多台屏时请选定原绑定。学期启用留下的待安排大屏按原启用轮次办理。快捷截止时间从「班级与教务 → 作业录入设置」维护。现场配对和大屏互联继续使用原入口。'},
 };
 const guide = computed(() => guides[props.retiredSection]);
 const release = ref(null);

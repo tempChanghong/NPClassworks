@@ -809,27 +809,48 @@ test("screen list preserves its snapshot after HTTP failure and shows fresh stat
 });
 
 test("quick settings retain edits typed after saving and still warn before leaving", async ({browser}) => {
-  const {context, page} = await openAdmin(browser, 1440, "ADMIN", {
-    quickDeadlines: [{label: "明早", dayOffset: 1, time: "07:30"}], quickInputs: [],
-  });
+  const path = `${api}/api/v2/admin/schools/school/homework-settings`;
+  let settings = {schoolId: "school", versions: {quickDeadlines: 1, quickInputs: 4}, subjects: [],
+    quickDeadlines: [{label: "明早", dayOffset: 1, time: "07:30"}], quickInputs: []};
   let release = () => {}, sent = null;
+  const receiptReads = [];
   const gate = new Promise(resolve => { release = resolve; });
+  const {context, page} = await openAdmin(browser, 1440, "ADMIN", {}, "screens", async context => {
+    await context.route(`${origin}/.well-known/npclassworks-deployment.json`, route => route.fulfill({json: {
+      schemaVersion: 1, apiBaseUrl: api, adminRetiredSections: ["teachers"],
+    }}));
+    await context.route(`${api}/api/v2/setup/status`, route => route.fulfill({json: {data: {
+      state: "COMPLETED", supportsDesktopTeacherAllocation: true,
+    }}}));
+    await context.route(`${origin}/downloads/npeduconsole/**`, route => route.request().method() === "HEAD"
+      ? route.fulfill({contentType: "application/zip", headers: {"Content-Length": "76890000"}})
+      : route.fulfill({json: {schemaVersion: 1, platform: "win-x64", version: "0.1.11", fileName: "NPEduConsole-0.1.11-win-x64.zip",
+        sizeBytes: 76890000, sha256: "a".repeat(64)}}));
+    await context.route(`${path}/receipts/**`, route => {
+      receiptReads.push(route.request().url().split('/').at(-1));
+      return route.fulfill({json: {data: {requestId: sent.requestId, settings}}});
+    });
+    await context.route(path, async route => {
+      if (route.request().method() === "GET") return route.fulfill({json: {data: settings}});
+      sent = route.request().postDataJSON();
+      await gate;
+      settings = {...settings, quickDeadlines: sent.quickDeadlines, versions: {...settings.versions, quickDeadlines: 2}};
+      await route.fulfill({status: 503, json: {message: "隔离测试：写入后回包丢失"}});
+    });
+  });
   try {
     const card = page.locator(".v-card").filter({has: page.locator(".v-card-title", {hasText: "作业快捷截止时间"})});
     await expect(card.locator(".quick-deadline-row")).toHaveCount(1);
+    await expect(page.locator('.admin-navigation').getByText('教师分配', {exact: true})).toHaveCount(0);
     await expect(card.getByLabel("按钮名称", {exact: true})).toHaveValue("明早");
-    await page.route(`${api}/api/v2/admin/schools/school/homework-settings`, async route => {
-      if (route.request().method() !== "PUT") return route.fallback();
-      sent = route.request().postDataJSON();
-      await gate;
-      await route.fulfill({json: {data: sent}});
-    });
     await card.getByLabel("按钮名称", {exact: true}).fill("本次提交");
-    await card.getByRole("button", {name: "保存全校配置", exact: true}).click();
+    await card.getByRole("button", {name: "保存截止时间", exact: true}).click();
     await expect.poll(() => sent?.quickDeadlines[0].label).toBe("本次提交");
     await card.getByLabel("按钮名称", {exact: true}).fill("后续未保存");
     release();
     await expect(page.getByText("本次提交已保存；之后输入的修改仍未保存，请再次保存。", {exact: true})).toBeVisible();
+    expect(receiptReads).toEqual([sent.requestId]);
+    expect(sent.expectedVersions).toEqual({quickDeadlines: 1});
     await expect(card.getByLabel("按钮名称", {exact: true})).toHaveValue("后续未保存");
     await page.getByRole("button", {name: "返回教师工作台"}).click();
     await expect(page.getByRole("dialog")).toContainText("放弃未保存的修改？");

@@ -55,12 +55,12 @@
         </div>
       </div>
       <v-alert
-        v-if="targetScreenId"
+        v-if="targetScreenId || targetClassId"
         class="mx-5 mb-2"
         type="info"
         variant="tonal"
       >
-        正在查看待办对应的大屏。
+        {{ targetScreenId ? '正在核对原大屏绑定。' : '请选择原班的具体大屏。' }}
         <v-btn
           size="small"
           variant="text"
@@ -70,7 +70,7 @@
         </v-btn>
       </v-alert>
       <v-btn
-        v-if="!targetScreenId && !mdAndUp"
+        v-if="!targetScreenId && !targetClassId && !mdAndUp"
         class="screen-filter-toggle mx-5 mb-2"
         :append-icon="filtersExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
         variant="tonal"
@@ -79,7 +79,7 @@
         {{ filterActive ? '搜索与筛选 · 已筛选' : '搜索与筛选' }}
       </v-btn>
       <v-card-text
-        v-show="!targetScreenId && (mdAndUp || filtersExpanded || filterActive)"
+        v-show="!targetScreenId && !targetClassId && (mdAndUp || filtersExpanded || filterActive)"
         class="account-filter-bar px-5 pb-2 pt-0"
       >
         <v-text-field
@@ -224,7 +224,7 @@
       <v-empty-state
         v-if="!visibleScreenAccounts.length && !screenBusy && !screenLoading && !screenLoadError && screenLoadedAt"
         icon="mdi-monitor-off"
-        :text="targetScreenId ? '本校未找到待办中的大屏，请核对最新列表。' : screenSearch || screenStatusFilter !== 'ALL' ? '没有符合筛选条件的大屏' : '当前学校还没有大屏账号'"
+        :text="targetScreenId || targetClassId ? '原学期或原班未找到符合条件的大屏，请核对最新绑定。' : screenSearch || screenStatusFilter !== 'ALL' ? '没有符合筛选条件的大屏' : '当前学校还没有大屏账号'"
       />
     </v-card>
   </div>
@@ -388,8 +388,8 @@ const {
 } = props.manager;
 
 const screenCreateDialog = ref(false);
-const visibleScreenAccounts = computed(() => props.targetScreenId
-  ? screenAccounts.value.filter(screen => screen.id === props.targetScreenId &&
+const visibleScreenAccounts = computed(() => props.targetScreenId || props.targetClassId
+  ? screenAccounts.value.filter(screen => (!props.targetScreenId || screen.id === props.targetScreenId) &&
     (!props.targetClassId || screen.administrativeClassId === props.targetClassId) &&
     (!props.targetTermId || screen.administrativeClass?.termId === props.targetTermId))
   : filteredScreenAccounts.value);

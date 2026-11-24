@@ -209,7 +209,8 @@ https://cs.example.com/setup
 | `terms` | 学期运维。先应用既有 `20261122123000_term_activation_rounds`、`20261124010000_term_details_receipts` 及其前置迁移，再部署新版 KV 和网页，放置 0.1.8 或更新的稳定版 ZIP 与同批清单。本站实际 KV 已完成初始化、返回 `supportsDesktopTermManagement: true` 且本站发行件可用时才停办。旧 KV 或缺少配套发行件时保留网页入口。 |
 | `accounts` | 账号与管理员。先核对已应用既有 `20261122100000_school_management_authority`，升级 KV 和网页，再发布 0.1.9 或更新稳定版 ZIP 与同批清单。实际 KV 已完成初始化、返回 `supportsDesktopManagementAccounts: true` 且本站发行件可用时才停办。旧 KV 或旧包使用网页兼容入口。 |
 | `structure` | 组织与班级。实际 KV 须已完成初始化、返回 `supportsDesktopStructure: true`，本站须提供 0.1.10 或更新的稳定版 ZIP 与同批清单。此次无新增数据库迁移，能力检查依赖既有 `20261122050000_grade_teaching_plan_receipts` 和 `20261122133000_class_subject_rule_receipts`。旧 KV、旧包或发行件不可用时保留网页。 |
-| `teachers` | 教师分配及作业快捷词。实际 KV 须已完成初始化、返回 `supportsDesktopTeacherAllocation: true`，本站须提供 0.1.11 或更新的稳定版 ZIP 与同批清单。此次无新增数据库迁移，依赖既有 `20261122070000_school_teacher_allocation_receipts` 与 `20261122090000_school_homework_settings_receipt`。其他栏目独立启用和回退。 |
+| `teachers` | 教师分配、岗位联动规则及作业快捷词。实际 KV 须已完成初始化、返回 `supportsDesktopTeacherAllocation: true`，本站须提供 0.1.11 或更新的稳定版 ZIP 与同批清单。此次无新增数据库迁移，依赖既有 `20261122070000_school_teacher_allocation_receipts`、`20261122090000_school_homework_settings_receipt` 和 `20261122130000_school_staff_policy_receipts`。 |
+| `screens` | 大屏设备及快捷截止时间。实际 KV 须已完成初始化、返回 `supportsDesktopScreenDutyHistory: true`，本站须提供 0.1.11 或更新的稳定版 ZIP 与同批清单。此次无新增数据库迁移，依赖既有 `20261122080000_classroom_screen_management`、`20261122090000_school_homework_settings_receipt` 与 `20261122123000_term_activation_rounds` 及其前置迁移。 |
 
 名单中符合条件的栏目从宽窄菜单移除，审计停办时也从「网页版兼容」移除。原书签、网页登录和固定 OAuth 回跳继续使用同一路径。`npep-noise` 仍指向自习监测，`npep` 仍指向可用的「大屏互联」。已登录的原学校 OWNER 或 ADMIN 能看到按书签核对的学校和学期，以及 Console 办理路径。本站提供可校验的 Windows x64 发行件时，页面也会提供下载。原学校失权或显式指定的学期不存在时显示原编号和原因；归档自习书签会提示桌面办理范围。适用栏目在声明确认前不加载旧业务。仅停办座位表时，开放的监测报告和照片仍使用共用班级目录。旧站点返回 404、410 或旧 SPA 的 HTML 时沿用原网页；声明无效、超时或 KV 地址不一致时可重新核对，也可明确选择本次按兼容方式打开网页版。
 
@@ -224,6 +225,8 @@ https://cs.example.com/setup
 `structure` 只停办「组织与班级」。书签按原学校和学期核对，含原教学空间、科目或教师编号的链接会保留这些对象。原对象缺失时请回总览核对。桌面从「班级与教务 → 学期管理 → 教学安排与师资」办理，也可从总览的班科冲突直达。首次启用前先确认原网页的组织、任课和教师登录策略草稿已妥善处理。移除 `structure` 并刷新可单独恢复网页。
 
 `teachers` 从 Console「班级与教务 → 教师账号 → 批量导入与分配」办理账号、直接访问与待认领邀请，从「作业录入设置 → 快捷词」维护快捷词。仍可单独撤销登录方式切换前的邀请或收回停用普通教师的直接访问；已有任课、职责按原规则保留。初始 PIN 可从当次写入结果交付，旧 PIN 重导时保留旧凭据。旧 KV 书签在同校同学期可继续网页办理。让管理员先处理现有快捷词草稿及未确认写入，再修改声明。移除 `teachers` 并刷新可恢复这一栏。
+
+`screens` 从 Console「教室设备 → 大屏账号与值守」办理。用原学期、班和绑定编号核对同班多屏；已归档的屏可在目录里查看。学期启用后尚待安排的屏走本次启用轮次，快捷截止时间在「作业录入设置」。旧 KV 或旧包仍可从原学校、原学期的网页书签办理。保留「大屏互联」和现场配对。确认旧页的大屏表单和截止时间草稿已处理后再启用，移除 `screens` 并刷新可独立恢复。两栏都可在升级既有数据库、部署 KV 与网页、发布配套发行件并按校验收后分别加入声明。
 
 ### 3.5 上线验收
 
