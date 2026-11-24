@@ -27,9 +27,13 @@
       />
     </v-card-text>
 
-    <v-divider class="admin-navigation__desktop" />
+    <v-divider
+      v-if="groups.length || auditNavigationPilot"
+      class="admin-navigation__desktop"
+    />
 
     <v-list
+      v-if="groups.length"
       class="admin-navigation__desktop pa-2"
       density="comfortable"
       nav

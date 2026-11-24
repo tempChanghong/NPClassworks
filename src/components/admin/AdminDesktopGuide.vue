@@ -5,9 +5,14 @@
     variant="tonal"
   >
     <h2 class="text-h6 font-weight-medium">
-      {{ retiredSection ? `网页版已停止办理${guide.title}` : '在 NPEduConsole 查看审计记录' }}
+      {{ entry ? '在 NPEduConsole 办理学校管理' : retiredSection ? `网页版已停止办理${guide.title}` : '在 NPEduConsole 查看审计记录' }}
     </h2>
-    <template v-if="retiredSection">
+    <template v-if="entry">
+      <p class="mt-2">
+        使用 NPEduConsole 0.1.13 或更新版本，登录并选择同一所学校。当前学期请打开「学校总览」。需要核对其他学期时，从「班级与教务 → 学期管理 → 查看诊断」进入。
+      </p>
+    </template>
+    <template v-else-if="retiredSection">
       <p class="mt-1 text-break">
         原学校：{{ school.name }}（编号 {{ school.id }}）
       </p>
@@ -63,11 +68,18 @@
         获取 Windows 管理端
       </v-btn>
       <v-btn
-        v-if="!retiredSection"
+        v-if="!retiredSection && !entry"
         variant="text"
         @click="$emit('continue-web')"
       >
         继续使用网页版
+      </v-btn>
+      <v-btn
+        v-if="retiredSection === 'overview'"
+        variant="text"
+        :to="{path: '/settings', query: {section: 'diagnostics'}}"
+      >
+        浏览器故障诊断
       </v-btn>
     </div>
     <p
@@ -93,6 +105,7 @@ import {getConsoleRelease, saveConsoleRelease} from '@/utils/consoleRelease.js';
 defineEmits(['continue-web']);
 const props = defineProps({
   retiredSection: {type: String, default: ''},
+  entry: Boolean,
   school: {type: Object, default: null},
   term: {type: Object, default: null},
   accountId: {type: String, default: ''},
@@ -102,6 +115,8 @@ const props = defineProps({
   checkedRelease: {type: Object, default: null},
 });
 const guides = {
+  overview: {title: '管理总览', emptyTerm: '本链接按学校核对。桌面学校总览会显示真实的当前启用学期状态。',
+    instructions: '使用 NPEduConsole 0.1.13 或更新版本，登录并选择原学校。查看当前学期时打开「学校总览」；查看指定学期时，从「班级与教务 → 学期管理 → 选中原学期 → 查看诊断」进入。浏览器故障包可在「设置 → 故障诊断」下载。'},
   audit: {title: '审计记录', emptyTerm: '按学校查询审计，不需要选择学期。', instructions: '在 Windows 上打开 NPEduConsole，登录并选择原学校，再从左栏进入「审计记录」。'},
   students: {title: '学生名单', instructions: '在 Windows 上打开 NPEduConsole，登录并选择原学校，进入「班级与教务 → 学期管理」，选中原学期后打开「班级与名单」。'},
   'npep-seating': {title: '自习座位表', instructions: '在 Windows 上打开 NPEduConsole，登录并选择原学校，进入「班级与教务 → 学校自习」，选中行政班后打开「座位图与逐屏状态」。'},
@@ -146,7 +161,7 @@ async function download() {
     await saveConsoleRelease(release.value, lifetime.signal);
     if (!lifetime.signal.aborted) notice.value = '文件校验通过。解压后打开 NPEduConsole.App.exe。';
   } catch {
-    if (!lifetime.signal.aborted) notice.value = props.retiredSection
+    if (!lifetime.signal.aborted) notice.value = props.retiredSection || props.entry
       ? '下载或文件校验未完成。可以重试或向学校获取 Windows 管理端。'
       : '下载或文件校验未完成。可以重试，也可继续使用网页版。';
   } finally {

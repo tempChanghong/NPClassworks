@@ -661,8 +661,8 @@ export const classworksV2Api = {
       ...(screen ? {headers: screenHeaders()} : {}), signal,
     }));
   },
-  async profile() {
-    return unwrap(await client.get("/accounts/profile"));
+  async profile({signal} = {}) {
+    return unwrap(await client.get("/accounts/profile", {signal}));
   },
   async logout() {
     return unwrap(await client.post("/accounts/logout"));
