@@ -1234,7 +1234,7 @@
 <script setup>
 import {computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch} from "vue";
 import {registerAppReloadBlocker} from "@/utils/appReloadProtection";
-import {onBeforeRouteLeave, useRoute, useRouter} from "vue-router";
+import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter} from "vue-router";
 import {screenAccountAccessAllowed} from "@/utils/screenTemporaryExit";
 import ValidationReport from "@/components/v2/ValidationReport.vue";
 import AdminUndoSnackbar from "@/components/admin/AdminUndoSnackbar.vue";
@@ -1289,8 +1289,8 @@ const router = useRouter();
 const savedAdminContext = loadAdminContext();
 const signedIn = ref(Boolean(getAccountTokens().accessToken));
 const returnedAudit = takeAuditReturn();
-const explicitAuditSchoolId = normalizeAuditTarget(route.query.section, route.query.school) ?? returnedAudit?.schoolId;
-const requestedSchoolId = String(route.query.school || returnedAudit?.schoolId || savedAdminContext.schoolId || "");
+let explicitAuditSchoolId = normalizeAuditTarget(route.query.section, route.query.school) ?? returnedAudit?.schoolId ?? null;
+let requestedSchoolId = explicitAuditSchoolId ?? String(route.query.school || savedAdminContext.schoolId || "");
 let requestedTermId = String(route.query.term || savedAdminContext.termId || "");
 
 const providers = ref([]);
@@ -1588,7 +1588,8 @@ function takeAuditReturn() {
   try {
     const intent = JSON.parse(sessionStorage.getItem(ADMIN_AUDIT_RETURN_KEY) || "null");
     sessionStorage.removeItem(ADMIN_AUDIT_RETURN_KEY);
-    if (signedIn.value && !route.query.section && intent?.expiresAt > Date.now() && typeof intent.schoolId === "string")
+    if (signedIn.value && !route.query.section && intent?.expiresAt > Date.now() &&
+      (intent.schoolId === null || typeof intent.schoolId === "string"))
       return intent;
   } catch {
     // An unavailable session store does not change the login flow.
@@ -1597,14 +1598,18 @@ function takeAuditReturn() {
 }
 
 function normalizeAuditTarget(section, school) {
-  return section === "audit" && typeof school === "string" && school.length > 0 ? school : null;
+  if (section !== "audit" || school === undefined) return null;
+  // An ambiguous explicit scope requires a manual choice, including on a fresh PIN login.
+  return typeof school === "string" ? school : "";
 }
 
 async function openAdminOAuth(provider) {
   try {
     sessionStorage.removeItem(ADMIN_AUDIT_RETURN_KEY);
     if (tab.value === "audit")
-      sessionStorage.setItem(ADMIN_AUDIT_RETURN_KEY, JSON.stringify({schoolId: requestedSchoolId, expiresAt: Date.now() + 15 * 60_000}));
+      sessionStorage.setItem(ADMIN_AUDIT_RETURN_KEY, JSON.stringify({
+        schoolId: explicitAuditSchoolId ?? (requestedSchoolId || null), expiresAt: Date.now() + 15 * 60_000
+      }));
   } catch {
     // Keep the fixed OAuth return path even when local return context cannot be stored.
   }
@@ -1633,29 +1638,35 @@ function parseOrganization() {
   }
 }
 
+let bootstrapVersion = 0;
 async function bootstrap() {
+  const version = ++bootstrapVersion;
   errorMessage.value = "";
   try {
-    [providers.value, publicSchools.value, localAuthStatus.value] = await Promise.all([
+    const publicValues = await Promise.all([
       getOAuthProviders(),
       classworksV2Api.schools(),
       getLocalAuthStatus(),
     ]);
+    if (version !== bootstrapVersion) return;
+    [providers.value, publicSchools.value, localAuthStatus.value] = publicValues;
     if (!loginSchoolCode.value && publicSchools.value.length) {
       loginSchoolCode.value = (publicSchools.value.find(school => school.id === requestedSchoolId) || publicSchools.value[0]).code;
     }
     if (!signedIn.value) return;
     adminMembershipsStatus.value = "loading";
-    [profile.value, schoolMemberships.value] = await Promise.all([
+    const memberships = await Promise.all([
       classworksV2Api.profile(),
       classworksV2Api.mySchools(),
     ]);
+    if (version !== bootstrapVersion) return;
+    [profile.value, schoolMemberships.value] = memberships;
     adminMembershipsStatus.value = "loaded";
     const canManage = id => managerMemberships.value.some(({school}) => school.id === id);
     const selectedSchoolLost = selectedSchoolId.value && !canManage(selectedSchoolId.value);
     if (selectedSchoolLost) selectedSchoolId.value = "";
     if (tab.value === "audit" && !selectedSchoolId.value &&
-      (selectedSchoolLost || auditScopeUnavailable.value || (explicitAuditSchoolId && !canManage(explicitAuditSchoolId)))) {
+      (selectedSchoolLost || auditScopeUnavailable.value || (explicitAuditSchoolId !== null && !canManage(explicitAuditSchoolId)))) {
       auditScopeUnavailable.value = true;
       return;
     }
@@ -1663,6 +1674,7 @@ async function bootstrap() {
       selectedSchoolId.value = canManage(requestedSchoolId) ? requestedSchoolId : managerMemberships.value[0].school.id;
     }
   } catch (error) {
+    if (version !== bootstrapVersion) return;
     if (signedIn.value) adminMembershipsStatus.value = "error";
     errorMessage.value = describeApiError(error, "加载学校管理信息失败");
   }
@@ -2347,7 +2359,28 @@ watch([tab, selectedSchoolId, selectedTermId], ([section, schoolId, termId]) => 
     String(route.query.term || "") === termId;
   if (!unchanged) void router.replace({query: nextQuery});
 });
-watch(() => route.query.section, (section) => {
+onBeforeRouteUpdate(to => {
+  const target = normalizeAuditTarget(to.query.section, to.query.school);
+  if (target !== null && target !== selectedSchoolId.value && currentSectionHasUnsavedChanges.value)
+    return confirmDiscardCurrentSection();
+});
+watch([() => route.query.section, () => route.query.school], ([section, school]) => {
+  const target = normalizeAuditTarget(section, school);
+  if (target !== null) {
+    explicitAuditSchoolId = target;
+    requestedSchoolId = target;
+    if (target !== selectedSchoolId.value) {
+      // A history entry may change schools without unmounting this page. Drop the old viewer before rechecking access.
+      requestedTermId = typeof route.query.term === "string" ? route.query.term : "";
+      selectedSchoolId.value = "";
+      selectedTermId.value = "";
+      auditScopeUnavailable.value = false;
+      continueWebAudit.value = false;
+      tab.value = "audit";
+      void bootstrap();
+      return;
+    }
+  }
   const value = normalizeAdminSection(section);
   if (!ADMIN_TABS.has(value) || value === tab.value) return;
   void navigateAdminTab(value).then((changed) => {
@@ -2389,6 +2422,7 @@ onMounted(() => {
   bootstrap();
 });
 onUnmounted(() => {
+  bootstrapVersion++;
   window.removeEventListener("beforeunload", warnBeforeUnload);
 });
 </script>
