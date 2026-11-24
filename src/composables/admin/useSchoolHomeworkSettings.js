@@ -126,8 +126,8 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
   }
 
   async function loadSchoolHomeworkSettings(force = false) {
-    // Both panels already share this draft; re-entering a panel must not supersede its pending save.
-    if (saving.value || homeworkSettingsReady.value && force !== true) return;
+    // Both panels share the in-flight read as well as the draft. A school change clears this scope synchronously.
+    if (homeworkSettingsBusy.value || homeworkSettingsReady.value && force !== true) return;
     const schoolId = selectedSchoolId.value;
     const version = ++requestVersion;
     const current = () => version === requestVersion && schoolId === selectedSchoolId.value;

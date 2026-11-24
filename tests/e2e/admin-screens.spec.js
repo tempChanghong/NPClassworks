@@ -1010,100 +1010,155 @@ test("screen account dialog keeps input after a failed create and returns focus 
   } finally { await context.close(); }
 });
 
-for (const width of [1440, 540]) {
-  test(`school homework settings keep both panels connected at ${width}px`, async ({browser}) => {
-    const settings = {
-      quickDeadlines: [{label: "明早", dayOffset: 1, time: "07:30"}],
-      quickInputs: [{label: "练习", text: "完成练习", group: "常用", subjectIds: ["math"], insertMode: "INLINE"}],
-    };
-    const {context, page, writes, errors} = await openAdmin(browser, width, "ADMIN", settings);
-    const switchTab = async title => {
-      if (width > 959) await page.locator(".admin-navigation").getByText(title, {exact: true}).click();
-      else {
-        await page.locator(".admin-mobile-page-switcher .v-select").getByRole("combobox").first().click();
-        await page.getByRole("option", {name: `${["大屏互联", "自习监测", "自习座位表"].includes(title) ? "NPEP" : "日常管理"} · ${title}`}).click();
-      }
-    };
-    try {
-      const deadlineCard = page.locator(".v-card").filter({has: page.locator(".v-card-title", {hasText: "作业快捷截止时间"})});
-      await expect(deadlineCard.locator(".quick-deadline-row")).toHaveCount(1);
-      await expect(deadlineCard.getByLabel("按钮名称", {exact: true})).toHaveValue("明早");
-      await expect(deadlineCard.getByRole("button", {name: "删除此快捷时间"})).toBeDisabled();
-      expect(await deadlineCard.locator(".quick-deadline-row").evaluate(el => window.getComputedStyle(el).gridTemplateColumns.split(" ").length))
-        .toBe(width <= 600 ? 2 : 4);
-      await deadlineCard.locator(".v-select").getByRole("combobox").first().click();
-      await page.getByRole("option", {name: "下周一", exact: true}).click();
-      await deadlineCard.getByRole("button", {name: "保存全校配置", exact: true}).click();
-      await expect.poll(() => writes.length).toBe(1);
-      expect(writes[0].body.quickDeadlines).toEqual([{label: "明早", time: "07:30", dateRule: "next-weekday", weekday: 1}]);
-      expect(writes[0].body.quickInputs).toEqual(settings.quickInputs);
-      await expect(page.getByText("全校作业快捷时间和快捷词已保存；教师端和大屏刷新后生效。", {exact: true})).toBeVisible();
-      await switchTab("教师分配");
-      const inputCard = page.locator(".v-card").filter({has: page.locator(".v-card-title", {hasText: "作业快捷输入"})});
-      await expect(inputCard.getByLabel("按钮名称", {exact: true})).toHaveValue("练习");
-      await inputCard.getByRole("button", {name: "删除此快捷词"}).click();
-      await expect(inputCard).toContainText("当前已关闭快捷输入");
-      await page.getByRole("button", {name: "返回教师工作台"}).click();
-      const guard = page.getByRole("dialog");
-      await expect(guard).toContainText("放弃未保存的修改？");
-      await guard.getByRole("button", {name: "取消", exact: true}).click();
-      await inputCard.getByRole("button", {name: "保存全校配置", exact: true}).click();
-      await expect.poll(() => writes.length).toBe(2);
-      expect(writes[1].body).toEqual({quickDeadlines: writes[0].body.quickDeadlines, quickInputs: []});
-      await expect(inputCard.getByRole("button", {name: "保存全校配置", exact: true})).not.toHaveClass(/v-btn--loading/);
-      await switchTab("大屏设备");
-      await expect(deadlineCard.locator(".v-select")).toContainText("下周一");
-      expect(errors).toEqual([]);
-    } finally { await context.close(); }
-  });
+function schoolHomeworkSettings(schoolId, label, quickInputs = []) {
+  return {schoolId, versions: {quickDeadlines: 2, quickInputs: 7}, subjects: [{id: "math", name: "数学"}],
+    quickDeadlines: [{label, dayOffset: 1, time: "07:30", dateRule: "relative"}], quickInputs};
 }
 
-for (const failB of [false, true]) {
-  test(`school settings ignore late A responses and ${failB ? "require retry after B fails" : "save only B's loaded form"}`, async ({browser}) => {
-    let release = () => {}, unavailable = failB;
-    const gate = new Promise(resolve => { release = resolve; });
-    const settings = label => ({quickDeadlines: [{label, dayOffset: 1, time: "07:30"}], quickInputs: []});
-    const writes = [];
-    const {context, page, errors} = await openAdmin(browser, 1440, "ADMIN", {}, "screens", async context => {
-      await context.route(url => url.origin === api && url.pathname === "/api/v2/me/schools", r => r.fulfill({json: {data: ["school", "school-b"].map(id => ({role: "ADMIN", school:
-        {id, name: id === "school" ? "A学校" : "B学校", terms: [{id: `term-${id}`, name: "当前学期", status: "ACTIVE"}]},
-      }))}}));
-      await context.route(`${api}/api/v2/admin/schools/*/homework-settings`, async r => {
-        const id = new URL(r.request().url()).pathname.split("/")[5];
-        if (r.request().method() === "PUT") {
-          writes.push({id, data: r.request().postDataJSON()});
-          return r.fulfill({json: {data: r.request().postDataJSON()}});
-        }
-        if (id === "school") await gate;
-        if (id === "school-b" && unavailable) return r.fulfill({status: 503, json: {message: "B学校配置读取失败"}});
-        return r.fulfill({json: {data: settings(id === "school" ? "A配置" : "B配置")}});
-      });
-    });
-    try {
-      const card = page.locator(".v-card").filter({has: page.locator(".v-card-title", {hasText: "作业快捷截止时间"})});
-      await page.locator(".v-select").filter({hasText: /^学校/}).first().click();
-      await page.getByRole("option", {name: /B学校/}).click();
-      if (failB) {
-        await expect(card.getByRole("button", {name: "重新读取配置"})).toBeVisible();
-        await expect(card.getByRole("button", {name: "保存全校配置"})).toHaveCount(0);
-        unavailable = false;
-        await card.getByRole("button", {name: "重新读取配置"}).click();
-      }
-      await expect(card.getByLabel("按钮名称", {exact: true})).toHaveValue("B配置");
-      const lateResponse = page.waitForResponse(response => response.url() === `${api}/api/v2/admin/schools/school/homework-settings`
-        && response.request().method() === "GET");
-      release();
-      await lateResponse;
-      await expect(card.getByLabel("按钮名称", {exact: true})).toHaveValue("B配置");
-      await card.getByLabel("按钮名称", {exact: true}).fill("B新配置");
-      await card.getByRole("button", {name: "保存全校配置", exact: true}).click();
-      await expect.poll(() => writes.length).toBe(1);
-      expect(writes[0].id).toBe("school-b");
-      expect(writes[0].data.quickDeadlines[0].label).toBe("B新配置");
-      expect(errors).toEqual([]);
-    } finally { release(); await context.close(); }
+async function mockVersionedHomeworkSettings(context, states, {beforeRead} = {}) {
+  const writes = [];
+  await context.route(`${api}/api/v2/admin/schools/*/homework-settings`, async route => {
+    const request = route.request();
+    const id = new URL(request.url()).pathname.split("/")[5];
+    const current = states[id];
+    expect(current).toBeDefined();
+    if (request.method() === "GET") {
+      const failure = await beforeRead?.(id);
+      if (failure) return route.fulfill({status: 503, json: {message: failure}});
+      return route.fulfill({json: {data: current}});
+    }
+    expect(request.method()).toBe("PUT");
+    const body = request.postDataJSON();
+    const sections = ["quickDeadlines", "quickInputs"].filter(partition => Object.hasOwn(body, partition));
+    expect(sections).toHaveLength(1);
+    const [section] = sections;
+    expect(body.expectedVersions).toEqual({[section]: current.versions[section]});
+    expect(body.requestId).toMatch(/^[0-9a-f-]{36}$/i);
+    writes.push({id, body});
+    states[id] = {...current, [section]: body[section], versions: {...current.versions, [section]: current.versions[section] + 1}};
+    return route.fulfill({json: {data: {requestId: body.requestId, settings: states[id]}}});
   });
+  return writes;
 }
+
+const homeworkTest = test.extend({channel: "msedge"});
+
+test.describe("versioned homework settings in school management", () => {
+  for (const width of [1440, 540]) {
+    homeworkTest(`school homework settings keep both panels connected at ${width}px`, async ({browser}) => {
+      const input = {label: "练习", text: "完成练习", group: "常用", subjectIds: ["math"], insertMode: "INLINE"};
+      const states = {school: schoolHomeworkSettings("school", "明早", [input])};
+      let writes;
+      const {context, page, errors} = await openAdmin(browser, width, "ADMIN", {}, "screens", async context => {
+        writes = await mockVersionedHomeworkSettings(context, states);
+      });
+      try {
+        const deadlineCard = page.locator(".v-card").filter({has: page.locator(".v-card-title", {hasText: "作业快捷截止时间"})});
+        await expect(deadlineCard.locator(".quick-deadline-row")).toHaveCount(1);
+        await expect(deadlineCard.getByLabel("按钮名称", {exact: true})).toHaveValue("明早");
+        await expect(deadlineCard.getByRole("button", {name: "删除此快捷时间"})).toBeDisabled();
+        expect(await deadlineCard.locator(".quick-deadline-row").evaluate(el => window.getComputedStyle(el).gridTemplateColumns.split(" ").length))
+          .toBe(width <= 600 ? 2 : 4);
+        await deadlineCard.locator(".v-select").getByRole("combobox").first().click();
+        await page.getByRole("option", {name: "下周一", exact: true}).click();
+        await deadlineCard.getByRole("button", {name: "保存截止时间", exact: true}).click();
+        await expect.poll(() => writes.length).toBe(1);
+        expect(writes[0].id).toBe("school");
+        expect(writes[0].body.quickDeadlines).toEqual([{label: "明早", time: "07:30", dateRule: "next-weekday", weekday: 1}]);
+        expect(writes[0].body).not.toHaveProperty("quickInputs");
+        expect(states.school.quickInputs).toEqual([input]);
+        await expect(page.getByText("截止时间已保存；教师端和大屏刷新后生效。", {exact: true})).toBeVisible();
+        await navigateAdmin(page, "教师分配");
+        const inputCard = page.locator(".v-card").filter({has: page.locator(".v-card-title", {hasText: "作业快捷输入"})});
+        await expect(inputCard.getByLabel("按钮名称", {exact: true})).toHaveValue("练习");
+        await inputCard.getByRole("button", {name: "删除此快捷词"}).click();
+        await expect(inputCard).toContainText("当前已关闭快捷输入");
+        await navigateAdmin(page, "大屏设备");
+        const guard = page.getByRole("dialog");
+        await expect(guard).toContainText("放弃未保存的修改？");
+        await guard.getByRole("button", {name: "取消", exact: true}).click();
+        await expect(inputCard).toContainText("当前已关闭快捷输入");
+        expect(writes).toHaveLength(1);
+        await inputCard.getByRole("button", {name: "保存快捷词", exact: true}).click();
+        await expect.poll(() => writes.length).toBe(2);
+        expect(writes[1].id).toBe("school");
+        expect(writes[1].body.quickInputs).toEqual([]);
+        expect(writes[1].body).not.toHaveProperty("quickDeadlines");
+        expect(writes[1].body.requestId).not.toBe(writes[0].body.requestId);
+        expect(states.school.versions).toEqual({quickDeadlines: 3, quickInputs: 8});
+        await expect(page.getByText("快捷词已保存；教师端和大屏刷新后生效。", {exact: true})).toBeVisible();
+        await navigateAdmin(page, "大屏设备");
+        await page.reload();
+        await expect(deadlineCard.locator(".v-select")).toContainText("下周一");
+        await navigateAdmin(page, "教师分配");
+        await expect(inputCard).toContainText("当前已关闭快捷输入");
+        expect(errors).toEqual([]);
+      } finally { await context.close(); }
+    });
+  }
+
+  for (const failB of [false, true]) {
+    homeworkTest(`school settings ignore late A responses and ${failB ? "require retry after B fails" : "save only B's loaded form"}`, async ({browser}) => {
+      let release = () => {}, unavailable = failB;
+      const gate = new Promise(resolve => { release = resolve; });
+      const settingsB = {...schoolHomeworkSettings("school-b", "B配置"), versions: {quickDeadlines: 11, quickInputs: 13}};
+      const states = {school: schoolHomeworkSettings("school", "A配置"), "school-b": settingsB};
+      const reads = [];
+      let writes;
+      const {context, page, errors} = await openAdmin(browser, 1440, "ADMIN", {}, "screens", async context => {
+        await context.route(url => url.origin === api && url.pathname === "/api/v2/me/schools", r => r.fulfill({json: {data: ["school", "school-b"].map(id => ({role: "ADMIN", school:
+          {id, name: id === "school" ? "A学校" : "B学校", terms: [{id: id === "school" ? "term" : "term-b", name: "当前学期", status: "ACTIVE"}]},
+        }))}}));
+        writes = await mockVersionedHomeworkSettings(context, states, {beforeRead: async id => {
+          reads.push(id);
+          if (id === "school") await gate;
+          if (id === "school-b" && unavailable) return "B学校配置读取失败";
+        }});
+      });
+      try {
+        const card = page.locator(".v-card").filter({has: page.locator(".v-card-title", {hasText: "作业快捷截止时间"})});
+        const retry = card.getByRole("button", {name: "重新读取配置"});
+        const save = card.getByRole("button", {name: "保存截止时间", exact: true});
+        await expect.poll(() => reads).toContain("school");
+        await page.locator(".v-select").filter({hasText: /^学校/}).first().click();
+        await page.getByRole("option", {name: /B学校/}).click();
+        if (failB) {
+          await expect(retry).toBeVisible();
+          await expect(save).toHaveCount(0);
+        } else {
+          await expect(card.getByLabel("按钮名称", {exact: true})).toHaveValue("B配置");
+        }
+        expect(reads.filter(id => id === "school-b")).toEqual(["school-b"]);
+        const lateResponse = page.waitForResponse(response => response.url() === `${api}/api/v2/admin/schools/school/homework-settings`
+          && response.request().method() === "GET");
+        release();
+        const response = await lateResponse;
+        expect((await response.json()).data.schoolId).toBe("school");
+        if (failB) {
+          await expect(retry).toBeVisible();
+          await expect(save).toHaveCount(0);
+          await expect(card.getByLabel("按钮名称", {exact: true})).toHaveCount(0);
+          expect(writes).toEqual([]);
+          unavailable = false;
+          await retry.click();
+          await expect.poll(() => reads.filter(id => id === "school-b").length).toBe(2);
+        }
+        await expect(card.getByLabel("按钮名称", {exact: true})).toHaveValue("B配置");
+        await card.getByLabel("按钮名称", {exact: true}).fill("B新配置");
+        await save.click();
+        await expect(page.getByText("截止时间已保存；教师端和大屏刷新后生效。", {exact: true})).toBeVisible();
+        expect(writes.map(({id}) => id)).toEqual(["school-b"]);
+        expect(writes[0].body.quickDeadlines[0].label).toBe("B新配置");
+        expect(states.school.quickDeadlines[0].label).toBe("A配置");
+        expect(states.school.versions).toEqual({quickDeadlines: 2, quickInputs: 7});
+        expect(states["school-b"].versions).toEqual({quickDeadlines: 12, quickInputs: 13});
+        await page.reload();
+        await expect(card.getByLabel("按钮名称", {exact: true})).toHaveValue("B新配置");
+        expect(errors).toEqual([]);
+      } finally { release(); await context.close(); }
+    });
+  }
+});
 
 test('NPEP group seat publication uses real file controls, retains drafts and separates download from viewing', async ({browser}) => {
   for (const width of [1440, 720]) {
