@@ -671,7 +671,7 @@
                         预检
                       </v-btn>
                       <v-btn
-                        :disabled="!assignmentReport?.valid"
+                        :disabled="!assignmentReport?.valid || assignmentReport.imported"
                         :loading="assignmentBusy"
                         color="primary"
                         @click="commitAssignment"
@@ -679,12 +679,12 @@
                         确认分配
                       </v-btn>
                       <v-btn
-                        v-if="recentCredentials.length"
+                        v-if="teacherCredentials.length"
                         prepend-icon="mdi-download-outline"
                         variant="text"
-                        @click="downloadRecentCredentials"
+                        @click="downloadTeacherCredentials"
                       >
-                        下载本次凭据
+                        另存本次教师分配凭据（CSV）
                       </v-btn>
                     </div>
                     <validation-report
@@ -1374,6 +1374,10 @@ const batchMode = ref(false);
 const assignmentBatchText = ref("");
 const assignmentReport = ref(null);
 const assignmentBusy = ref(false);
+const teacherCredentials = ref([]);
+let assignmentScope = 0;
+let assignmentEdit = 0;
+let rosterRead = 0;
 const recentCredentials = ref([]);
 
 const homeworkSettingsManager = useSchoolHomeworkSettings({selectedSchoolId, errorMessage, successMessage});
@@ -1525,7 +1529,7 @@ const teacherAssignmentHelp = computed(() => selectedTeacherAuthMode.value === "
   ? "教师尚未登录也可以分配；其首次使用相同邮箱 OAuth 登录后会自动获得这些班级。"
   : selectedTeacherAuthMode.value === "SHARED_PASSWORD"
     ? "系统会立即创建教师短账号；教师使用学校通用口令登录。"
-    : "系统会立即创建教师短账号；教师使用各自 PIN 登录，登录一次后默认可保持180天。");
+    : "网页版会为已有短账号重设填写的 PIN。若只需交付新教师的初始 PIN，可在 NPEduConsole 的「批量导入与分配」结果页另存 CSV。");
 const termOptions = computed(() => (selectedSchool.value?.school.terms || []).map((term) => ({
   title: `${term.name} · ${termStatusName(term.status)}`,
   value: term.id,
@@ -1923,48 +1927,89 @@ function importTeacherAssignments(payload, dryRun) {
     : classworksV2Api.importLocalTeachers(payload, dryRun);
 }
 
+function teacherDeliveryRows(payload, mode, schoolName) {
+  if (mode === "OAUTH_EMAIL") return [];
+  const people = new Map();
+  for (const row of Array.isArray(payload.assignments) ? payload.assignments : []) {
+    if (!row || typeof row !== "object") continue;
+    const username = String(row.username ?? "").trim().toLowerCase();
+    const name = String(row.name ?? "").trim();
+    const pin = mode === "LOCAL_PIN" ? row.pin : "使用学校通用教师口令";
+    const existing = people.get(username);
+    if (existing && (existing.pin !== pin || existing.name !== name))
+      throw new Error("同一教师短账号有不同姓名或 PIN，请先统一再提交。");
+    const person = existing ?? {school: schoolName, username, name, pin, codes: new Set()};
+    const spaces = row.workspaceCodes ?? row.workspaces;
+    if (Array.isArray(spaces)) {
+      for (const code of spaces) person.codes.add(String(code).trim().toUpperCase());
+    }
+    people.set(username, person);
+  }
+  return Array.from(people.values(), ({codes, ...row}) => ({...row, workspaces: [...codes].join("、")}));
+}
+
+function teacherValidationError(error) {
+  const report = validationFromError(error);
+  if (!report) return null;
+  const {valid, errors, warnings, summary} = report;
+  return {valid, errors, warnings, summary};
+}
+
 async function previewAssignment() {
+  if (assignmentBusy.value || !selectedSchool.value || !selectedTermId.value) return;
+  const scope = assignmentScope, edit = assignmentEdit;
   assignmentBusy.value = true;
   errorMessage.value = "";
   try {
-    assignmentReport.value = await importTeacherAssignments(assignmentPayload(), true);
+    const payload = assignmentPayload();
+    teacherDeliveryRows(payload, selectedTeacherAuthMode.value, selectedSchool.value.school.name);
+    const report = await importTeacherAssignments(payload, true);
+    if (scope === assignmentScope && edit === assignmentEdit) assignmentReport.value = report;
   } catch (error) {
-    assignmentReport.value = validationFromError(error);
+    if (scope !== assignmentScope || edit !== assignmentEdit) return;
+    assignmentReport.value = teacherValidationError(error);
+    if ([401, 403].includes(error?.response?.status)) teacherCredentials.value = [];
     if (!assignmentReport.value) errorMessage.value = describeApiError(error, "教师分配预检失败");
   } finally {
-    assignmentBusy.value = false;
+    if (scope === assignmentScope) assignmentBusy.value = false;
   }
 }
 
 async function commitAssignment() {
+  if (assignmentBusy.value || !assignmentReport.value?.valid || assignmentReport.value.imported || !selectedSchool.value || !selectedTermId.value) return;
+  const scope = assignmentScope, edit = assignmentEdit;
   assignmentBusy.value = true;
+  teacherCredentials.value = [];
   try {
     const payload = assignmentPayload();
-    assignmentReport.value = await importTeacherAssignments(payload, false);
-    recentCredentials.value = selectedTeacherAuthMode.value === "OAUTH_EMAIL"
-      ? []
-      : payload.assignments.map((assignment) => ({
-          school: selectedSchool.value?.school.name || "",
-          name: assignment.name,
-          username: assignment.username,
-          pin: assignment.pin || "使用学校通用教师口令",
-          workspaces: assignment.workspaceCodes.join("、"),
-        }));
+    const rows = teacherDeliveryRows(payload, selectedTeacherAuthMode.value, selectedSchool.value.school.name);
+    const report = await importTeacherAssignments(payload, false);
+    if (scope !== assignmentScope) return;
+    if (!report?.valid || report.imported !== true || report.dryRun !== false ||
+        (report.term && report.term.id !== payload.termId))
+      throw new Error("服务器未确认本次分配，请先核对教师名册。");
+    teacherCredentials.value = rows;
     successMessage.value = "教师教学空间分配成功";
-    selectedWorkspaceCodes.value = [];
-    teacherPin.value = "";
-    if (batchMode.value) assignmentBatchText.value = "";
+    if (edit === assignmentEdit) {
+      selectedWorkspaceCodes.value = [];
+      teacherPin.value = "";
+      if (batchMode.value) assignmentBatchText.value = "";
+      assignmentReport.value = report;
+    }
     await loadRoster();
   } catch (error) {
-    assignmentReport.value = validationFromError(error);
+    if (scope !== assignmentScope) return;
+    if (edit === assignmentEdit) assignmentReport.value = teacherValidationError(error);
     errorMessage.value = describeApiError(error, "教师分配失败");
   } finally {
-    assignmentBusy.value = false;
+    if (scope === assignmentScope) assignmentBusy.value = false;
   }
 }
 
 function csvCell(value) {
-  return `"${String(value ?? "").replaceAll('"', '""')}"`;
+  const text = String(value ?? "");
+  const prefix = /^[\t\r\n]|^\s*[=+@-]/.test(text) ? "'" : "";
+  return `"${prefix}${text.replaceAll('"', '""')}"`;
 }
 
 function downloadCsv(filename, headers, rows) {
@@ -1981,10 +2026,17 @@ function downloadCsv(filename, headers, rows) {
 }
 
 function downloadRecentCredentials() {
-  downloadCsv(
-    "教师初始凭据.csv",
+  downloadCredentials("本次账号凭据.csv", recentCredentials.value);
+}
+
+function downloadTeacherCredentials() {
+  if (teacherCredentials.value.length) downloadCredentials("教师初始凭据.csv", teacherCredentials.value);
+}
+
+function downloadCredentials(filename, credentials) {
+  downloadCsv(filename,
     ["学校", "姓名", "短账号", "初始PIN/登录说明", "教学空间代码"],
-    recentCredentials.value.map((item) => [
+    credentials.map((item) => [
       item.school,
       item.name,
       item.username,
@@ -1995,21 +2047,27 @@ function downloadRecentCredentials() {
 }
 
 async function loadRoster() {
+  const read = ++rosterRead;
   if (!selectedSchoolId.value || !selectedTermId.value) {
     roster.value = null;
     return;
   }
   rosterBusy.value = true;
   try {
-    roster.value = await classworksV2Api.workspaceMemberships(
+    const result = await classworksV2Api.workspaceMemberships(
       selectedSchoolId.value,
       selectedTermId.value,
     );
+    if (read === rosterRead) roster.value = result;
   } catch (error) {
+    if (read !== rosterRead) return;
     roster.value = null;
+    if ([401, 403].includes(error?.response?.status)) {
+      invalidateTeacherAssignment();
+    }
     errorMessage.value = describeApiError(error, "加载教师名册失败");
   } finally {
-    rosterBusy.value = false;
+    if (read === rosterRead) rosterBusy.value = false;
   }
 }
 
@@ -2329,6 +2387,28 @@ async function submitWebTermPlan(school, plan, force) {
   throw new Error(`本次零写入。${result.changes?.join(" ") || "请重新预览。"}`);
 }
 
+function invalidateTeacherAssignment() {
+  assignmentScope++;
+  assignmentBusy.value = false;
+  assignmentReport.value = null;
+  teacherCredentials.value = [];
+  teacherPin.value = "";
+  teacherName.value = "";
+  teacherUsername.value = "";
+  teacherEmail.value = "";
+  assignmentBatchText.value = "";
+  selectedWorkspaceCodes.value = [];
+}
+watch([selectedSchoolId, selectedTermId, signedIn, () => profile.value?.id, () => selectedSchool.value?.role,
+  selectedTeacherAuthMode], () => {
+  rosterRead++;
+  rosterBusy.value = false;
+  roster.value = null;
+  invalidateTeacherAssignment();
+}, {flush: "sync"});
+watch(tab, (_, previous) => {
+  if (previous === "teachers") invalidateTeacherAssignment();
+}, {flush: "sync"});
 watch(selectedSchoolId, () => {
   if (selectedSchoolId.value) auditScopeUnavailable.value = false;
   termStatusScope += 1;
@@ -2362,8 +2442,9 @@ watch([
   batchMode,
   assignmentBatchText,
 ], () => {
+  assignmentEdit++;
   assignmentReport.value = null;
-}, {deep: true});
+}, {deep: true, flush: "sync"});
 watch(selectedTermId, () => {
   selectedWorkspaceCodes.value = [];
   assignmentReport.value = null;
@@ -2462,6 +2543,8 @@ onMounted(() => {
   bootstrap();
 });
 onUnmounted(() => {
+  assignmentScope++;
+  rosterRead++;
   bootstrapVersion++;
   window.removeEventListener("beforeunload", warnBeforeUnload);
 });
