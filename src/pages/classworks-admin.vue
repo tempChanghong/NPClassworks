@@ -247,7 +247,7 @@
         :audit-navigation-pilot="auditNavigationPilot"
         :school-options="schoolOptions"
         :term-options="termOptions"
-        :show-term="tab !== 'migration'"
+        :show-term="tab !== 'migration' && tab !== 'accounts'"
       />
 
       <v-card class="admin-mobile-page-switcher mb-5 rounded-xl">
@@ -824,7 +824,33 @@
         </v-window-item>
 
         <v-window-item value="accounts">
+          <v-alert
+            v-if="tab === 'accounts' && pageScopeIssue"
+            type="warning"
+            variant="tonal"
+            role="status"
+          >
+            {{ pageScopeIssue }} {{ pageScope.schoolId }} {{ pageScope.accountId }}
+          </v-alert>
+          <v-alert
+            v-if="accountWorkspace && pageScope.accountId"
+            class="mb-4"
+            type="info"
+            variant="tonal"
+          >
+            <div>原账号编号：{{ pageScope.accountId }}</div>
+            <div v-if="accountsLoaded && !originalAccount">
+              该账号已不在本校账号名册。
+            </div>
+            <v-btn
+              variant="text"
+              @click="replacePageScope(selectedSchoolId, null)"
+            >
+              查看本校全部账号
+            </v-btn>
+          </v-alert>
           <AdminAccountPanel
+            v-if="accountWorkspace"
             v-model:admin-name="newAdminName"
             v-model:admin-pin="newAdminPin"
             v-model:admin-role="newAdminRole"
@@ -832,12 +858,13 @@
             v-model:school-id="guardedSchoolId"
             v-model:search="accountSearch"
             v-model:status-filter="accountStatusFilter"
-            :accounts="filteredLocalAccounts"
+            :accounts="visibleLocalAccounts"
             :account-summary="accountSummary"
             :admin-memberships-status="adminMembershipsStatus"
             :admin-role-options="adminRoleOptions"
             :busy="accountBusy"
             :can-manage-administrators="selectedSchool?.role === 'OWNER'"
+            :allow-create="!pageScope.accountId"
             :has-manager-membership="Boolean(managerMemberships.length)"
             :has-recent-credentials="Boolean(recentCredentials.length)"
             :profile-id="profile?.id"
@@ -1380,14 +1407,21 @@
           >
             原学期编号：{{ pageScope.termId }}
           </div>
+          <div
+            v-if="pageScope.accountId"
+            class="text-break"
+          >
+            原账号编号：{{ pageScope.accountId }}
+          </div>
         </v-alert>
         <AdminDesktopGuide
           v-else
-          :key="`${tab}:${pageScope.schoolId}:${pageScope.termId}`"
+          :key="`${tab}:${pageScope.schoolId}:${pageScope.termId}:${pageScope.accountId ?? ''}`"
           :retired-section="tab"
           :school="pageScopeSchool"
           :term="pageScopeTerm"
           :original-term="Boolean(activeExplicitScope?.termId)"
+          :account-id="pageScope.accountId || ''"
           :checked-release="retiredGuideRelease"
         />
       </section>
@@ -1597,7 +1631,7 @@ const hiddenNavigationSections = computed(() => sectionPolicy.value
   : sectionPolicyError.value ? [] : retireableAdminSections);
 const retiredGuideRelease = computed(() => ({'npep-study': sectionPolicy.value?.studyRelease,
   organization: sectionPolicy.value?.organizationRelease, migration: sectionPolicy.value?.migrationRelease,
-  terms: sectionPolicy.value?.termsRelease})[tab.value] ?? null);
+  terms: sectionPolicy.value?.termsRelease, accounts: sectionPolicy.value?.accountsRelease})[tab.value] ?? null);
 
 async function loadSectionPolicy() {
   sectionPolicyError.value = false;
@@ -1707,6 +1741,8 @@ const pageScopeIssue = computed(() => {
   if (adminMembershipsStatus.value !== 'loaded') return tab.value === 'migration' ? '正在核验源学校…' : '正在核验原学校和学期…';
   if (tab.value === 'migration' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未指明源学校。请选择需要迁出的学校。';
   if (tab.value === 'terms' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未指明学校。请选择需要办理学期的学校。';
+  if (tab.value === 'accounts' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未明确指定学校，请选择有权限的学校。';
+  if (tab.value === 'accounts' && activeExplicitScope.value?.accountId === '') return '原账号编号无效，请核对书签。';
   if (!pageScopeSchool.value) return activeExplicitScope.value ? '原学校不可访问，或书签未明确指定原学校。' : '请选择有权限的学校。';
   if (pageScope.value.termId !== null && !pageScopeTerm.value) return '原学期不存在或不可访问，请核对书签中的学期。';
   if (tab.value === 'students' && !pageScopeTerm.value) return '请选择原学校中要办理名单的学期。';
@@ -1718,8 +1754,11 @@ const legacySectionReady = computed(() => Boolean(sectionPolicy.value && !interc
   (pageScope.value.termId === null || pageScopeTerm.value?.id === selectedTermId.value)));
 const npepSectionReady = computed(() => Boolean(selectedSchool.value && selectedSchoolId.value === pageScopeSchool.value?.id &&
   (pageScope.value.termId === null || pageScopeTerm.value?.id === selectedTermId.value)));
+const accountWorkspace = computed(() => tab.value === 'accounts' && !interceptSection.value && !pageScopeIssue.value &&
+  signedIn.value && Boolean(pageScopeSchool.value && selectedSchoolId.value === pageScopeSchool.value.id));
 const {
   localAccounts,
+  accountsLoaded,
   accountBusy,
   accountSearch,
   accountStatusFilter,
@@ -1736,8 +1775,10 @@ const {
   setAccountDisabled,
   deactivateAccount,
   accountSummary,
-} = useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage, successMessage,
+} = useAdminAccounts({selectedSchoolId, selectedSchool, active: accountWorkspace, errorMessage, successMessage,
   recentCredentials, roleName, offerUndo, bootstrap, loadRoster});
+const originalAccount = computed(() => localAccounts.value.find(row => row.id === pageScope.value.accountId));
+const visibleLocalAccounts = computed(() => pageScope.value.accountId ? [originalAccount.value].filter(Boolean) : filteredLocalAccounts.value);
 const authModeDescription = computed(() => ({
   LOCAL_PIN: "每位教师使用短账号和个人 PIN。",
   SHARED_PASSWORD: "极简方案：每位教师仍有短账号，但全校共用一个口令。口令泄露后可冒用任意教师，请定期更换。",
@@ -1879,7 +1920,8 @@ function takeAdminScopeReturn() {
     if (signedIn.value && !route.query.section && intent?.expiresAt > Date.now()) {
       const section = intent.section ?? 'audit';
       if (isScopedAdminSection(section))
-        return {section, scope: readPageScope({section, school: intent.schoolId ?? undefined, term: intent.termId ?? undefined})};
+        return {section, scope: readPageScope({section, school: intent.schoolId ?? undefined, term: intent.termId ?? undefined,
+          account: intent.accountId ?? undefined})};
     }
   } catch {
     // An unavailable session store does not change the login flow.
@@ -1891,8 +1933,12 @@ function isScopedAdminSection(section) {
   return retireableAdminSections.includes(section) || section === 'npep-devices';
 }
 
-function readPageScope({section, school, term}) {
+function readPageScope({section, school, term, account}) {
   section = normalizeAdminSection(section);
+  if (section === 'accounts' && (school !== undefined || term !== undefined || account !== undefined)) {
+    return {section, schoolId: typeof school === 'string' ? school : '', termId: null,
+      accountId: account === undefined ? null : typeof account === 'string' && /^[A-Za-z0-9_-]{1,191}$/.test(account) ? account : ''};
+  }
   if (section === 'migration' && (school !== undefined || term !== undefined)) {
     // A term-only bookmark carries intent but does not identify a source school.
     return {section, schoolId: typeof school === 'string' ? school : '', termId: null};
@@ -1905,8 +1951,9 @@ function readPageScope({section, school, term}) {
   return {section, schoolId: id(school), termId: id(term)};
 }
 
-async function replacePageScope(school, term) {
-  const query = {...route.query, section: tab.value, school, term: term ?? undefined, screen: undefined, classId: undefined};
+async function replacePageScope(school, term, accountId) {
+  const query = {...route.query, section: tab.value, school, term: term ?? undefined,
+    account: accountId ?? undefined, screen: undefined, classId: undefined};
   await router.replace({query});
 }
 
@@ -1916,7 +1963,8 @@ async function openAdminOAuth(provider) {
     if (isScopedAdminSection(tab.value))
       sessionStorage.setItem(ADMIN_AUDIT_RETURN_KEY, JSON.stringify({
         section: tab.value, schoolId: activeExplicitScope.value ? activeExplicitScope.value.schoolId : requestedSchoolId || null,
-        termId: activeExplicitScope.value?.termId ?? null, expiresAt: Date.now() + 15 * 60_000,
+        termId: activeExplicitScope.value?.termId ?? null, accountId: activeExplicitScope.value?.accountId ?? null,
+        expiresAt: Date.now() + 15 * 60_000,
       }));
   } catch {
     // Keep the fixed OAuth return path even when local return context cannot be stored.
@@ -2857,7 +2905,6 @@ watch(tab, (_, previous) => {
   if (previous === "teachers") invalidateTeacherAssignment();
 }, {flush: "sync"});
 function loadAdminSummaries() {
-  loadLocalAccounts();
   loadScreenAccounts();
   loadSchoolHomeworkSettings();
 }
@@ -2902,7 +2949,6 @@ watch(selectedTermId, () => {
 });
 watch([selectedTermId, selectedSchoolId, () => selectedSchool.value?.role, selectedTeacherAuthMode], loadRoster);
 watch(tab, (value) => {
-  if (value === "accounts") loadLocalAccounts();
   if (value === "screens") {
     loadRoster();
     loadScreenAccounts();
@@ -2921,9 +2967,10 @@ watch([tab, selectedSchoolId, selectedTermId], ([section, schoolId, termId]) => 
   }
   if (activeExplicitScope.value) return;
   const nextQuery = {...route.query, section, school: schoolId};
-  const urlTermId = section === 'migration' ? '' : termId;
+  const urlTermId = section === 'migration' || section === 'accounts' ? '' : termId;
   if (urlTermId) nextQuery.term = urlTermId;
   else delete nextQuery.term;
+  if (section !== 'accounts') delete nextQuery.account;
   if (section !== "screens" || route.query.school !== schoolId || route.query.term !== termId) {
     delete nextQuery.screen;
     delete nextQuery.classId;
@@ -2935,6 +2982,7 @@ watch([tab, selectedSchoolId, selectedTermId], ([section, schoolId, termId]) => 
 });
 function scopeMatchesSelection(scope) {
   return scope.schoolId === selectedSchoolId.value &&
+    (scope.section !== 'accounts' || scope.accountId === (activeExplicitScope.value?.accountId ?? null)) &&
     (scope.termId === null ? activeExplicitScope.value?.termId == null : scope.termId === selectedTermId.value);
 }
 let termsDiscardRoute = '';
@@ -2951,11 +2999,12 @@ onBeforeRouteUpdate(async to => {
   if (scopeMatchesSelection(target) && (target.section === tab.value || sharesNpepManager(target.section))) return;
   return confirmDiscardCurrentSection();
 });
-watch([() => route.query.section, () => route.query.school, () => route.query.term], ([section, school, term]) => {
-  const target = readPageScope({section, school, term});
+watch([() => route.query.section, () => route.query.school, () => route.query.term, () => route.query.account], ([section, school, term, account]) => {
+  const target = readPageScope({section, school, term, account});
   if (target) {
     const previous = explicitPageScope.value;
-    if (previous?.section === target.section && previous.schoolId === target.schoolId && previous.termId === target.termId) return;
+    if (previous?.section === target.section && previous.schoolId === target.schoolId && previous.termId === target.termId &&
+      previous.accountId === target.accountId) return;
     const alreadySelected = scopeMatchesSelection(target) && (target.section === tab.value || sharesNpepManager(target.section));
     explicitPageScope.value = target;
     if (alreadySelected) {
@@ -3020,7 +3069,7 @@ onMounted(() => {
   window.addEventListener("beforeunload", warnBeforeUnload);
   void loadSectionPolicy();
   if (returnedScope?.scope && !route.query.section) {
-    void replacePageScope(returnedScope.scope.schoolId ?? undefined, returnedScope.scope.termId);
+    void replacePageScope(returnedScope.scope.schoolId ?? undefined, returnedScope.scope.termId, returnedScope.scope.accountId);
   }
   bootstrap();
 });

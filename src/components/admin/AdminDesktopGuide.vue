@@ -14,6 +14,12 @@
       <p class="text-break">
         {{ term ? `${originalTerm ? '原学期' : '所选学期'}：${term.name}（编号 ${term.id}）` : guide.emptyTerm }}
       </p>
+      <p
+        v-if="accountId"
+        class="text-break"
+      >
+        原账号编号：{{ accountId }}
+      </p>
       <p class="mt-2">
         {{ guide.instructions }}
       </p>
@@ -79,6 +85,7 @@ const props = defineProps({
   retiredSection: {type: String, default: ''},
   school: {type: Object, default: null},
   term: {type: Object, default: null},
+  accountId: {type: String, default: ''},
   originalTerm: Boolean,
   checkedRelease: {type: Object, default: null},
 });
@@ -93,6 +100,8 @@ const guides = {
     instructions: '在源服务器用 NPEduConsole 0.1.8 或更新版本登录并选择原学校，再从左栏打开「学校迁移」。管理员可查看准备情况，由本校所有者验证身份并导出加密包。在空白目标服务器，从 Console 登录页打开「首次配置学校服务器 → 从迁移包恢复」，也可在目标网页的「/setup → 从旧服务器迁入整校数据」办理。'},
   terms: {title: '学期运维', emptyTerm: '请在原学校的学期管理中选择要办理的学期。',
     instructions: '在 NPEduConsole 0.1.8 或更新版本登录，选择原学校，从「班级与教务 → 学期管理」进入。已有归档学期时可选中原学期建立草稿或重新启用。已初始化但还没有任何学期时，点「建立空白草稿」。'},
+  accounts: {title: '账号与管理员', emptyTerm: '账号按学校办理，无需选择学期。',
+    instructions: '在 NPEduConsole 0.1.9 或更新版本登录，选择原学校，打开左栏「账号与权限」。如有原账号编号，在「全部账号」按编号查找。忘记本地所有者 PIN 可用登录页的「忘记所有者 PIN」。'},
 };
 const guide = computed(() => guides[props.retiredSection]);
 const release = ref(null);

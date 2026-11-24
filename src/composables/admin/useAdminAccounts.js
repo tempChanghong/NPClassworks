@@ -3,22 +3,25 @@ import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client";
 import {confirmAction, promptAction} from "@/utils/actionDialog";
 
 // The page owns shared credentials, notifications, undo and cross-section refreshes.
-export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage, successMessage,
+export function useAdminAccounts({selectedSchoolId, selectedSchool, active, errorMessage, successMessage,
   recentCredentials, roleName, offerUndo, bootstrap, loadRoster}) {
   const localAccounts = ref([]);
+  const accountsLoaded = ref(false);
   const accountLoading = ref(false), accountCreating = ref(false);
   const accountBusy = computed(() => accountLoading.value || accountCreating.value);
   let loadGeneration = 0, scopeGeneration = 0, disposed = false;
-  watch(selectedSchoolId, () => {
+  watch([selectedSchoolId, active], () => {
     loadGeneration++; scopeGeneration++;
     localAccounts.value = [];
+    accountsLoaded.value = false;
     accountLoading.value = false;
+    accountCreating.value = false;
   }, {flush: "sync"});
   onScopeDispose(() => { disposed = true; loadGeneration++; scopeGeneration++; });
   function operationScope() {
     const schoolId = selectedSchoolId.value, generation = scopeGeneration;
     return {schoolId, schoolName: selectedSchool.value?.school.name || "",
-      current: () => !disposed && Boolean(schoolId) && generation === scopeGeneration && schoolId === selectedSchoolId.value};
+      current: () => !disposed && active.value && Boolean(schoolId) && generation === scopeGeneration && schoolId === selectedSchoolId.value};
   }
   const accountSearch = ref("");
   const accountStatusFilter = ref("ALL");
@@ -26,7 +29,11 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
   const newAdminName = ref("");
   const newAdminPin = ref("");
   const newAdminRole = ref("ADMIN");
-  watch(selectedSchoolId, () => { newAdminPin.value = ""; }, {flush: "sync"});
+  watch([selectedSchoolId, active], () => {
+    newAdminUsername.value = newAdminName.value = newAdminPin.value = "";
+    recentCredentials.value = [];
+  }, {flush: "sync"});
+  watch([selectedSchoolId, active], () => { if (active.value) void loadLocalAccounts(); }, {flush: "post"});
   const accountStatusOptions = [
     {title: "全部状态", value: "ALL"},
     {title: "正常使用", value: "ACTIVE"},
@@ -55,9 +62,9 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
   });
 
   async function loadLocalAccounts() {
-    if (disposed) return;
+    if (disposed || !active.value) return;
     const schoolId = selectedSchoolId.value, generation = ++loadGeneration;
-    const current = () => !disposed && generation === loadGeneration && schoolId === selectedSchoolId.value;
+    const current = () => !disposed && active.value && generation === loadGeneration && schoolId === selectedSchoolId.value;
     if (!schoolId) {
       localAccounts.value = [];
       accountLoading.value = false;
@@ -66,10 +73,20 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
     accountLoading.value = true;
     try {
       const accounts = await classworksV2Api.localAccounts(schoolId);
-      if (current()) localAccounts.value = accounts;
+      if (current()) {
+        localAccounts.value = accounts;
+        accountsLoaded.value = true;
+      }
     } catch (error) {
       if (!current()) return;
       localAccounts.value = [];
+      accountsLoaded.value = false;
+      if (error.response?.status === 403) {
+        recentCredentials.value = [];
+        newAdminPin.value = "";
+        await bootstrap();
+        if (!current()) return;
+      }
       errorMessage.value = describeApiError(error, "加载本地账号失败");
     } finally {
       if (current()) accountLoading.value = false;
@@ -99,7 +116,7 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
         newAdminPin.value = "";
       }
       successMessage.value = "管理账号已创建。请交付本次凭据，由接任者重新登录。";
-      await Promise.all([bootstrap(), loadLocalAccounts()]);
+      await loadLocalAccounts();
     } catch (error) {
       if (scope.current()) {
         errorMessage.value = describeApiError(error, "创建管理员失败");
@@ -110,7 +127,7 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
         }
       }
     } finally {
-      accountCreating.value = false;
+      if (scope.current()) accountCreating.value = false;
     }
   }
 
@@ -217,6 +234,7 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
 
   return {
     localAccounts,
+    accountsLoaded,
     accountBusy,
     accountSearch,
     accountStatusFilter,

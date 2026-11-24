@@ -39,7 +39,7 @@
 
     <v-row>
       <v-col
-        v-if="canManageAdministrators"
+        v-if="canManageAdministrators && allowCreate"
         cols="12"
         lg="4"
       >
@@ -94,7 +94,7 @@
       </v-col>
       <v-col
         cols="12"
-        :lg="canManageAdministrators ? 8 : 12"
+        :lg="canManageAdministrators && allowCreate ? 8 : 12"
       >
         <v-card class="rounded-xl">
           <v-card-title class="d-flex align-center pa-5">
@@ -245,6 +245,7 @@ const props = defineProps({
   adminRoleOptions: {type: Array, default: () => []},
   busy: Boolean,
   canManageAdministrators: Boolean,
+  allowCreate: {type: Boolean, default: true},
   hasManagerMembership: Boolean,
   hasRecentCredentials: Boolean,
   profileId: {type: String, default: ""},
