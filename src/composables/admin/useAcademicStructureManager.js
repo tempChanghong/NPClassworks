@@ -290,7 +290,7 @@ export function useAcademicStructureManager(props) {
           schoolReview.value = {...review, draftKey};
         return;
       }
-      const requestId = crypto.randomUUID();
+      const requestId = globalThis.crypto.randomUUID();
       const secret = rotateSharedPassword ? schoolForm.value.sharedPassword : undefined;
       if (secret !== undefined) schoolForm.value.sharedPassword = "";
       const request = {...fields, expectedUpdatedAt, requestId,
@@ -688,8 +688,17 @@ export function useAcademicStructureManager(props) {
   watch(section, () => {
     errorMessage.value = "";
   });
+  const hasDraft = computed(() => {
+    if (schoolProfile.value) {
+      const {rotateSharedPassword, ...fields} = schoolDraft();
+      if (rotateSharedPassword || Object.keys(fields).length) return true;
+    }
+    return Boolean(schoolReceiptPending.value || subjectDialog.value || gradeDialog.value || administrativeClassDialog.value ||
+      courseGroupDialog.value || batchClassDialog.value || impactDialog.value || conflictDialog.value);
+  });
 
   return {
+    hasDraft,
     undoOffer,
     undoBusy,
     remainingSeconds,

@@ -329,6 +329,7 @@
           :active="section === 'classes'"
           @groups="section = 'groups'"
           @saved="loadStructure"
+          @dirty="rulesDirty = $event"
         />
       </v-window-item>
 
@@ -969,6 +970,7 @@
 </template>
 
 <script setup>
+import {onScopeDispose, ref, watch} from "vue";
 import ClassSubjectRulesEditor from "@/components/admin/ClassSubjectRulesEditor.vue";
 import AdminUndoSnackbar from "@/components/admin/AdminUndoSnackbar.vue";
 import {useAcademicStructureManager} from "@/composables/admin/useAcademicStructureManager";
@@ -977,7 +979,10 @@ const props = defineProps({
   schoolId: {type: String, required: true},
   termId: {type: String, required: true},
 });
+const emit = defineEmits(['dirty']);
+const rulesDirty = ref(false);
 const {
+  hasDraft,
   undoOffer,
   undoBusy,
   remainingSeconds,
@@ -1043,6 +1048,8 @@ const {
   openBatchClassDialog,
   saveBatchClasses,
 } = useAcademicStructureManager(props);
+watch(() => hasDraft.value || rulesDirty.value, dirty => emit('dirty', dirty));
+onScopeDispose(() => emit('dirty', false));
 </script>
 
 <style scoped>

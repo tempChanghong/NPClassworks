@@ -20,6 +20,12 @@
       >
         原账号编号：{{ accountId }}
       </p>
+      <p
+        v-if="teachingTarget"
+        class="text-break"
+      >
+        原教学空间编号：{{ teachingTarget.space }} · 科目编号：{{ teachingTarget.subject }}<span v-if="teachingTarget.teacher"> · 教师编号：{{ teachingTarget.teacher }}</span>
+      </p>
       <p class="mt-2">
         {{ guide.instructions }}
       </p>
@@ -86,6 +92,7 @@ const props = defineProps({
   school: {type: Object, default: null},
   term: {type: Object, default: null},
   accountId: {type: String, default: ''},
+  teachingTarget: {type: Object, default: null},
   originalTerm: Boolean,
   checkedRelease: {type: Object, default: null},
 });
@@ -102,6 +109,8 @@ const guides = {
     instructions: '在 NPEduConsole 0.1.8 或更新版本登录，选择原学校，从「班级与教务 → 学期管理」进入。已有归档学期时可选中原学期建立草稿或重新启用。已初始化但还没有任何学期时，点「建立空白草稿」。'},
   accounts: {title: '账号与管理员', emptyTerm: '账号按学校办理，无需选择学期。',
     instructions: '在 NPEduConsole 0.1.9 或更新版本登录，选择原学校，打开左栏「账号与权限」。如有原账号编号，在「全部账号」按编号查找。忘记本地所有者 PIN 可用登录页的「忘记所有者 PIN」。'},
+  structure: {title: '组织与班级', emptyTerm: '尚未指定学期。请在原学校的学期管理中选择要办理的学期。',
+    instructions: '在 NPEduConsole 0.1.10 或更新版本登录，选择原学校。维护年级或班级请从「班级与教务 → 学期管理 → 选中原学期 → 班级与名单」进入。办理科目与任课请打开该学期的「教学安排与师资」，总览待办可直接打开原对象。校名与教师登录方式从「账号与权限 → 教师登录设置」办理。'},
 };
 const guide = computed(() => guides[props.retiredSection]);
 const release = ref(null);

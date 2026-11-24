@@ -258,7 +258,7 @@ import {randomRequestId} from "@/utils/randomRequestId";
 
 const props = defineProps({schoolId: {type: String, required: true}, termId: {type: String, required: true},
   classId: {type: String, required: true}, active: {type: Boolean, default: false}});
-const emit = defineEmits(["saved", "groups"]);
+const emit = defineEmits(["saved", "groups", "dirty"]);
 const termLabel = {ACTIVE: "启用中", DRAFT: "草稿", ARCHIVED: "已归档"};
 const modes = [{title: "随行政班", value: "ADMIN_CLASS"}, {title: "走班教学", value: "COURSE_GROUP"}, {title: "本班不开设", value: "NOT_OFFERED"}];
 const presets = [{title: "完全自定义", value: "custom"}, {title: "核心科目随班，其余走班", value: "all-walking"},
@@ -276,6 +276,7 @@ const choice = ({subjectId, mode, compulsory}) => ({subjectId, mode, compulsory:
 const same = (left, right) => left?.mode === right?.mode && left?.compulsory === right?.compulsory;
 const rows = () => (baseline.value?.rows ?? []).map(row => choice(draft.value[row.subjectId]));
 const changes = computed(() => rows().filter((row, index) => !same(row, baseline.value.rows[index])));
+watch(() => changes.value.length > 0 || Boolean(pending.value), dirty => emit('dirty', dirty));
 const archived = computed(() => baseline.value?.term.status === "ARCHIVED");
 const editable = computed(() => baseline.value?.classroom.isActive && (!archived.value || editArchived.value) &&
   !busy.value && !pending.value && !conflicts.value.length);
@@ -495,7 +496,7 @@ watch(() => [props.schoolId, props.termId, props.classId], () => {
   if (props.active) void run(pending.value ? verify : refresh);
 }, {immediate: true, flush: "sync"});
 watch(() => props.active, active => { if (active) void run(pending.value ? verify : refresh); });
-onScopeDispose(() => generation++);
+onScopeDispose(() => { generation++; emit('dirty', false); });
 </script>
 
 <style scoped>

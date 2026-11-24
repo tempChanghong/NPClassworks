@@ -1,5 +1,8 @@
 <template>
-  <v-card class="relationship-overview mb-5 rounded-xl">
+  <v-card
+    v-if="!target"
+    class="relationship-overview mb-5 rounded-xl"
+  >
     <v-card-title class="d-flex flex-wrap align-center ga-3 pa-5 pb-2">
       <v-icon
         color="primary"
@@ -425,6 +428,49 @@
       </v-window>
     </v-card-text>
   </v-card>
+  <v-card
+    v-else
+    class="rounded-xl"
+  >
+    <v-card-title>原任课待办</v-card-title>
+    <v-card-text>
+      <v-alert
+        v-if="errorMessage"
+        type="error"
+      >
+        {{ errorMessage }}
+      </v-alert>
+      <v-alert
+        v-if="successMessage"
+        type="success"
+      >
+        {{ successMessage }}
+      </v-alert>
+      <div
+        v-if="original"
+        class="mb-3"
+      >
+        <strong>{{ original.space.name }}（{{ original.space.code }}） · {{ original.subject.name }}</strong>
+        <div>教学空间编号 {{ target.space }} · 科目编号 {{ target.subject }}</div>
+        <div v-if="target.teacher">
+          原教师编号 {{ target.teacher }}
+        </div>
+      </div>
+      <div v-else-if="loading">
+        正在核对原教学空间和科目…
+      </div>
+      <div v-else>
+        原教学空间、科目或指定教师的任课已不可用。请返回总览重新核对。
+      </div>
+      <v-btn
+        v-if="original && !loading"
+        variant="tonal"
+        @click="openAssignmentDialog(original.space, original.subject, original.assignments)"
+      >
+        核对原任课
+      </v-btn>
+    </v-card-text>
+  </v-card>
 
   <v-dialog
     v-model="assignmentDialog"
@@ -470,7 +516,7 @@
             variant="tonal"
             @click:close="removeAssignment(assignment, editingTarget.workspaceName)"
           >
-            {{ accountName(assignment.account) }} · {{ positionName(assignment.position) }}
+            {{ target ? preciseTeacher(assignment) : accountName(assignment.account) }} · {{ positionName(assignment.position) }}
           </v-chip>
         </div>
         <v-alert
@@ -481,6 +527,7 @@
           variant="tonal"
         />
         <v-autocomplete
+          v-if="!target?.teacher"
           v-model="singleForm.accountId"
           :items="teacherOptions"
           item-title="title"
@@ -489,6 +536,7 @@
           variant="outlined"
         />
         <v-select
+          v-if="!target?.teacher"
           v-model="singleForm.position"
           :items="positionOptions"
           item-title="title"
@@ -506,6 +554,7 @@
           关闭
         </v-btn>
         <v-btn
+          v-if="!target?.teacher"
           color="primary"
           :disabled="!singleForm.accountId"
           :loading="savingAssignment"
@@ -535,7 +584,9 @@ import {confirmAction} from "@/utils/actionDialog";
 const props = defineProps({
   schoolId: {type: String, required: true},
   termId: {type: String, required: true},
+  target: {type: Object, default: null},
 });
+const emit = defineEmits(['dirty']);
 
 const loading = ref(false);
 const errorMessage = ref("");
@@ -549,6 +600,20 @@ const assignmentDialog = ref(false);
 const editingTarget = ref({workspaceId: "", workspaceName: "", subjectId: "", subjectName: "", assignments: []});
 const singleForm = ref({accountId: "", position: "PRIMARY"});
 const batchForm = ref({accountId: "", subjectId: "", workspaceIds: [], position: "PRIMARY"});
+const original = computed(() => {
+  const target = props.target, data = overview.value;
+  if (!target || !data) return null;
+  const group = data.courseGroups?.find(row => row.id === target.space);
+  const space = group ?? data.administrativeClasses?.find(row => row.id === target.space);
+  const subject = (data.subjects ?? []).find(row => row.id === target.subject);
+  if (!space || space.isActive === false || !subject || group && (group.subjectId ?? group.subject?.id) !== subject.id) return null;
+  const assignments = (space.assignments ?? []).filter(row => row.subjectId === subject.id &&
+    row.isActive !== false && (!target.teacher || row.accountId === target.teacher));
+  return target.teacher && !assignments.length ? null : {space, subject, assignments};
+});
+watch(() => savingAssignment.value || Boolean(removingAssignmentId.value) || assignmentDialog.value ||
+  Boolean(batchForm.value.accountId || batchForm.value.subjectId || batchForm.value.workspaceIds.length ||
+    batchForm.value.position !== 'PRIMARY'), dirty => emit('dirty', dirty));
 const {undoOffer, undoBusy, remainingSeconds, offerUndo, executeUndo, clearUndo} = useTimedUndo();
 let scopeVersion = 0, loadVersion = 0, removalVersion = 0, disposed = false;
 const saves = new Set();
@@ -652,6 +717,12 @@ function accountName(account) {
   return account?.name || account?.localUsername || account?.email || "";
 }
 
+function preciseTeacher(assignment) {
+  const identity = assignment.account?.localUsername || assignment.account?.email || assignment.accountId;
+  const name = accountName(assignment.account);
+  return name && name !== identity ? `${name}（${identity}）` : identity;
+}
+
 function positionName(position) {
   return position === "CO_TEACHER" ? "协同教师" : "主讲教师";
 }
@@ -679,7 +750,7 @@ function openAssignmentDialog(workspace, subject, assignments) {
 
 async function saveSingleAssignment() {
   const scope = operationScope(), form = singleForm.value, target = editingTarget.value;
-  if (!scope.current() || !form.accountId) return;
+  if (!scope.current() || !form.accountId || props.target?.teacher) return;
   const input = {workspaceId: target.workspaceId, subjectId: target.subjectId, accountId: form.accountId, position: form.position};
   const job = beginSave();
   errorMessage.value = "";
@@ -818,6 +889,7 @@ watch(selectedGradeId, () => {
   batchForm.value.workspaceIds = [];
 });
 onMounted(loadOverview);
+onScopeDispose(() => emit('dirty', false));
 </script>
 
 <style scoped>

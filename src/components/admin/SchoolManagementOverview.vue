@@ -121,7 +121,7 @@
                 prepend-icon="mdi-arrow-right"
                 size="small"
                 variant="tonal"
-                @click="$emit('navigate', item.targetTab)"
+                @click="$emit('navigate', item.targetTab, item)"
               >
                 去处理
               </v-btn>
@@ -198,7 +198,7 @@
                     <v-btn
                       size="small"
                       variant="text"
-                      @click="$emit('navigate', item.targetTab)"
+                      @click="$emit('navigate', item.targetTab, item)"
                     >
                       去处理
                     </v-btn>
