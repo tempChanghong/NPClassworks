@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises';
 import {test, expect} from '@playwright/test';
 import {api, origin} from './environment.js';
 import {retireableAdminSections} from '../../src/utils/consoleRelease.js';
-import {termOperationStorageKey} from '../../src/utils/schoolManagementEntry.js';
+import {adminScopeReturnKey, termOperationStorageKey} from '../../src/utils/schoolManagementEntry.js';
 
 test.use({channel: 'msedge', headless: true, serviceWorkers: 'block'});
 
@@ -42,7 +42,7 @@ async function prepare(browser, {width = 1440, localStorage = [], policy = {}, m
     trace.deployments++;
     if (policy.declarationError) return route.fulfill({status: policy.declarationError, body: ''});
     if (policy.html) return route.fulfill({contentType: 'text/html', body: '<p>Unsupported declaration</p>'});
-    return route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminManagementHandoffPilot: true, ...policy.declaration}});
+    return route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true, adminManagementHandoffPilot: true, ...policy.declaration}});
   });
   await context.route(origin + directory + '**', async route => {
     const path = new URL(route.request().url()).pathname;
@@ -84,6 +84,66 @@ function fullRetirement(downloadError) {
 
 const regularWeb = page => page.getByRole('link', {name: /继续使用网页版|查看网页版可办栏目/});
 
+for (const [name, configuration] of [
+  ['old defaults', {declaration: {adminLegacyManagementEnabled: undefined, adminManagementHandoffPilot: false, adminRetiredSections: []}}],
+  ['old partial pilot', {declaration: {adminLegacyManagementEnabled: undefined, adminRetiredSections: ['students']}}],
+  ['old declaration missing', {declarationError: 404}],
+  ['unavailable declaration', {declarationError: 503}],
+  ['string opt-in', {declaration: {adminLegacyManagementEnabled: 'true'}}],
+  ['opt-in for a different KV', {declaration: {apiBaseUrl: 'https://other.example.test'}}],
+]) test(`default web management closes both entrances with ${name}`, async ({browser}, info) => {
+  const policy = {...configuration, status: {state: 'COMPLETED'}, missing: true};
+  const {context, page, trace} = await prepare(browser, {policy, width: 390});
+  try {
+    const guide = page.getByRole('region', {name: '学校管理办理去向'});
+    await page.goto(origin + '/classworks-admin?section=students&school=alpha&term=archive');
+    await expect(guide).toContainText('学校管理请使用 Windows 管理端');
+    await expect(guide).toContainText('原学校编号：alpha');
+    await expect(guide).toContainText('原学期编号：archive');
+    await expect(guide).toContainText('本站暂未提供可校验的安装包');
+    await expect(page.getByText('管理员登录', {exact:true})).toHaveCount(0);
+    await expect(regularWeb(page)).toHaveCount(0);
+    await expect(guide.getByRole('button', {name: '获取 Windows 管理端'})).toHaveCount(0);
+    await expect(page).toHaveURL(/classworks-admin\?section=students&school=alpha&term=archive$/);
+    await page.screenshot({path: info.outputPath('closed-bookmark.png')});
+    await page.goto(origin + '/school-management');
+    await expect(guide).toContainText('学校管理请使用 Windows 管理端');
+    await expect(page).toHaveURL(origin + '/school-management');
+    expect(trace.business).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test('default management keeps an explicit OWNER recovery entry without opening edit screens', async ({browser}) => {
+  const policy = {declaration: {adminLegacyManagementEnabled: undefined}, missing: true};
+  const {context, page, trace} = await prepare(browser, {policy});
+  try {
+    await page.goto(origin + '/classworks-admin?section=overview&school=alpha');
+    const access = page.getByRole('link', {name: '管理员登录与 OWNER 恢复'});
+    await expect(access).toHaveAttribute('href', /school=alpha&access=1$/);
+    await access.click();
+    await expect(page.getByText('管理员登录', {exact:true})).toBeVisible();
+    await page.getByRole('button', {name: /使用服务器恢复密钥/}).click();
+    await expect(page.getByRole('button', {name: '恢复 OWNER PIN'})).toBeVisible();
+    expect(trace.business).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test('a saved OAuth scope does not replace a newly opened default bookmark', async ({browser}) => {
+  const policy = {declaration: {adminLegacyManagementEnabled: undefined}, missing: true};
+  const {context, page, trace} = await prepare(browser, {policy, localStorage: teacherStorage});
+  await page.addInitScript(key => sessionStorage.setItem(key, JSON.stringify({section: 'accounts', schoolId: 'beta',
+    expiresAt: Date.now() + 60_000})), adminScopeReturnKey);
+  try {
+    await page.goto(origin + '/classworks-admin?section=students&school=alpha&term=archive');
+    const guide = page.getByRole('region', {name: '学校管理办理去向'});
+    await expect(guide).toContainText('原学校编号：alpha');
+    await expect(guide).toContainText('原学期编号：archive');
+    await expect(page).toHaveURL(/section=students&school=alpha&term=archive$/);
+    await expect(page.getByRole('button', {name: '刷新', exact: true})).toHaveCount(0);
+    expect(trace.business).toEqual([]);
+  } finally { await context.close(); }
+});
+
 for (const error of [404, 'hash']) test(`failed ZIP GET (${error}) at a fully retired site leaves no false web fallback`, async ({browser}, info) => {
   const policy = fullRetirement(error);
   const {context, page, trace} = await prepare(browser, {policy, width: error === 404 ? 1440 : 390, localStorage: teacherStorage});
@@ -124,8 +184,9 @@ for (const failure of ['statusError', 'manifestError', 'declarationError']) test
   } finally { await context.close(); }
 });
 
-test('a removed release manifest stops retries against a remaining old ZIP until a new publication is verified', async ({browser}) => {
+for (const legacy of [true, false]) test(`a removed manifest blocks old ZIP retries until verified publication (compatibility ${legacy})`, async ({browser}) => {
   const policy = fullRetirement('hash');
+  if (!legacy) policy.declaration.adminLegacyManagementEnabled = undefined;
   const {context, page, trace} = await prepare(browser, {policy, localStorage: teacherStorage});
   const zipGets = () => trace.releases.filter(([method, path]) => method === 'GET' && path.endsWith('.zip'));
   try {
@@ -133,14 +194,16 @@ test('a removed release manifest stops retries against a remaining old ZIP until
     await expect(page.getByText('A100', {exact: true})).toBeVisible();
     policy.manifestError = 404;
     await page.getByRole('button', {name: '获取 Windows 管理端'}).click();
-    await expect(page.getByRole('status')).toContainText('本站暂未提供发行包');
-    await expect(regularWeb(page)).toHaveAttribute('href', /\/classworks-admin\?section=entry&school=alpha$/);
+    const unavailable = legacy ? '本站暂未提供发行包' : '本站暂未提供可校验的安装包';
+    await expect(page.getByRole('status')).toContainText(unavailable);
+    if (legacy) await expect(regularWeb(page)).toHaveAttribute('href', /\/classworks-admin\?section=entry&school=alpha$/);
+    else await expect(regularWeb(page)).toHaveCount(0);
     expect(zipGets()).toEqual([['GET', directory + policy.release.fileName]]);
 
     policy.downloadError = null;
     const recheck = page.getByRole('button', {name: '重新检查 Windows 管理端'});
     await recheck.click();
-    await expect(page.getByRole('status')).toContainText('本站暂未提供发行包');
+    await expect(page.getByRole('status')).toContainText(unavailable);
     expect(zipGets()).toHaveLength(1);
     await expect(page.getByRole('button', {name: '重试下载 Windows 管理端'})).toHaveCount(0);
 
@@ -315,12 +378,12 @@ test('teacher menu, settings and completed setup share the guide and keep the ma
     await chooseSchool(page, beta);
 
     await page.goto(origin + '/settings?context=teacher&section=teacher');
-    await page.getByRole('link', {name: '进入管理后台', exact: true}).click();
+    await page.getByRole('link', {name: '查看管理入口', exact: true}).click();
     await expect(page).toHaveURL(origin + '/school-management');
     await chooseSchool(page, alpha);
 
     await page.goto(origin + '/setup');
-    await page.getByRole('link', {name: '进入学校管理', exact: true}).click();
+    await page.getByRole('link', {name: '查看管理入口', exact: true}).click();
     await expect(page).toHaveURL(origin + '/school-management');
     await chooseSchool(page, beta);
     expect(trace.errors).toEqual([]);
@@ -334,7 +397,7 @@ test('a teacher has no new management shortcut and a direct guide exposes no pri
     await page.getByRole('button', {name: '账号', exact: true}).click();
     await expect(page.getByText('学校管理', {exact: true})).toHaveCount(0);
     await page.goto(origin + '/settings?context=teacher&section=teacher');
-    await expect(page.getByRole('link', {name: '进入管理后台', exact: true})).toHaveCount(0);
+    await expect(page.getByRole('link', {name: '查看管理入口', exact: true})).toHaveCount(0);
     await page.goto(origin + '/school-management');
     await expect(page.getByText(/当前账号没有可管理的学校/)).toBeVisible();
     await expect(page.getByRole('combobox', {name: '选择学校', exact: true})).toHaveCount(0);
@@ -365,8 +428,6 @@ test('the deployment switch rolls back independently of audit and direct web boo
 });
 
 const fallbacks = [
-  ['mismatched address', {declaration: {apiBaseUrl: 'https://wrong.example.test'}}, /地址无法核对/, 0],
-  ['invalid address', {declaration: {apiBaseUrl: {}}}, /地址无法核对/, 0],
   ['old KV', {status: {state: 'COMPLETED'}}, /未报告桌面支持/, 0],
   ['missing ZIP', {missing: true}, /未提供可校验的 Windows x64 发行包/, 2],
 ];

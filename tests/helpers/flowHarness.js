@@ -50,9 +50,10 @@ export async function createFlowHarness() {
   });
   for (const [key, value] of Object.entries({
     window: browser, localStorage: storage, sessionStorage: memoryStorage(),
-    // This fixture represents a compatible site that does not publish a retirement policy.
+    // The old account workflows run on a site with an explicit compatibility opt-in.
     fetch: (url, options) => url === '/.well-known/npclassworks-deployment.json'
-      ? Promise.resolve(new globalThis.Response(null, {status: 404})) : fetch(url, options),
+      ? Promise.resolve(globalThis.Response.json({schemaVersion: 1, apiBaseUrl: serverUrl, adminLegacyManagementEnabled: true}))
+      : fetch(url, options),
     document: Object.assign(new globalThis.EventTarget(), {visibilityState: "visible"}),
     navigator: {onLine: true, locks: createBrowserLocks()},
   })) {
@@ -181,12 +182,12 @@ export async function createFlowHarness() {
       screenExit.beginScreenTemporaryExit(state.token, state.server, state.epoch);
     },
     async openAdminAccounts() {
-      const {default: page} = await vite.ssrLoadModule("/src/pages/classworks-admin.vue");
+      const {default: page} = await vite.ssrLoadModule("/src/components/admin/LegacySchoolManagement.vue");
       const router = createRouter({history: createMemoryHistory(), routes: [{path: "/classworks-admin", component: {}}]});
       await router.push("/classworks-admin?section=accounts&school=school&term=term");
       let state;
       const app = renderer.createApp({setup() {
-        state = page.setup({}, {expose() {}});
+        state = page.setup({legacyEnabled: true}, {expose() {}});
         return () => null;
       }});
       app.use(router);

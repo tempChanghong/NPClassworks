@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {downloadConsoleRelease, getAdminSectionPolicy, getConsoleRelease, getSchoolManagementHandoffPolicy, parseConsoleRelease, setupAddresses} from '../src/utils/consoleRelease.js';
+import {downloadConsoleRelease, getAdminPortalSettings, getAdminSectionPolicy, getConsoleRelease, parseConsoleRelease, setupAddresses} from '../src/utils/consoleRelease.js';
 import {deploymentDeclaration} from '../scripts/deployment-declaration.js';
 
 const bytes = new Uint8Array([80, 75, 3, 4, 4, 3, 2, 1]);
@@ -19,6 +19,8 @@ test('front-end builds opt in explicitly and preserve the API declaration', () =
     return JSON.parse(asset.source);
   }
   assert.deepEqual(declaration({}), {schemaVersion: 1, apiBaseUrl: null});
+  assert.deepEqual(declaration({VITE_ADMIN_LEGACY_MANAGEMENT_ENABLED: 'false'}), {schemaVersion: 1, apiBaseUrl: null});
+  assert.deepEqual(declaration({VITE_ADMIN_LEGACY_MANAGEMENT_ENABLED: 'true'}), {schemaVersion: 1, apiBaseUrl: null, adminLegacyManagementEnabled: true});
   assert.deepEqual(declaration({VITE_DEFAULT_KV_SERVER: 'https://api.example.test', VITE_ADMIN_AUDIT_NAVIGATION_PILOT: 'true'}), {
     schemaVersion: 1, apiBaseUrl: 'https://api.example.test', adminAuditNavigationPilot: true,
   });
@@ -34,6 +36,26 @@ test('front-end builds opt in explicitly and preserve the API declaration', () =
   assert.deepEqual(declaration({...site, VITE_ADMIN_RETIRED_SECTIONS: 'overview'}), {...expected, adminRetiredSections: ['overview']});
   assert.equal(declaration({...site, VITE_ADMIN_RETIRED_SECTIONS: ''}).adminRetiredSections, undefined);
   assert.throws(() => declaration({...site, VITE_ADMIN_RETIRED_SECTIONS: 'terms,unknown'}), /VITE_ADMIN_RETIRED_SECTIONS.*unknown/);
+});
+
+test('only a new explicit opt-in for the actual KV enables the old management app', async t => {
+  const {signal} = new AbortController();
+  const addresses = setupAddresses('https://school.test', 'https://api.test/kv');
+  const old = {schemaVersion: 1, apiBaseUrl: 'https://api.test/kv', adminManagementHandoffPilot: true, adminRetiredSections: ['students']};
+  let declaration = old;
+  t.mock.method(globalThis, 'fetch', async () => declaration ? globalThis.Response.json(declaration) :
+    new globalThis.Response(null, {status: 503}));
+  const closed = {legacyEnabled: false, handoffEnabled: false};
+  assert.deepEqual(await getAdminPortalSettings(addresses, signal), closed);
+  declaration = {...old, adminLegacyManagementEnabled: true, apiBaseUrl: null};
+  assert.deepEqual(await getAdminPortalSettings(addresses, signal), closed);
+  declaration = {...old, adminLegacyManagementEnabled: true};
+  assert.deepEqual(await getAdminPortalSettings(addresses, signal), {legacyEnabled: true, handoffEnabled: true});
+  assert.deepEqual((await getAdminSectionPolicy(addresses, signal, undefined, undefined, {requireLegacyOptIn: true})).retired, ['students']);
+  declaration = old;
+  await assert.rejects(getAdminSectionPolicy(addresses, signal, undefined, undefined, {requireLegacyOptIn: true}));
+  declaration = null;
+  assert.deepEqual(await getAdminPortalSettings(addresses, signal), closed);
 });
 
 test('only a version-one same-site declaration with a Boolean opt-in moves the audit navigation', async t => {
@@ -125,16 +147,16 @@ test('the management handoff requires its own opt-in and verifies the actual API
   const website = 'https://school.example.test';
   const same = setupAddresses(website, website);
   const split = setupAddresses(website, 'https://api.example.test:8443/kv');
-  let declaration = {schemaVersion: 1, apiBaseUrl: null, adminAuditNavigationPilot: true};
+  const declaration = {schemaVersion: 1, apiBaseUrl: null, adminLegacyManagementEnabled: true, adminAuditNavigationPilot: true};
   t.mock.method(globalThis, 'fetch', async () => globalThis.Response.json(declaration));
-  assert.equal(await getSchoolManagementHandoffPolicy(same, signal), 'OFF');
+  assert.deepEqual(await getAdminPortalSettings(same, signal), {legacyEnabled: true, handoffEnabled: false});
   declaration.adminManagementHandoffPilot = true;
-  assert.equal(await getSchoolManagementHandoffPolicy(same, signal), 'READY');
-  assert.equal(await getSchoolManagementHandoffPolicy(split, signal), 'ADDRESS_UNVERIFIED');
+  assert.deepEqual(await getAdminPortalSettings(same, signal), {legacyEnabled: true, handoffEnabled: true});
+  assert.deepEqual(await getAdminPortalSettings(split, signal), {legacyEnabled: false, handoffEnabled: false});
   declaration.apiBaseUrl = 'https://api.example.test:8443/kv/';
-  assert.equal(await getSchoolManagementHandoffPolicy(split, signal), 'READY');
+  assert.deepEqual(await getAdminPortalSettings(split, signal), {legacyEnabled: true, handoffEnabled: true});
   declaration.apiBaseUrl = 'https://api.example.test:8443/kv?key=not-an-address';
-  assert.equal(await getSchoolManagementHandoffPolicy(split, signal), 'ADDRESS_UNVERIFIED');
+  assert.deepEqual(await getAdminPortalSettings(split, signal), {legacyEnabled: false, handoffEnabled: false});
 });
 
 test('copyable setup addresses keep the real port and API path; the two inputs collapse only for identical roots', () => {

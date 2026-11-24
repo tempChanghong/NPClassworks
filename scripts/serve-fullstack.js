@@ -22,6 +22,8 @@ if (process.env.FULLSTACK_NPEP === "true") {
   await prisma.npepDeployment.create({data: {id: "current", ...identity}});
 } else process.env.NPEP_ENABLED = "false";
 process.env.VITE_DEFAULT_KV_SERVER = api;
+// The full-stack administrative fixtures exercise the explicit compatibility site.
+process.env.VITE_ADMIN_LEGACY_MANAGEMENT_ENABLED = 'true';
 process.env.VITE_ENABLE_ANALYTICS = "false";
 const upgrade = process.env.FULLSTACK_RELEASE_UPGRADE === "true";
 const releases = upgrade ? JSON.parse(await readFile(resolve("dist-e2e/release-upgrade/manifest.json"), "utf8")) : null;

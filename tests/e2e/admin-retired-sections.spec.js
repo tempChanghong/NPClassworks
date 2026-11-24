@@ -42,7 +42,7 @@ async function openSections(browser, width, section, policy) {
       trace.declarations++;
       await policy.wait?.wait;
       if (policy.failure) return route.fulfill(policy.failure);
-      return route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, ...policy.declaration}});
+      return route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true, ...policy.declaration}});
     });
     await context.route(origin + releases + '**', async route => {
       const request = route.request();
@@ -126,7 +126,7 @@ for (const [width, section, other] of [[1440, 'audit', 'students'], [390, 'stude
     const {page, trace, context, errors} = await openSections(browser, width, section, policy);
     try {
       await expect(guide(page).getByText('正在核对本站的学校管理配置…')).toBeVisible();
-      await expect(page.getByText('管理 3 所学校', {exact: true})).toBeVisible();
+      await expect(page.getByText('管理 3 所学校', {exact: true})).toHaveCount(0);
       await expect.poll(() => trace.declarations).toBe(1);
       expect(trace.admin).toEqual([]);
       await expect(page.getByRole('region', {name: '网页版审计查询'})).toHaveCount(0);
@@ -470,26 +470,26 @@ for (const method of ['PIN', 'OAUTH']) {
   });
 }
 
-test('a declaration error keeps the original scope and offers an explicit legacy choice', async ({browser}) => {
+test('an unverified declaration keeps the original scope and does not enable a web editor', async ({browser}) => {
   const policy = {declaration: {apiBaseUrl: 'https://different.example', adminRetiredSections: ['audit']}};
   const {page, trace, context} = await openSections(browser, 1100, 'audit', policy);
   try {
-    await expect(guide(page)).toContainText('暂时无法核对本站');
+    await expect(guide(page)).toContainText('学校管理请使用 Windows 管理端');
+    await expect(guide(page)).toContainText('原学校编号：school');
     expect(trace.admin).toEqual([]);
     policy.failure = {status: 503, body: 'test gateway unavailable'};
-    await guide(page).getByRole('button', {name: '重新核对', exact: true}).click();
-    await expect(guide(page)).toContainText('暂时无法核对本站');
+    await page.reload();
+    await expect(guide(page)).toContainText('学校管理请使用 Windows 管理端');
     expect(trace.admin).toEqual([]);
-    await guide(page).getByRole('button', {name: '按兼容方式打开网页版'}).click();
-    await expect(page.getByRole('region', {name: '网页版审计查询'}).getByText(record.summary)).toBeVisible();
-    expect(trace.business).toEqual(['/api/v2/admin/schools/school/audit-logs']);
+    await expect(guide(page).getByRole('button', {name: '按兼容方式打开网页版'})).toHaveCount(0);
+    expect(trace.business).toEqual([]);
     policy.failure = {status: 200, contentType: 'text/html', body: '<!doctype html><title>Legacy SPA</title>'};
     await page.reload();
-    await expect(page.getByRole('region', {name: '网页版审计查询'}).getByText(record.summary)).toBeVisible();
+    await expect(guide(page)).toContainText('学校管理请使用 Windows 管理端');
     policy.failure = {status: 404, body: 'Legacy site'};
     await page.reload();
-    await expect(page.getByRole('region', {name: '网页版审计查询'}).getByText(record.summary)).toBeVisible();
-    expect(trace.packages).toEqual([]);
+    await expect(guide(page)).toContainText('学校管理请使用 Windows 管理端');
+    expect(trace.business).toEqual([]);
   } finally { await context.close(); }
 });
 

@@ -97,8 +97,8 @@
           />
         </v-avatar>
         <span class="oobe-role-card__title">学校管理员</span>
-        <span class="oobe-role-card__description">初始化学校、配置班级、教师账号和大屏设备。</span>
-        <span class="oobe-role-card__action">进入管理 <v-icon icon="mdi-open-in-new" /></span>
+        <span class="oobe-role-card__description">使用 Windows 管理端配置班级、教师账号和教室大屏。</span>
+        <span class="oobe-role-card__action">查看管理入口 <v-icon icon="mdi-open-in-new" /></span>
       </button>
     </div>
 

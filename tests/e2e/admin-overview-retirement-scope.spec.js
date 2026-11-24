@@ -42,7 +42,7 @@ async function fixture(browser, width) {
       supportsDesktopManagementAccounts: true, supportsDesktopStructure: true, supportsDesktopTeacherAllocation: true,
       supportsDesktopScreenDutyHistory: true, supportsDesktopDeviceConnections: true, supportsDesktopManagementOverview: true}));
     await context.route(origin + '/.well-known/npclassworks-deployment.json', route =>
-      route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminRetiredSections: state.retired,
+      route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true, adminRetiredSections: state.retired,
         adminManagementHandoffPilot: true, adminAuditNavigationPilot: true}}));
     await context.route(origin + '/downloads/npeduconsole/**', route => route.request().method() === 'HEAD'
       ? route.fulfill({contentType: 'application/zip', headers: {'Content-Length': '76000000'}})

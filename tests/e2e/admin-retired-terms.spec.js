@@ -31,7 +31,7 @@ async function open(browser, policy, handler = async route => route.fallback()) 
       route.fulfill({json: {data: (policy.schools ?? [school, other]).map(row => ({school: row, role: 'ADMIN'}))}}));
     await context.route(`${origin}/.well-known/npclassworks-deployment.json`, async route => {
       await policy.delay?.wait;
-      await route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminRetiredSections: policy.retired ?? ['terms']}});
+      await route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true, adminRetiredSections: policy.retired ?? ['terms']}});
     });
     await context.route(`${origin}/downloads/npeduconsole/**`, route => {
       const version = policy.version ?? '0.1.8', fileName = `NPEduConsole-${version}-win-x64.zip`;

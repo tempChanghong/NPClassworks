@@ -40,7 +40,7 @@ test("promptAction returns entered text and resets prior options", async () => {
 
 test("interactive application views avoid native blocking dialogs", () => {
   const files = [
-    "src/pages/classworks-admin.vue",
+    "src/components/admin/LegacySchoolManagement.vue",
     "src/pages/setup.vue",
     "src/pages/settings.vue",
     "src/components/admin/StaffResponsibilityManager.vue",

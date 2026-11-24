@@ -23,7 +23,7 @@ async function open(browser, policy) {
       supportsDesktopStructure: policy.capable, supportsDesktopManagementAccounts: true}));
     await context.route(`${origin}/.well-known/npclassworks-deployment.json`, async route => {
       await policy.wait;
-      return route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminRetiredSections: policy.retired ?? ['structure', 'accounts']}});
+      return route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true, adminRetiredSections: policy.retired ?? ['structure', 'accounts']}});
     });
     await context.route(`${origin}/downloads/npeduconsole/**`, route => {
       const version = policy.version ?? '0.1.10', sizeBytes = 76900000;

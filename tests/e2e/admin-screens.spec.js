@@ -817,7 +817,7 @@ test("quick settings retain edits typed after saving and still warn before leavi
   const gate = new Promise(resolve => { release = resolve; });
   const {context, page} = await openAdmin(browser, 1440, "ADMIN", {}, "screens", async context => {
     await context.route(`${origin}/.well-known/npclassworks-deployment.json`, route => route.fulfill({json: {
-      schemaVersion: 1, apiBaseUrl: api, adminRetiredSections: ["teachers"],
+      schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true, adminRetiredSections: ["teachers"],
     }}));
     await context.route(`${api}/api/v2/setup/status`, route => route.fulfill({json: {data: {
       state: "COMPLETED", supportsDesktopTeacherAllocation: true,

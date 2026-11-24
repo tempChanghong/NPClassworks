@@ -173,7 +173,7 @@ https://cs.example.com/setup
 
 支持桌面开通的 KV 在未完成初始化时会提供两种入口。选择「获取 Windows 管理端」后，网页核对文件大小和 SHA-256，管理员解压并打开 `NPEduConsole.App.exe`，选择「首次配置学校服务器」。同源部署复制一次学校网页地址；分离部署还需勾选「使用独立 KV 地址」，复制含实际端口的 KV 服务地址。部署密钥在选定的向导内输入。桌面创建或恢复学校后，首位所有者真实登录即可进入「开学配置」。
 
-已有学校可用同一地址续办未完成的初始化。已经开通的实例显示管理登录入口。缺少可用发行包、使用旧 KV 或手头只有浏览器时，使用原网页流程；正在网页上操作的管理员可继续完成当前步骤。
+已有学校可用同一地址续办未完成的初始化。缺少 Windows 发行包或手头只有浏览器时，仍可在 `/setup` 完成初始化和迁入。已经开通的实例从「查看管理入口」进入学校管理指引。
 
 选择「继续使用网页版」时，使用 `BOOTSTRAP_SETUP_KEY` 进入原向导，依次完成：
 
@@ -193,30 +193,33 @@ https://cs.example.com/setup
 
 #### 学校审计导航试点
 
-审计导航试点默认关闭。学校验收通过后，可在前端 `/.well-known/npclassworks-deployment.json` 的版本 `1` 声明中加入布尔字段 `"adminAuditNavigationPilot": true`，或在构建前端时设置 `VITE_ADMIN_AUDIT_NAVIGATION_PILOT=true`。保留原 `schemaVersion` 和 `apiBaseUrl`。启用后，网页管理页把「审计记录」移到「网页版兼容」，现有审计书签仍直接打开查询。已发布本站 Windows x64 发行包时，查询页也会提供校验下载。回退时删去试点字段或改为 `false`，刷新网页即可恢复原导航。
+仅在运维显式打开下文的旧网页兼容后，审计导航试点才生效。站点可在版本 `1` 声明中设置 `"adminAuditNavigationPilot": true`，或在构建时设置 `VITE_ADMIN_AUDIT_NAVIGATION_PILOT=true`。这会把「审计记录」移到「网页版兼容」。书签及查询仍遵循原权限和栏目停办状态。删去试点字段或改为 `false` 并刷新，即可恢复该兼容栏目原导航。
 
-#### 学校管理入口试点
+#### 网页学校管理默认入口
 
-在本站核验已发布的 Windows x64 管理端和配套 KV 后，可另行开启常规入口试点。在同一份版本 `1` 部署声明中设置布尔字段 `"adminManagementHandoffPilot": true`，或构建时设置 `VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT=true`。首页角色卡、教师账号菜单、设置和已完成初始化页会进入共用引导，列出学校代码和 Console 登录所需的 KV 地址。分域部署会同时标明师生网页地址。浏览器核对声明、KV 开通状态和同站发行件。下载失败后，浏览器重新核对本站栏目和所选学校权限。确认仍有开放栏目时，从原学校继续。暂时核对失败时可重试下载或使用已安装的 Console。全部停办时也可请站点管理员恢复所需栏目。原学期未决操作保留原编号的网页只读查询。暂时查不到本人身份时，从引导页重新核对即可。
+升级新版网页后，全部 13 个旧学校管理栏目默认关闭。首页角色卡、教师账号菜单、设置、已初始化的 `/setup` 管理按钮和旧 `/classworks-admin` 书签都可找到 Windows 管理端。本站发行清单及 ZIP 核对成功时可以下载，否则页面给出已安装管理端和向学校获取的去向。旧声明、旧试点开关、旧 KV、旧包或声明读取失败都维持默认关闭。旧书签可保留原学校和学期编号。老师、学生、网页及原生大屏日常使用照常。
 
-该开关默认关闭，与审计试点独立。回退时改为 `false` 或删除字段，再刷新网页。原书签、OAuth 回调、登录前 OWNER 恢复及完成初始化的原跳转继续使用 `/classworks-admin`。无需 KV 或数据库更新。
+`/setup` 的初始化和迁入继续可用。需要网页登录或通过服务器恢复密钥重置本地 OWNER PIN 时，从引导页选择「管理员登录与 OWNER 恢复」。管理 OAuth 的固定回跳仍为 `/classworks-admin`。已登录的本人可进入原学校、原学期查询未决操作。浏览器只查询原回执或现状。暂时查不到本人身份时可从引导页重新核对。此次默认变化无需数据库迁移。
 
 如果复核确认发行清单或 ZIP 已下架，页面会丢弃原清单。重新发布清单和 ZIP 后，可在原页点「重新检查 Windows 管理端」，核对完成后再下载。
 
-#### 网页栏目停办试点
+#### 运维显式恢复旧网页管理
 
-校方用本站实际 KV 验收后，可在同一份站点声明的 `adminRetiredSections` 中加入准备停办的项，例如 `"adminRetiredSections": ["organization"]`。数组默认空。保留 `schemaVersion: 1` 及 `apiBaseUrl`，分域时填网页实际使用的 KV 地址，同源时可保留 `null`。这项设置影响使用该前端站点的所有学校，与常规入口和审计导航试点各自独立。
+确需临时恢复时，由运维设置 `VITE_ADMIN_LEGACY_MANAGEMENT_ENABLED=true`，或在网关提供的版本 `1` 声明中显式设置布尔字段 `"adminLegacyManagementEnabled": true`。声明的 `apiBaseUrl` 必须和网页实际 KV 一致，同源可用 `null`。浏览器页面没有自行启用兼容的开关。该设置影响该前端服务的所有学校。
 
-为保留站点配置，请把启用项放在用于重建的站点环境文件中。两种 Compose 部署都使用后端仓的 `deploy/.env.production`，静态前端单独构建可用 `.env.production.local`。单独构建 Docker 镜像时，用同名 `--build-arg`。例如先试停学生名单及审计：
+已经启用兼容的站点可沿用旧 `adminRetiredSections` 数组，只保留所需的开放栏目。启用兼容后，数组留空会恢复整套旧管理页。仍希望四个常规入口先显示桌面指引时，同时设置 `adminManagementHandoffPilot: true` 或 `VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT=true`。在兼容模式下，下载失败也会重新核对哪些网页栏目确实可办及原校权限。
+
+将设置放入用于重建的站点环境文件。两种 Compose 部署都使用后端仓的 `deploy/.env.production`，静态前端单独构建可用 `.env.production.local`。单独构建 Docker 镜像时用同名 `--build-arg`。例如显式恢复其他旧栏目，同时保持学生名单与审计停办：
 
 ```dotenv
+VITE_ADMIN_LEGACY_MANAGEMENT_ENABLED=true
 VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT=true
 VITE_ADMIN_RETIRED_SECTIONS=students,audit
 ```
 
 构建会把逗号分隔的栏目 ID 写入原部署声明。留空表示各栏目照常开放。未知 ID 会报构建错误，两个管理入口试点开关仍分别生效。已有由网关提供的同路径部署声明可继续使用，由站点维护那一份内容。直接改 `dist` 或容器内生成的声明会在替换前端时丢失。
 
-调整后只重建并更新前端服务。独占网关模式执行 `docker compose --env-file deploy/.env.production up -d --no-deps --build frontend`。共享网关模式在 `up` 前加 `-f docker-compose.shared.yml`。只恢复一栏时从名单删除该 ID，重建后刷新浏览器，并从原学校书签核对恢复的栏目。全部撤回时清空名单。常规入口试点另将 `VITE_ADMIN_MANAGEMENT_HANDOFF_PILOT` 改为 `false`。如由网关提供声明，更新那份声明后刷新即可。
+调整后只重建并更新前端服务。独占网关模式执行 `docker compose --env-file deploy/.env.production up -d --no-deps --build frontend`。共享网关模式在 `up` 前加 `-f docker-compose.shared.yml`。兼容模式下要恢复一个已停办栏目，可从名单删除该 ID，并从原学校书签核对。要回到新版默认，删除新兼容变量或设为 `false`，再重建并刷新。若由网关提供声明，更新那份声明后刷新即可。
 
 | 值 | 启用条件 |
 | --- | --- |
@@ -233,7 +236,7 @@ VITE_ADMIN_RETIRED_SECTIONS=students,audit
 | `npep-devices` | 大屏互联。先部署新版 KV，核对 NPEP 部署已启用、数据库已应用既有学校设备策略与现场处置迁移，确认已开通 KV 返回 `supportsDesktopDeviceConnections: true`。部署新版网页及同站 0.1.12 或更新稳定 ZIP 与同批清单，通过实包验收后才加入名单。本次无新增数据库迁移。 |
 | `overview` | 管理总览。已开通 KV 须返回 `supportsDesktopManagementOverview: true`，同站须提供可验证的 0.1.13 或更新稳定 ZIP 与同批清单。先升级 KV，再部署网页和发行件，通过当前及指定学期的实际桌面验收后再加入名单。能力核对需要现有网页值守、设备报告、师资与学期轮次结构。同站 NPEP 未启用时仍可核对总览。本次无新增数据库迁移。 |
 
-名单中符合条件的栏目从宽窄菜单移除，审计停办时也从「网页版兼容」移除。原书签、网页登录和固定 OAuth 回跳继续使用同一路径。`npep-noise` 解析为自习监测，旧 `npep` 书签按 `npep-devices` 的结果打开办理页或指引。已登录的原学校 OWNER 或 ADMIN 能看到按书签核对的学校和学期，以及 Console 办理路径。本站提供可校验的 Windows x64 发行件时，页面也会提供下载。原学校失权或显式指定的学期不存在时显示原编号和原因；归档自习书签会提示桌面办理范围。适用栏目在声明确认前不加载旧业务。仅停办座位表时，开放的监测报告和照片仍使用共用班级目录。旧站点返回 404、410 或旧 SPA 的 HTML 时沿用原网页；声明无效、超时或 KV 地址不一致时可重新核对，也可明确选择本次按兼容方式打开网页版。
+在显式兼容模式中，名单里满足下表条件的栏目从宽窄菜单移除。审计停办时也从「网页版兼容」移除。原书签、网页登录与固定 OAuth 回跳沿用同一路径。`npep-noise` 对应自习监测，`npep` 对应大屏互联。已登录的原学校 OWNER 或 ADMIN 可以核对书签范围及 Console 去向。仅停办座位表时，开放的监测报告和照片仍使用共用班级目录。声明无效、超时或与 KV 地址不一致时，网页维持默认关闭。
 
 `npep-devices` 停办后，从 Console「教室设备 → 大屏互联」办单屏与批量预授权、短码审批和采集设备策略。教室现场继续用 NPEduTools 确认与上报。若网页自习监测仍开放，其「报告与照片」可独立搜索和翻页选择设备。移除 `npep-devices` 并刷新可单独恢复大屏互联，旧 KV、未启用 NPEP 和旧发行件可沿现有兼容入口。保留网页大屏签发配对码、原生配对和设备 API。
 

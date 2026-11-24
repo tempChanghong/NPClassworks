@@ -19,7 +19,7 @@ async function open(browser, policy) {
     await context.route(`${api}/api/v2/setup/status`, route => json(route, {state: 'COMPLETED', supportsDesktopManagementAccounts: policy.capability}));
     await context.route(`${origin}/.well-known/npclassworks-deployment.json`, async route => {
       await policy.wait;
-      return route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminRetiredSections: policy.retired ?? ['accounts']}});
+      return route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true, adminRetiredSections: policy.retired ?? ['accounts']}});
     });
     await context.route(`${origin}/downloads/npeduconsole/**`, route => {
       const version = policy.version ?? '0.1.9';

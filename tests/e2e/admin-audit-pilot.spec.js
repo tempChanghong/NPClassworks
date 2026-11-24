@@ -20,7 +20,7 @@ async function openPilot(browser, {width, section = 'screens', flag, packageMode
   const trace = {releaseRequests: [], audits: []};
   const opened = await openAdmin(browser, width, 'ADMIN', {}, section, async context => {
     await context.addCookies([{name: 'synthetic-browser-cookie', value: 'local-only', url: origin}]);
-    await context.route(origin + deployment, route => route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminAuditNavigationPilot: flag()}}));
+    await context.route(origin + deployment, route => route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true, adminAuditNavigationPilot: flag()}}));
     await context.route(origin + releases + '**', async route => {
       const request = route.request();
       trace.releaseRequests.push({method: request.method(), url: request.url(), cookie: await request.headerValue('cookie')});

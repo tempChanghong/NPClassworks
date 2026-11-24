@@ -24,7 +24,7 @@ test('a slow declaration never mounts the retired overview and partial and full 
   const {context, page, errors} = await openAdmin(browser, 1360, 'OWNER', {}, 'overview', async context => {
     await context.route(origin + '/.well-known/npclassworks-deployment.json', async route => {
       await waitForDeclaration;
-      await route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminRetiredSections: policy.sections,
+      await route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true, adminRetiredSections: policy.sections,
         adminAuditNavigationPilot: policy.auditPilot, adminManagementHandoffPilot: true}});
     });
     await context.route(api + '/accounts/profile', route => reply(route, {id: 'owner', name: '试点负责人'}));

@@ -1,6 +1,14 @@
 export const schoolManagementEntryPath = '/school-management';
 export const legacySchoolManagementPath = '/classworks-admin';
 export const adminEntrySection = 'entry';
+export const adminScopeReturnKey = 'npclassworks-admin-audit-return:v1';
+
+export function adminScopeReturn() {
+  try {
+    const intent = JSON.parse(sessionStorage.getItem(adminScopeReturnKey) || 'null');
+    return intent?.expiresAt > Date.now() ? intent : null;
+  } catch { return null; }
+}
 
 export function termOperationStorageKey(server, actor, school) {
   return server && actor && school ? `npclassworks:web-term-operation:${JSON.stringify([server, actor, school])}` : '';

@@ -53,7 +53,7 @@
         >
           <v-empty-state
             icon="mdi-check-decagram-outline"
-            text="初始化入口已经锁定。请使用学校管理员账号继续管理学校。"
+            text="学校已开通。请使用 Windows 管理端 NPEduConsole 管理学校。"
             title="实例已经完成初始化"
           >
             <template #actions>
@@ -62,7 +62,7 @@
                 prepend-icon="mdi-view-dashboard-outline"
                 :to="schoolManagementEntryPath"
               >
-                进入学校管理
+                查看管理入口
               </v-btn>
               <v-btn
                 prepend-icon="mdi-home-outline"

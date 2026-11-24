@@ -269,7 +269,7 @@
                   </v-alert>
                   <SettingRow
                     v-if="canOpenAdmin"
-                    description="班级结构、账号、学科和大屏绑定属于全校配置。"
+                    description="在 Windows 管理端配置班级、账号、学科和大屏绑定。"
                     title="学校管理"
                   >
                     <template #scope>
@@ -281,7 +281,7 @@
                       :to="schoolManagementEntryPath"
                       variant="tonal"
                     >
-                      进入管理后台
+                      查看管理入口
                     </v-btn>
                   </SettingRow>
                 </template>

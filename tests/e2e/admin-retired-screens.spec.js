@@ -28,7 +28,7 @@ test('the device page waits for policy, preserves the old exact binding and roll
       supportsDesktopTeacherAllocation: policy.teachers, supportsDesktopScreenDutyHistory: policy.screens}));
     await context.route(`${origin}/.well-known/npclassworks-deployment.json`, async route => {
       await declaration;
-      await route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminRetiredSections: policy.sections}});
+      await route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true, adminRetiredSections: policy.sections}});
     });
     await context.route(`${origin}/downloads/npeduconsole/**`, route => {
       const {version} = policy;

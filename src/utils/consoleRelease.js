@@ -137,6 +137,18 @@ function fetchPublicDeployment(signal) {
 
 export const retireableAdminSections = ['audit', 'students', 'npep-seating', 'npep-study', 'organization', 'migration', 'terms', 'accounts', 'structure', 'teachers', 'screens', 'npep-devices', 'overview'];
 
+function legacyManagementAllowed(declaration, addresses) {
+  if (declaration?.adminLegacyManagementEnabled !== true || !addresses) return false;
+  const api = declaration.apiBaseUrl;
+  return (typeof api === 'string' || api === null) && setupAddresses(addresses.website, api ?? addresses.website)?.api === addresses.api;
+}
+
+export async function getAdminPortalSettings(addresses, signal) {
+  const declaration = await readPublicDeployment(signal);
+  const legacyEnabled = legacyManagementAllowed(declaration, addresses);
+  return {legacyEnabled, handoffEnabled: legacyEnabled && declaration.adminManagementHandoffPilot === true};
+}
+
 function supportsRelease(release, minimumPatch) {
   const version = /^(\d+)\.(\d+)\.(\d+)$/.exec(release?.version);
   if (!version) return false;
@@ -144,8 +156,11 @@ function supportsRelease(release, minimumPatch) {
   return major > 0 || minor > 1 || minor === 1 && patch >= minimumPatch;
 }
 
-export async function getAdminSectionPolicy(addresses, signal, readSetupStatus, checkedRelease, {requireVerifiedRead = false} = {}) {
+export async function getAdminSectionPolicy(addresses, signal, readSetupStatus, checkedRelease,
+  {requireVerifiedRead = false, requireLegacyOptIn = false} = {}) {
   const declaration = await fetchPublicDeployment(signal);
+  if (requireLegacyOptIn && !legacyManagementAllowed(declaration, addresses))
+    throw Error('本站未确认启用网页学校管理兼容。');
   const configured = declaration?.adminRetiredSections;
   if (configured !== undefined && !Array.isArray(configured)) throw Error();
   const retired = retireableAdminSections.filter(section => configured?.includes(section));
@@ -200,15 +215,6 @@ export async function getAdminSectionPolicy(addresses, signal, readSetupStatus, 
   ...(termsRelease && {termsRelease}), ...(accountsRelease && {accountsRelease}), ...(structureRelease && {structureRelease}),
   ...(teachersRelease && {teachersRelease}), ...(screensRelease && {screensRelease}),
   ...(deviceConnectionsRelease && {deviceConnectionsRelease}), ...(overviewRelease && {overviewRelease})};
-}
-
-export async function getSchoolManagementHandoffPolicy(addresses, signal) {
-  const declaration = await readPublicDeployment(signal);
-  if (declaration?.adminManagementHandoffPilot !== true) return 'OFF';
-  const api = declaration.apiBaseUrl;
-  const declared = addresses && (typeof api === 'string' || api === null)
-    ? setupAddresses(addresses.website, api ?? addresses.website)?.api : null;
-  return declared && declared === addresses.api ? 'READY' : 'ADDRESS_UNVERIFIED';
 }
 
 export async function downloadConsoleRelease(release, signal) {

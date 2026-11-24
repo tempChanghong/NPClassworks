@@ -13,7 +13,7 @@ test('device retirement gates the alias and retains report search and independen
   const {context, page, errors} = await openAdmin(browser, 1360, 'OWNER', {}, 'npep', async context => {
     await context.route(`${origin}/.well-known/npclassworks-deployment.json`, async route => {
       await waiting;
-      await route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminRetiredSections: policy.sections}});
+      await route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true, adminRetiredSections: policy.sections}});
     });
     await context.route(url => url.origin === api && url.pathname === '/api/v2/me/schools', route => route.fulfill({json: {data: [{
       role: 'OWNER', school: {id: policy.authorized ? 'school' : 'other', name: '互联试点校',
