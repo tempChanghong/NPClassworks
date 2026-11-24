@@ -14,7 +14,8 @@ export function deploymentDeclaration() {
           throw new Error('KV 服务地址须为公开的 HTTP(S) 地址，不能包含凭据、查询参数或片段。');
         }
       }
-      json = JSON.stringify({schemaVersion: 1, apiBaseUrl});
+      const adminAuditNavigationPilot = config.env.VITE_ADMIN_AUDIT_NAVIGATION_PILOT === 'true';
+      json = JSON.stringify({schemaVersion: 1, apiBaseUrl, ...(adminAuditNavigationPilot && {adminAuditNavigationPilot})});
     },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {

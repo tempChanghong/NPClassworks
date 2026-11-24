@@ -1,5 +1,6 @@
 const directory = '/downloads/npeduconsole/';
 const manifestPath = directory + 'console-release.json';
+const deploymentPath = '/.well-known/npclassworks-deployment.json';
 const requestOptions = {mode: 'same-origin', redirect: 'error', credentials: 'omit', cache: 'no-store', referrerPolicy: 'no-referrer'};
 
 export function setupAddresses(site, backend) {
@@ -76,7 +77,7 @@ export async function checkSetupDeployment(addresses, signal) {
 }
 
 async function readSetupDeclaration(addresses, signal) {
-  const response = await fetch('/.well-known/npclassworks-deployment.json', {...requestOptions, signal});
+  const response = await fetch(deploymentPath, {...requestOptions, signal});
   if ([401, 403, 404, 410].includes(response.status) || response.ok &&
     response.headers.get('Content-Type')?.toLowerCase().startsWith('text/html')) return false;
   if (!response.ok) throw Error('暂时无法核对网页部署地址，请重试。');
@@ -107,6 +108,19 @@ export async function getConsoleRelease(signal) {
   }
 }
 
+export async function getAdminAuditNavigationPilot(signal) {
+  try {
+    return await withRequestTimeout(signal, 3500, async deadline => {
+      const response = await fetch(deploymentPath, {...requestOptions, signal: deadline});
+      if (response.status !== 200 || response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return false;
+      const declaration = JSON.parse(await (await readLimited(response, 16384)).text());
+      return declaration?.schemaVersion === 1 && declaration.adminAuditNavigationPilot === true;
+    });
+  } catch {
+    return false;
+  }
+}
+
 export async function downloadConsoleRelease(release, signal) {
   const response = await fetch(release.path, {...requestOptions, signal});
   if (!isZipResponse(response, release)) throw Error('发行包暂时不可用。');
@@ -117,4 +131,18 @@ export async function downloadConsoleRelease(release, signal) {
   if (actual !== release.sha256) throw Error('下载内容与公布的 SHA-256 不一致。');
   if (signal.aborted) throw Error('下载已取消。');
   return blob;
+}
+
+export async function saveConsoleRelease(release, signal) {
+  const blob = await withRequestTimeout(signal, 300000, deadline => downloadConsoleRelease(release, deadline));
+  if (signal.aborted) return;
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = release.fileName;
+    link.click();
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
 }

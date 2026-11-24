@@ -1,0 +1,84 @@
+<template>
+  <v-alert
+    class="mb-4"
+    type="info"
+    variant="tonal"
+  >
+    <div class="font-weight-medium">
+      在 NPEduConsole 查看审计记录
+    </div>
+    <p class="mt-1">
+      在 Windows 上打开 NPEduConsole，登录并选择同一所学校，再从左栏进入「审计记录」。也可在本页查询。
+    </p>
+    <p
+      v-if="downloadChecked && !release"
+      class="mt-1 text-body-2"
+    >
+      本站暂未提供可校验的 Windows x64 下载。
+    </p>
+    <div class="d-flex flex-wrap align-center ga-2 mt-3">
+      <v-btn
+        v-if="release"
+        color="primary"
+        prepend-icon="mdi-download"
+        :loading="busy"
+        @click="download"
+      >
+        获取 Windows 管理端
+      </v-btn>
+      <v-btn
+        variant="text"
+        @click="$emit('continue-web')"
+      >
+        继续使用网页版
+      </v-btn>
+    </div>
+    <p
+      v-if="release"
+      class="mt-2 text-body-2"
+    >
+      Windows x64 · {{ release.version }} · {{ (release.sizeBytes / 1048576).toFixed(1) }} MiB
+    </p>
+    <p
+      v-if="notice"
+      class="mt-2 text-body-2"
+      role="status"
+    >
+      {{ notice }}
+    </p>
+  </v-alert>
+</template>
+
+<script setup>
+import {onMounted, onUnmounted, ref} from 'vue';
+import {getConsoleRelease, saveConsoleRelease} from '@/utils/consoleRelease.js';
+
+defineEmits(['continue-web']);
+const release = ref(null);
+const downloadChecked = ref(false);
+const busy = ref(false);
+const notice = ref('');
+const lifetime = new window.AbortController();
+
+onMounted(async () => {
+  const found = window.crypto?.subtle ? await getConsoleRelease(lifetime.signal) : null;
+  if (lifetime.signal.aborted) return;
+  release.value = found;
+  downloadChecked.value = true;
+});
+onUnmounted(() => lifetime.abort());
+
+async function download() {
+  if (busy.value || !release.value) return;
+  busy.value = true;
+  notice.value = '正在下载并核对文件…';
+  try {
+    await saveConsoleRelease(release.value, lifetime.signal);
+    if (!lifetime.signal.aborted) notice.value = '文件校验通过。解压后打开 NPEduConsole.App.exe。';
+  } catch {
+    if (!lifetime.signal.aborted) notice.value = '下载或文件校验未完成。可以重试，也可继续使用网页版。';
+  } finally {
+    if (!lifetime.signal.aborted) busy.value = false;
+  }
+}
+</script>

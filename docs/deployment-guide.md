@@ -185,6 +185,10 @@ https://cs.example.com/setup
 
 组织导入、教师分配和大屏创建可在 OOBE 中跳过，之后在学校管理后台补充。初始化密钥仍应保留在部署侧，用于必要的 OWNER 恢复。
 
+#### 学校审计导航试点
+
+审计导航试点默认关闭。学校验收通过后，可在前端 `/.well-known/npclassworks-deployment.json` 的版本 `1` 声明中加入布尔字段 `"adminAuditNavigationPilot": true`，或在构建前端时设置 `VITE_ADMIN_AUDIT_NAVIGATION_PILOT=true`。保留原 `schemaVersion` 和 `apiBaseUrl`。启用后，网页管理页把「审计记录」移到「网页版兼容」，现有审计书签仍直接打开查询。已发布本站 Windows x64 发行包时，查询页也会提供校验下载。回退时删去试点字段或改为 `false`，刷新网页即可恢复原导航。
+
 ### 3.5 上线验收
 
 ```bash

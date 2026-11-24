@@ -244,21 +244,28 @@
         v-model:term-id="guardedTermId"
         class="admin-navigation-panel"
         :groups="adminNavigationGroups"
+        :audit-navigation-pilot="auditNavigationPilot"
         :school-options="schoolOptions"
         :term-options="termOptions"
       />
 
       <v-card class="admin-mobile-page-switcher mb-5 rounded-xl">
         <v-select
-          v-model="guardedTab"
+          :model-value="auditNavigationPilot && tab === 'audit' ? null : guardedTab"
           density="comfortable"
           hide-details
           :items="adminNavigationItems"
           item-title="title"
           item-value="value"
-          label="管理页面"
+          :label="auditNavigationPilot && tab === 'audit' ? '管理页面（当前：审计记录）' : '管理页面'"
           prepend-inner-icon="mdi-view-dashboard-outline"
           variant="outlined"
+          @update:model-value="guardedTab = $event"
+        />
+        <AdminAuditCompatibility
+          v-if="auditNavigationPilot"
+          :active="tab === 'audit'"
+          @open-audit="guardedTab = 'audit'"
         />
       </v-card>
 
@@ -892,8 +899,13 @@
             {{ managerMemberships.length ? "原学校不可访问。请选择你有权限的学校以查看审计记录。" : "原学校不可访问。当前账号无可查看审计记录的学校。" }}
           </v-alert>
           <template v-if="managerMemberships.length">
+            <AdminAuditDesktopGuide
+              v-if="tab === 'audit' && auditNavigationPilot && selectedSchoolId && !continueWebAudit"
+              :key="selectedSchoolId"
+              @continue-web="continueAuditOnWeb"
+            />
             <v-alert
-              v-if="!continueWebAudit"
+              v-else-if="!auditNavigationPilot && !continueWebAudit"
               class="mb-4"
               type="info"
               variant="tonal"
@@ -903,7 +915,7 @@
                 class="ml-2"
                 size="small"
                 variant="text"
-                @click="continueWebAudit = true"
+                @click="continueAuditOnWeb"
               >
                 继续使用网页版
               </v-btn>
@@ -920,11 +932,18 @@
                 />
               </v-card-text>
             </v-card>
-            <AuditLogViewer
+            <div
               v-if="selectedSchoolId"
-              :key="selectedSchoolId"
-              :school-id="selectedSchoolId"
-            />
+              ref="auditResults"
+              aria-label="网页版审计查询"
+              role="region"
+              tabindex="-1"
+            >
+              <AuditLogViewer
+                :key="selectedSchoolId"
+                :school-id="selectedSchoolId"
+              />
+            </div>
           </template>
         </v-window-item>
 
@@ -1232,7 +1251,7 @@
 </template>
 
 <script setup>
-import {computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch} from "vue";
+import {computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch} from "vue";
 import {registerAppReloadBlocker} from "@/utils/appReloadProtection";
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter} from "vue-router";
 import {screenAccountAccessAllowed} from "@/utils/screenTemporaryExit";
@@ -1254,6 +1273,9 @@ import TeachingRelationshipOverview from "@/components/admin/TeachingRelationshi
 import StaffResponsibilityManager from "@/components/admin/StaffResponsibilityManager.vue";
 import SchoolManagementOverview from "@/components/admin/SchoolManagementOverview.vue";
 import AuditLogViewer from "@/components/admin/AuditLogViewer.vue";
+import AdminAuditCompatibility from "@/components/admin/AdminAuditCompatibility.vue";
+import AdminAuditDesktopGuide from "@/components/admin/AdminAuditDesktopGuide.vue";
+import {getAdminAuditNavigationPilot} from "@/utils/consoleRelease.js";
 import SchoolMigrationPanel from "@/components/admin/SchoolMigrationPanel.vue";
 import ArchivedOrganizationImport from "@/components/admin/ArchivedOrganizationImport.vue";
 import {useTimedUndo} from "@/composables/useTimedUndo";
@@ -1360,7 +1382,7 @@ const {undoOffer, undoBusy, remainingSeconds, offerUndo, executeUndo, clearUndo}
 const screenManager = useScreenAccountManager({selectedSchoolId, errorMessage, successMessage, offerUndo});
 const {loadScreenAccounts, hasUnsavedChanges: screenHasUnsavedChanges, startDutyPolling, stopDutyPolling} = screenManager;
 
-const adminNavigationGroups = [
+const allAdminNavigationGroups = [
   {
     label: "日常管理",
     items: [
@@ -1395,10 +1417,28 @@ const adminNavigationGroups = [
     ],
   },
 ];
-const adminNavigationItems = adminNavigationGroups.flatMap((group) => group.items.map((item) => ({
+const auditNavigationPilot = ref(false);
+const auditResults = ref(null);
+const auditDeploymentLifetime = new window.AbortController();
+onMounted(async () => {
+  const enabled = await getAdminAuditNavigationPilot(auditDeploymentLifetime.signal);
+  if (!auditDeploymentLifetime.signal.aborted) auditNavigationPilot.value = enabled;
+});
+onUnmounted(() => auditDeploymentLifetime.abort());
+
+async function continueAuditOnWeb() {
+  continueWebAudit.value = true;
+  await nextTick();
+  auditResults.value?.focus();
+}
+
+const adminNavigationGroups = computed(() => auditNavigationPilot.value
+  ? allAdminNavigationGroups.map(group => ({...group, items: group.items.filter(item => item.value !== 'audit')}))
+  : allAdminNavigationGroups);
+const adminNavigationItems = computed(() => adminNavigationGroups.value.flatMap((group) => group.items.map((item) => ({
   ...item,
   title: `${group.label} · ${item.title}`,
-})));
+}))));
 const termBusy = ref(false);
 const cloneSourceTermId = ref("");
 const cloneTermName = ref("");

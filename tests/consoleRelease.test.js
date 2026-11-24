@@ -1,12 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {downloadConsoleRelease, getConsoleRelease, parseConsoleRelease, setupAddresses} from '../src/utils/consoleRelease.js';
+import {downloadConsoleRelease, getAdminAuditNavigationPilot, getConsoleRelease, parseConsoleRelease, setupAddresses} from '../src/utils/consoleRelease.js';
+import {deploymentDeclaration} from '../scripts/deployment-declaration.js';
 
 const bytes = new Uint8Array([80, 75, 3, 4, 4, 3, 2, 1]);
 const record = {schemaVersion: 1, platform: 'win-x64', version: '1.0.0-rc.1', fileName: 'NPEduConsole-1.0.0-rc.1-win-x64.zip',
   sizeBytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex')};
 const zip = (body, headers = {}) => new globalThis.Response(body, {headers: {'Content-Type': 'application/zip', ...headers}});
+
+test('front-end builds opt in explicitly and preserve the API declaration', () => {
+  function declaration(env) {
+    const plugin = deploymentDeclaration();
+    let asset;
+    plugin.configResolved({env});
+    plugin.generateBundle.call({emitFile: value => { asset = value; }});
+    assert.equal(asset.fileName, '.well-known/npclassworks-deployment.json');
+    return JSON.parse(asset.source);
+  }
+  assert.deepEqual(declaration({}), {schemaVersion: 1, apiBaseUrl: null});
+  assert.deepEqual(declaration({VITE_DEFAULT_KV_SERVER: 'https://api.example.test', VITE_ADMIN_AUDIT_NAVIGATION_PILOT: 'true'}), {
+    schemaVersion: 1, apiBaseUrl: 'https://api.example.test', adminAuditNavigationPilot: true,
+  });
+});
+
+test('only a version-one same-site declaration with a Boolean opt-in moves the audit navigation', async t => {
+  const controller = new AbortController();
+  let response;
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(path, '/.well-known/npclassworks-deployment.json');
+    assert.equal(options.mode, 'same-origin');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.redirect, 'error');
+    return response;
+  });
+  response = globalThis.Response.json({schemaVersion: 1, apiBaseUrl: null, adminAuditNavigationPilot: true});
+  assert.equal(await getAdminAuditNavigationPilot(controller.signal), true);
+  for (const policy of [undefined, false, 'true']) {
+    response = globalThis.Response.json({schemaVersion: 1, adminAuditNavigationPilot: policy});
+    assert.equal(await getAdminAuditNavigationPilot(controller.signal), false);
+  }
+  response = globalThis.Response.json({schemaVersion: 2, adminAuditNavigationPilot: true});
+  assert.equal(await getAdminAuditNavigationPilot(controller.signal), false);
+  response = new globalThis.Response('<html/>', {headers: {'Content-Type': 'text/html'}});
+  assert.equal(await getAdminAuditNavigationPilot(controller.signal), false);
+});
 
 test('copyable setup addresses keep the real port and API path; the two inputs collapse only for identical roots', () => {
   assert.deepEqual(setupAddresses('https://school.test:8443','https://school.test:8443/'),

@@ -73,7 +73,7 @@
 
 <script setup>
 import {computed, onBeforeUnmount, ref} from 'vue';
-import {downloadConsoleRelease, withRequestTimeout} from '@/utils/consoleRelease.js';
+import {saveConsoleRelease} from '@/utils/consoleRelease.js';
 
 const props = defineProps({
   release: {type: Object, required: true}, addresses: {type: Object, required: true}, resuming: Boolean,
@@ -103,18 +103,9 @@ async function download() {
   busy.value = true;
   notice.value = '正在下载并核对文件…';
   try {
-    const blob = await withRequestTimeout(lifetime.signal, 300000, signal => downloadConsoleRelease(props.release, signal));
+    await saveConsoleRelease(props.release, lifetime.signal);
     if (lifetime.signal.aborted) return;
-    const url = URL.createObjectURL(blob);
-    try {
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = props.release.fileName;
-      link.click();
-      notice.value = '文件校验通过，已交给浏览器下载。解压后打开 NPEduConsole.App.exe。';
-    } finally {
-      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
-    }
+    notice.value = '文件校验通过，已交给浏览器下载。解压后打开 NPEduConsole.App.exe。';
   } catch {
     if (!lifetime.signal.aborted) notice.value = '下载或文件校验未完成。可以重试，也可继续使用网页版。';
   } finally {

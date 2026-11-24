@@ -49,10 +49,18 @@
         />
       </template>
     </v-list>
+    <AdminAuditCompatibility
+      v-if="auditNavigationPilot"
+      :active="modelValue === 'audit'"
+      class="admin-navigation__desktop mx-2 mb-2"
+      @open-audit="$emit('update:modelValue', 'audit')"
+    />
   </v-card>
 </template>
 
 <script setup>
+import AdminAuditCompatibility from './AdminAuditCompatibility.vue';
+
 defineProps({
   modelValue: {type: String, required: true},
   schoolId: {type: String, default: ""},
@@ -60,6 +68,7 @@ defineProps({
   schoolOptions: {type: Array, default: () => []},
   termOptions: {type: Array, default: () => []},
   groups: {type: Array, default: () => []},
+  auditNavigationPilot: Boolean,
 });
 defineEmits(["update:modelValue", "update:schoolId", "update:termId"]);
 </script>
