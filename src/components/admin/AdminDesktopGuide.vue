@@ -4,10 +4,26 @@
     type="info"
     variant="tonal"
   >
-    <div class="font-weight-medium">
-      在 NPEduConsole 查看审计记录
-    </div>
-    <p class="mt-1">
+    <h2 class="text-h6 font-weight-medium">
+      {{ retiredSection ? `网页版已停止办理${retiredSection === 'audit' ? '审计记录' : '学生名单'}` : '在 NPEduConsole 查看审计记录' }}
+    </h2>
+    <template v-if="retiredSection">
+      <p class="mt-1 text-break">
+        原学校：{{ school.name }}（编号 {{ school.id }}）
+      </p>
+      <p class="text-break">
+        {{ term ? `${originalTerm ? '原学期' : '所选学期'}：${term.name}（编号 ${term.id}）` : '按学校查询审计，不需要选择学期。' }}
+      </p>
+      <p class="mt-2">
+        {{ retiredSection === 'audit'
+          ? '在 Windows 上打开 NPEduConsole，登录并选择原学校，再从左栏进入「审计记录」。'
+          : '在 Windows 上打开 NPEduConsole，登录并选择原学校，进入「班级与教务 → 学期管理」，选中原学期后打开「班级与名单」。' }}
+      </p>
+    </template>
+    <p
+      v-else
+      class="mt-1"
+    >
       在 Windows 上打开 NPEduConsole，登录并选择同一所学校，再从左栏进入「审计记录」。也可在本页查询。
     </p>
     <p
@@ -27,6 +43,7 @@
         获取 Windows 管理端
       </v-btn>
       <v-btn
+        v-if="!retiredSection"
         variant="text"
         @click="$emit('continue-web')"
       >
@@ -54,6 +71,12 @@ import {onMounted, onUnmounted, ref} from 'vue';
 import {getConsoleRelease, saveConsoleRelease} from '@/utils/consoleRelease.js';
 
 defineEmits(['continue-web']);
+const props = defineProps({
+  retiredSection: {type: String, default: ''},
+  school: {type: Object, default: null},
+  term: {type: Object, default: null},
+  originalTerm: Boolean,
+});
 const release = ref(null);
 const downloadChecked = ref(false);
 const busy = ref(false);
@@ -76,7 +99,9 @@ async function download() {
     await saveConsoleRelease(release.value, lifetime.signal);
     if (!lifetime.signal.aborted) notice.value = '文件校验通过。解压后打开 NPEduConsole.App.exe。';
   } catch {
-    if (!lifetime.signal.aborted) notice.value = '下载或文件校验未完成。可以重试，也可继续使用网页版。';
+    if (!lifetime.signal.aborted) notice.value = props.retiredSection
+      ? '下载或文件校验未完成。可以重试或向学校获取 Windows 管理端。'
+      : '下载或文件校验未完成。可以重试，也可继续使用网页版。';
   } finally {
     if (!lifetime.signal.aborted) busy.value = false;
   }

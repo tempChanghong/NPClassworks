@@ -1,0 +1,284 @@
+import {Buffer} from 'node:buffer';
+import {createHash} from 'node:crypto';
+import {readFile, writeFile} from 'node:fs/promises';
+import {test, expect} from '@playwright/test';
+import {openAdmin} from './admin-fixture.js';
+import {api, origin} from './environment.js';
+
+test.use({channel: 'msedge', headless: true});
+const declarationPath = '/.well-known/npclassworks-deployment.json';
+const releases = '/downloads/npeduconsole/';
+const zip = Buffer.from('504b0506000000000000000000000000000000000000', 'hex');
+const release = {schemaVersion: 1, platform: 'win-x64', version: '0.1.6', fileName: 'NPEduConsole-0.1.6-win-x64.zip',
+  sizeBytes: zip.length, sha256: createHash('sha256').update(zip).digest('hex')};
+const terms = [{id: 'term', name: '当前春季', status: 'ACTIVE'}, {id: 'old-term', name: '归档秋季', status: 'ARCHIVED'}];
+const first = {id: 'school', name: '甲校', code: 'FIRST', terms};
+const second = {id: 'school-b', name: '乙校', code: 'SECOND', terms: [{id: 'term-b', name: '乙校启用学期', status: 'ACTIVE'}]};
+const noTerm = {id: 'school-empty', name: '无学期学校', code: 'EMPTY', terms: []};
+const record = {id: 'audit-exact', summary: '测试审计记录', actorType: 'ACCOUNT', action: 'ADMIN_CLASS_UPDATED',
+  entityType: 'WORKSPACE', entityId: 'room-archive', success: true, createdAt: '2026-11-24T03:00:00Z', statusCode: 200};
+const adminPath = '/classworks-admin';
+const title = {audit: '审计记录', students: '学生名单'};
+
+function deferred() {
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  return {wait, release};
+}
+
+async function visit(page, section, school, term) {
+  const query = {section, school, ...(term && {term})};
+  await page.evaluate(query => document.querySelector('#app').__vue_app__.config.globalProperties.$router.push({path: '/classworks-admin', query}), query);
+}
+
+async function openSections(browser, width, section, policy) {
+  const trace = {declarations: 0, admin: [], business: [], packages: [], logins: []};
+  let schools = [first, second, noTerm];
+  const session = await openAdmin(browser, width, 'ADMIN', {}, section, async context => {
+    const reply = (route, data) => route.fulfill({json: {data}});
+    await context.route(origin + declarationPath, async route => {
+      trace.declarations++;
+      await policy.wait?.wait;
+      if (policy.failure) return route.fulfill(policy.failure);
+      return route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, ...policy.declaration}});
+    });
+    await context.route(origin + releases + '**', async route => {
+      const request = route.request();
+      trace.packages.push([request.method(), new URL(request.url()).pathname, await request.headerValue('cookie')]);
+      if (request.url().endsWith('console-release.json')) return route.fulfill({json: release});
+      const body = policy.badZip ? Buffer.from(zip).fill(255, zip.length - 1) : zip;
+      return route.fulfill({contentType: 'application/zip', headers: {'Content-Length': String(zip.length)},
+        ...(request.method() === 'GET' && {body})});
+    });
+    await context.addCookies([{name: 'test-download-cookie', value: 'excluded', url: origin}]);
+    await context.route(url => url.origin === api && url.pathname === '/api/v2/me/schools', route =>
+      reply(route, schools.map(school => ({role: 'ADMIN', school}))));
+    await context.route(`${api}/api/v2/catalog/schools`, route => reply(route, [second, first, noTerm]));
+    await context.route(`${api}/accounts/local/login`, route => {
+      trace.logins.push(route.request().postDataJSON().schoolCode);
+      return reply(route, {access_token: 'test-admin', refresh_token: 'test-refresh'});
+    });
+    await context.route(url => url.origin === api && url.pathname.startsWith('/api/v2/admin/'), route => {
+      const url = new URL(route.request().url());
+      const {pathname} = url;
+      trace.admin.push([route.request().method(), pathname, url.search]);
+      if (pathname.endsWith('/audit-logs')) {
+        trace.business.push(pathname);
+        return reply(route, {items: [record], nextCursor: null});
+      }
+      if (pathname.endsWith('/academic-structure')) {
+        const term = url.searchParams.get('termId');
+        trace.business.push(`${pathname}?termId=${term}`);
+        const roomId = term === 'old-term' ? 'room-archive' : 'room-active';
+        return reply(route, {grades: [{id: 'g2', name: '高二'}], administrativeClasses: [
+          {id: roomId, gradeId: 'g2', name: '高二八班', code: 'C8', type: 'ADMIN_CLASS', isActive: true},
+        ]});
+      }
+      if (pathname.endsWith('/students')) {
+        trace.business.push(pathname);
+        const archived = pathname.includes('/room-archive/');
+        return reply(route, {revision: 'test-baseline', students: [{id: archived ? 'student-old' : 'student-active',
+          name: archived ? '归档学生' : '当前学生', studentNumber: '001'}]});
+      }
+      return route.fallback();
+    });
+  });
+  return {...session, trace, setSchools: value => { schools = value; }};
+}
+
+const heading = (page, section) => page.getByRole('heading', {name: `网页版已停止办理${title[section]}`, exact: true});
+const guide = page => page.getByRole('region', {name: '学校管理办理去向'});
+
+for (const [width, section, other] of [[1440, 'audit', 'students'], [390, 'students', 'audit']]) {
+  test(`slow declaration prevents early ${section} reads at ${width}px and rolls back one section only`, async ({browser}, testInfo) => {
+    const policy = {wait: deferred(), declaration: {adminRetiredSections: ['audit', 'students'], adminAuditNavigationPilot: true}};
+    const {page, trace, context, errors} = await openSections(browser, width, section, policy);
+    try {
+      await expect(guide(page).getByText('正在核对本站的学校管理配置…')).toBeVisible();
+      await expect(page.getByText('管理 3 所学校', {exact: true})).toBeVisible();
+      await expect.poll(() => trace.declarations).toBe(1);
+      expect(trace.admin).toEqual([]);
+      await expect(page.getByRole('region', {name: '网页版审计查询'})).toHaveCount(0);
+      await expect(page.locator('.class-roster-manager')).toHaveCount(0);
+      policy.wait.release();
+      await expect(heading(page, section)).toBeVisible();
+      await expect(guide(page)).toContainText('原学校：甲校（编号 school）');
+      await expect(guide(page)).toContainText('原学期：当前春季（编号 term）');
+      await expect(page.getByText('网页版兼容', {exact: true})).toHaveCount(0);
+      if (width === 1440) {
+        for (const label of Object.values(title)) await expect(page.locator('.admin-navigation .v-list').getByText(label, {exact: true})).toHaveCount(0);
+      } else {
+        await page.locator('.admin-mobile-page-switcher .v-field').click();
+        await expect(page.getByRole('option', {name: /学期运维/})).toBeVisible();
+        for (const label of Object.values(title)) await expect(page.getByRole('option', {name: new RegExp(` · ${label}$`)})).toHaveCount(0);
+        await page.keyboard.press('Escape');
+      }
+      const download = guide(page).getByRole('button', {name: '获取 Windows 管理端', exact: true});
+      await expect(download).toBeVisible();
+      await page.screenshot({path: testInfo.outputPath(`retired-${section}-${width}.png`), fullPage: true, animations: 'disabled'});
+      const seen = page.waitForEvent('download');
+      await download.click();
+      const downloaded = await seen;
+      expect(downloaded.suggestedFilename()).toBe(release.fileName);
+      expect(await readFile(await downloaded.path())).toEqual(zip);
+      expect(trace.packages).toEqual([['GET', releases + 'console-release.json', null], ['HEAD', releases + release.fileName, null],
+        ['GET', releases + release.fileName, null]]);
+      expect(trace.admin).toEqual([]);
+
+      policy.declaration.adminRetiredSections = [other];
+      await page.reload();
+      if (section === 'audit') {
+        await expect(page.getByRole('region', {name: '网页版审计查询'}).getByText(record.summary)).toBeVisible();
+        await expect(page.getByRole('button', {name: '审计记录（网页版）', exact: true})).toBeVisible();
+      } else await expect(page.getByRole('textbox', {name: /^姓名 1/})).toHaveValue('当前学生');
+      const committedReads = trace.business.length;
+      await visit(page, other, 'school', 'old-term');
+      await expect(heading(page, other)).toBeVisible();
+      await expect(guide(page)).toContainText('原学期：归档秋季（编号 old-term）');
+      expect(trace.business).toHaveLength(committedReads);
+      expect(errors).toEqual([]);
+      await writeFile(testInfo.outputPath('requests.json'), JSON.stringify({retiredAdminRequests: 0, rolledBackSection: section, ...trace}, null, 2));
+    } finally { policy.wait.release(); await context.close(); }
+  });
+}
+
+test('original school and term survive forward/back and disappear safely on loss of access', async ({browser}, testInfo) => {
+  const policy = {declaration: {adminRetiredSections: ['audit', 'students']}, badZip: true};
+  const {page, trace, context, setSchools, errors} = await openSections(browser, 1024, 'students', policy);
+  try {
+    await expect(guide(page)).toContainText('当前春季');
+    await visit(page, 'students', 'school', 'old-term');
+    await expect(guide(page)).toContainText('归档秋季');
+    await visit(page, 'students', 'school', 'unknown-term');
+    await expect(guide(page)).toContainText('原学期不存在或不可访问');
+    await expect(guide(page)).toContainText('原学期编号：unknown-term');
+    await expect(guide(page)).not.toContainText('当前春季');
+    await page.goBack();
+    await expect(page).toHaveURL(/term=old-term/);
+    await expect(guide(page)).toContainText('归档秋季');
+    await page.goForward();
+    await expect(guide(page)).toContainText('原学期编号：unknown-term');
+    await visit(page, 'audit', 'school-empty');
+    await expect(heading(page, 'audit')).toBeVisible();
+    await expect(guide(page)).toContainText('按学校查询审计，不需要选择学期');
+    await expect(guide(page)).toContainText('无学期学校');
+    await guide(page).getByRole('button', {name: '获取 Windows 管理端'}).click();
+    await expect(guide(page)).toContainText('下载或文件校验未完成');
+    await visit(page, 'students', 'school', 'old-term');
+    await expect(guide(page)).toContainText('归档秋季');
+    setSchools([second, noTerm]);
+    await page.getByRole('button', {name: '刷新', exact: true}).click();
+    await expect(guide(page)).toContainText('原学校不可访问');
+    await expect(page).toHaveURL(/school=school&term=old-term/);
+    await expect(guide(page)).not.toContainText('乙校');
+    await expect(guide(page).getByRole('button', {name: '获取 Windows 管理端'})).toHaveCount(0);
+    await page.screenshot({path: testInfo.outputPath('revoked-original-scope.png'), fullPage: true, animations: 'disabled'});
+    expect(trace.admin).toEqual([]);
+    expect(errors).toEqual([]);
+    await writeFile(testInfo.outputPath('requests.json'), JSON.stringify(trace, null, 2));
+  } finally { await context.close(); }
+});
+
+test('a declaration error keeps the original scope and offers an explicit legacy choice', async ({browser}) => {
+  const policy = {declaration: {apiBaseUrl: 'https://different.example', adminRetiredSections: ['audit']}};
+  const {page, trace, context} = await openSections(browser, 1100, 'audit', policy);
+  try {
+    await expect(guide(page)).toContainText('暂时无法核对本站');
+    expect(trace.admin).toEqual([]);
+    policy.failure = {status: 503, body: 'test gateway unavailable'};
+    await guide(page).getByRole('button', {name: '重新核对', exact: true}).click();
+    await expect(guide(page)).toContainText('暂时无法核对本站');
+    expect(trace.admin).toEqual([]);
+    await guide(page).getByRole('button', {name: '按兼容方式打开网页版'}).click();
+    await expect(page.getByRole('region', {name: '网页版审计查询'}).getByText(record.summary)).toBeVisible();
+    expect(trace.business).toEqual(['/api/v2/admin/schools/school/audit-logs']);
+    policy.failure = {status: 200, contentType: 'text/html', body: '<!doctype html><title>Legacy SPA</title>'};
+    await page.reload();
+    await expect(page.getByRole('region', {name: '网页版审计查询'}).getByText(record.summary)).toBeVisible();
+    policy.failure = {status: 404, body: 'Legacy site'};
+    await page.reload();
+    await expect(page.getByRole('region', {name: '网页版审计查询'}).getByText(record.summary)).toBeVisible();
+    expect(trace.packages).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test('PIN sign-in preserves an explicit historical student bookmark', async ({browser}) => {
+  const policy = {declaration: {adminRetiredSections: ['students']}};
+  const {page, trace, context} = await openSections(browser, 1100, 'students', policy);
+  try {
+    await expect(heading(page, 'students')).toBeVisible();
+    await page.evaluate(() => {
+      localStorage.removeItem('classworks-v2-access-token');
+      localStorage.removeItem('classworks-v2-refresh-token');
+      localStorage.setItem('npclassworks-admin-context:v1', JSON.stringify({tab: 'audit', schoolId: 'school-b', termId: 'term-b'}));
+    });
+    await page.goto(`${origin}${adminPath}?section=students&school=school&term=old-term`);
+    await expect(page.getByText('管理员登录', {exact: true})).toBeVisible();
+    await page.getByRole('textbox', {name: /^管理员短账号/}).fill('isolated-admin');
+    await page.getByLabel(/^个人 PIN/).fill('012345');
+    await page.getByRole('button', {name: '登录', exact: true}).click();
+    await expect(heading(page, 'students')).toBeVisible();
+    await expect(guide(page)).toContainText('原学校：甲校（编号 school）');
+    await expect(guide(page)).toContainText('原学期：归档秋季（编号 old-term）');
+    expect(trace.logins).toEqual(['FIRST']);
+    expect(trace.admin).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test('browser OAuth returns to the fixed URL and recovers the original scoped bookmark', async ({browser}) => {
+  const policy = {declaration: {adminRetiredSections: ['students']}};
+  const {page, trace, context} = await openSections(browser, 1100, 'students', policy);
+  const callbacks = [];
+  try {
+    await expect(heading(page, 'students')).toBeVisible();
+    await context.route(`${api}/accounts/oauth/providers`, route => route.fulfill({json: {data: [{id: 'isolated', displayName: '隔离 OAuth'}]}}));
+    await context.route(url => url.origin === api && url.pathname === '/accounts/oauth/isolated', route => {
+      callbacks.push(new URL(route.request().url()).searchParams.get('redirect_uri'));
+      // A fresh navigation makes both the provider and return documents interceptable.
+      return route.fulfill({contentType: 'text/html', body: `<!doctype html><script>
+        location.replace(${JSON.stringify(`${origin}/__test/admin-scope-oauth-return`)});
+        </script>`});
+    });
+    await context.route(`${origin}/__test/admin-scope-oauth-return`, route => route.fulfill({contentType: 'text/html', body: `<!doctype html><script>
+      localStorage.setItem('classworks-v2-access-token','test-admin');
+      localStorage.setItem('classworks-v2-refresh-token','test-refresh');
+      location.replace('/classworks-admin');
+      </script>`}));
+    await page.evaluate(() => {
+      localStorage.removeItem('classworks-v2-access-token');
+      localStorage.removeItem('classworks-v2-refresh-token');
+    });
+    await page.goto(`${origin}${adminPath}?section=students&school=school&term=old-term`);
+    await page.getByRole('button', {name: '使用 隔离 OAuth 登录', exact: true}).click();
+    await expect(heading(page, 'students')).toBeVisible();
+    await expect(guide(page)).toContainText('原学期：归档秋季（编号 old-term）');
+    await expect(page).toHaveURL(/section=students&school=school&term=old-term/);
+    expect(callbacks).toEqual([origin + adminPath]);
+    expect(trace.admin).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test('a rolled-back student page preserves an unsaved roster when the operator declines navigation', async ({browser}) => {
+  const policy = {declaration: {adminRetiredSections: ['audit']}};
+  const {page, trace, context} = await openSections(browser, 1440, 'students', policy);
+  try {
+    const student = page.getByRole('textbox', {name: /^姓名 1/});
+    await expect(student).toHaveValue('当前学生');
+    await student.fill('未保存的春季姓名');
+    const reads = trace.business.length;
+    const pending = visit(page, 'students', 'school', 'old-term');
+    await expect(page.getByText('放弃未保存的修改？', {exact: true})).toBeVisible();
+    await page.getByRole('button', {name: '取消', exact: true}).click();
+    await pending;
+    await expect(student).toHaveValue('未保存的春季姓名');
+    await expect(page).toHaveURL(/term=term$/);
+    expect(trace.business).toHaveLength(reads);
+    const confirm = visit(page, 'students', 'school', 'old-term');
+    await page.getByRole('button', {name: '放弃并离开', exact: true}).click();
+    await confirm;
+    await expect(student).toHaveValue('归档学生');
+    expect(trace.business.slice(reads)).toEqual([
+      '/api/v2/admin/schools/school/academic-structure?termId=old-term', '/api/v2/admin/schools/school/administrative-classes/room-archive/students',
+    ]);
+  } finally { await context.close(); }
+});

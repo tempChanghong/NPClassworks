@@ -251,7 +251,7 @@
 
       <v-card class="admin-mobile-page-switcher mb-5 rounded-xl">
         <v-select
-          :model-value="auditNavigationPilot && tab === 'audit' ? null : guardedTab"
+          :model-value="hiddenNavigationSections.includes(tab) ? null : guardedTab"
           density="comfortable"
           hide-details
           :items="adminNavigationItems"
@@ -270,6 +270,7 @@
       </v-card>
 
       <v-window
+        v-if="!interceptSection"
         v-model="guardedTab"
         class="admin-content-with-navigation"
         :touch="false"
@@ -507,7 +508,7 @@
 
         <v-window-item value="students">
           <ClassRosterManager
-            v-if="tab === 'students' && managerMemberships.length && selectedSchoolId && selectedTermId"
+            v-if="tab === 'students' && legacySectionReady && selectedSchoolId && selectedTermId"
             :school-id="selectedSchoolId"
             :term-id="selectedTermId"
             @dirty="studentRosterDirty = $event"
@@ -516,7 +517,7 @@
             v-else
             type="info"
           >
-            请选择学校和学期，并确认具有 OWNER/ADMIN 权限。
+            {{ pageScopeIssue || '请选择学校和学期，并确认具有 OWNER/ADMIN 权限。' }}
           </v-alert>
         </v-window-item>
 
@@ -891,21 +892,29 @@
 
         <v-window-item value="audit">
           <v-alert
-            v-if="auditScopeUnavailable"
+            v-if="tab === 'audit' && auditScopeUnavailable"
             class="mb-4"
             type="warning"
             variant="tonal"
           >
             {{ managerMemberships.length ? "原学校不可访问。请选择你有权限的学校以查看审计记录。" : "原学校不可访问。当前账号无可查看审计记录的学校。" }}
           </v-alert>
+          <v-alert
+            v-else-if="tab === 'audit' && !legacySectionReady && pageScopeIssue"
+            class="mb-4"
+            type="warning"
+            variant="tonal"
+          >
+            {{ pageScopeIssue }}
+          </v-alert>
           <template v-if="managerMemberships.length">
-            <AdminAuditDesktopGuide
-              v-if="tab === 'audit' && auditNavigationPilot && selectedSchoolId && !continueWebAudit"
+            <AdminDesktopGuide
+              v-if="tab === 'audit' && legacySectionReady && auditNavigationPilot && selectedSchoolId && !continueWebAudit"
               :key="selectedSchoolId"
               @continue-web="continueAuditOnWeb"
             />
             <v-alert
-              v-else-if="!auditNavigationPilot && !continueWebAudit"
+              v-else-if="tab === 'audit' && legacySectionReady && !auditNavigationPilot && !continueWebAudit"
               class="mb-4"
               type="info"
               variant="tonal"
@@ -933,7 +942,7 @@
               </v-card-text>
             </v-card>
             <div
-              v-if="selectedSchoolId"
+              v-if="tab === 'audit' && legacySectionReady && selectedSchoolId"
               ref="auditResults"
               aria-label="网页版审计查询"
               role="region"
@@ -1239,6 +1248,69 @@
           </template>
         </v-window-item>
       </v-window>
+      <section
+        v-else
+        class="admin-content-with-navigation"
+        aria-label="学校管理办理去向"
+      >
+        <v-alert
+          v-if="sectionPolicyError"
+          type="warning"
+          variant="tonal"
+        >
+          暂时无法核对本站的学校管理配置。
+          <v-btn
+            size="small"
+            variant="text"
+            @click="loadSectionPolicy"
+          >
+            重新核对
+          </v-btn>
+          <v-btn
+            size="small"
+            variant="text"
+            @click="useLegacySections"
+          >
+            按兼容方式打开网页版
+          </v-btn>
+        </v-alert>
+        <v-alert
+          v-else-if="!sectionPolicy"
+          type="info"
+          variant="tonal"
+          role="status"
+        >
+          正在核对本站的学校管理配置…
+        </v-alert>
+        <v-alert
+          v-else-if="pageScopeIssue"
+          type="warning"
+          variant="tonal"
+          role="status"
+        >
+          <div>{{ pageScopeIssue }}</div>
+          <div
+            v-if="pageScope.schoolId"
+            class="text-break"
+          >
+            原学校编号：{{ pageScope.schoolId }}
+          </div>
+          <div
+            v-if="pageScope.termId"
+            class="text-break"
+          >
+            原学期编号：{{ pageScope.termId }}
+          </div>
+        </v-alert>
+        <AdminDesktopGuide
+          v-else
+          :key="`${tab}:${pageScope.schoolId}:${pageScope.termId}`"
+          :retired-section="tab"
+          :school="pageScopeSchool"
+          :term="pageScopeTerm"
+          :original-term="Boolean(activeExplicitScope?.termId)"
+        />
+      </section>
     </template>
     <AdminUndoSnackbar
       :busy="undoBusy"
@@ -1274,8 +1346,9 @@ import StaffResponsibilityManager from "@/components/admin/StaffResponsibilityMa
 import SchoolManagementOverview from "@/components/admin/SchoolManagementOverview.vue";
 import AuditLogViewer from "@/components/admin/AuditLogViewer.vue";
 import AdminAuditCompatibility from "@/components/admin/AdminAuditCompatibility.vue";
-import AdminAuditDesktopGuide from "@/components/admin/AdminAuditDesktopGuide.vue";
-import {getAdminAuditNavigationPilot} from "@/utils/consoleRelease.js";
+import AdminDesktopGuide from "@/components/admin/AdminDesktopGuide.vue";
+import {getAdminSectionPolicy, retireableAdminSections, setupAddresses} from "@/utils/consoleRelease.js";
+import {getServerUrl} from "@/utils/socketClient";
 import SchoolMigrationPanel from "@/components/admin/SchoolMigrationPanel.vue";
 import ArchivedOrganizationImport from "@/components/admin/ArchivedOrganizationImport.vue";
 import {useTimedUndo} from "@/composables/useTimedUndo";
@@ -1310,9 +1383,9 @@ const route = useRoute();
 const router = useRouter();
 const savedAdminContext = loadAdminContext();
 const signedIn = ref(Boolean(getAccountTokens().accessToken));
-const returnedAudit = takeAuditReturn();
-let explicitAuditSchoolId = normalizeAuditTarget(route.query.section, route.query.school) ?? returnedAudit?.schoolId ?? null;
-let requestedSchoolId = explicitAuditSchoolId ?? String(route.query.school || savedAdminContext.schoolId || "");
+const returnedScope = takeAdminScopeReturn();
+const explicitPageScope = ref(readPageScope(route.query) ?? returnedScope?.scope ?? null);
+let requestedSchoolId = explicitPageScope.value?.schoolId ?? String(route.query.school || savedAdminContext.schoolId || "");
 let requestedTermId = String(route.query.term || savedAdminContext.termId || "");
 
 const providers = ref([]);
@@ -1322,7 +1395,7 @@ const profile = ref(null);
 const schoolMemberships = ref([]);
 const adminMembershipsStatus = ref("idle");
 const normalizeAdminSection = value => value === "npep" ? "npep-devices" : value === "npep-noise" ? "npep-study" : String(value || "");
-const entrySection = normalizeAdminSection(route.query.section || (returnedAudit ? "audit" : savedAdminContext.tab));
+const entrySection = normalizeAdminSection(route.query.section || returnedScope?.section || savedAdminContext.tab);
 const tab = ref(ADMIN_TABS.has(entrySection)
   ? entrySection
   : "overview");
@@ -1421,14 +1494,32 @@ const allAdminNavigationGroups = [
     ],
   },
 ];
-const auditNavigationPilot = ref(false);
+const sectionPolicy = ref(null);
+const sectionPolicyError = ref(false);
+const auditNavigationPilot = computed(() => sectionPolicy.value?.auditNavigationPilot === true && !sectionPolicy.value.retired.includes('audit'));
 const auditResults = ref(null);
-const auditDeploymentLifetime = new window.AbortController();
-onMounted(async () => {
-  const enabled = await getAdminAuditNavigationPilot(auditDeploymentLifetime.signal);
-  if (!auditDeploymentLifetime.signal.aborted) auditNavigationPilot.value = enabled;
-});
-onUnmounted(() => auditDeploymentLifetime.abort());
+const sectionPolicyLifetime = new window.AbortController();
+const interceptSection = computed(() => retireableAdminSections.includes(tab.value) &&
+  (!sectionPolicy.value || sectionPolicy.value.retired.includes(tab.value)));
+const hiddenNavigationSections = computed(() => sectionPolicy.value
+  ? [...sectionPolicy.value.retired, ...(auditNavigationPilot.value ? ['audit'] : [])]
+  : sectionPolicyError.value ? [] : retireableAdminSections);
+
+async function loadSectionPolicy() {
+  sectionPolicyError.value = false;
+  try {
+    const policy = await getAdminSectionPolicy(setupAddresses(window.location.origin, getServerUrl()), sectionPolicyLifetime.signal);
+    if (!sectionPolicyLifetime.signal.aborted) sectionPolicy.value = policy;
+  } catch {
+    if (!sectionPolicyLifetime.signal.aborted) sectionPolicyError.value = true;
+  }
+}
+
+function useLegacySections() {
+  if (!sectionPolicyError.value || sectionPolicy.value) return;
+  sectionPolicy.value = {retired: [], auditNavigationPilot: false};
+  sectionPolicyError.value = false;
+}
 
 async function continueAuditOnWeb() {
   continueWebAudit.value = true;
@@ -1436,9 +1527,9 @@ async function continueAuditOnWeb() {
   auditResults.value?.focus();
 }
 
-const adminNavigationGroups = computed(() => auditNavigationPilot.value
-  ? allAdminNavigationGroups.map(group => ({...group, items: group.items.filter(item => item.value !== 'audit')}))
-  : allAdminNavigationGroups);
+const adminNavigationGroups = computed(() => allAdminNavigationGroups.map(group => ({
+  ...group, items: group.items.filter(item => !hiddenNavigationSections.value.includes(item.value)),
+})).filter(group => group.items.length));
 const adminNavigationItems = computed(() => adminNavigationGroups.value.flatMap((group) => group.items.map((item) => ({
   ...item,
   title: `${group.label} · ${item.title}`,
@@ -1500,6 +1591,28 @@ const selectedSchoolTerms = computed(() => selectedSchool.value?.school.terms ||
 const selectedTerm = computed(() => selectedSchoolTerms.value.find((term) => term.id === selectedTermId.value));
 const selectedTermName = computed(() => selectedSchoolTerms.value
   .find((term) => term.id === selectedTermId.value)?.name || "未选择学期");
+const activeExplicitScope = computed(() => explicitPageScope.value?.section === tab.value ? explicitPageScope.value : null);
+const pageScope = computed(() => {
+  const explicit = activeExplicitScope.value;
+  if (explicit) return explicit;
+  return {schoolId: selectedSchoolId.value, termId: tab.value === 'students' ? selectedTermId.value || null : null};
+});
+const pageScopeSchool = computed(() => managerMemberships.value.find(({school}) => school.id === pageScope.value.schoolId)?.school ?? null);
+const pageScopeTerm = computed(() => {
+  const termId = pageScope.value.termId ?? (tab.value === 'students' ? selectedTermId.value : null);
+  return pageScopeSchool.value?.terms?.find(term => term.id === termId) ?? null;
+});
+const pageScopeIssue = computed(() => {
+  if (adminMembershipsStatus.value === 'error') return '无法核验原学校权限，请重试刷新权限。';
+  if (adminMembershipsStatus.value !== 'loaded') return '正在核验原学校和学期…';
+  if (!pageScopeSchool.value) return activeExplicitScope.value ? '原学校不可访问，或书签未明确指定原学校。' : '请选择有权限的学校。';
+  if (pageScope.value.termId !== null && !pageScopeTerm.value) return '原学期不存在或不可访问，请核对书签中的学期。';
+  if (tab.value === 'students' && !pageScopeTerm.value) return '请选择原学校中要办理名单的学期。';
+  return '';
+});
+const legacySectionReady = computed(() => Boolean(sectionPolicy.value && !interceptSection.value && pageScopeSchool.value &&
+  selectedSchoolId.value === pageScopeSchool.value.id &&
+  (pageScope.value.termId === null || pageScopeTerm.value?.id === selectedTermId.value)));
 const {
   localAccounts,
   accountBusy,
@@ -1591,6 +1704,7 @@ async function navigateAdminTab(value) {
   if (!ADMIN_TABS.has(String(value)) || value === tab.value) return true;
   // NPEP sections share one mounted manager; switching between them retains drafts.
   if (!(tab.value.startsWith("npep-") && value.startsWith("npep-")) && !await confirmDiscardCurrentSection()) return false;
+  if (explicitPageScope.value?.section !== value) explicitPageScope.value = null;
   tab.value = value;
   return true;
 }
@@ -1602,14 +1716,24 @@ const guardedTab = computed({
 const guardedSchoolId = computed({
   get: () => selectedSchoolId.value,
   set: async (value) => {
-    if (value === selectedSchoolId.value || !await confirmDiscardCurrentSection()) return;
+    if (value === selectedSchoolId.value) return;
+    if (retireableAdminSections.includes(tab.value)) {
+      await replacePageScope(value, null);
+      return;
+    }
+    if (!await confirmDiscardCurrentSection()) return;
     selectedSchoolId.value = value;
   },
 });
 const guardedTermId = computed({
   get: () => selectedTermId.value,
   set: async (value) => {
-    if (value === selectedTermId.value || !await confirmDiscardCurrentSection()) return;
+    if (value === selectedTermId.value) return;
+    if (retireableAdminSections.includes(tab.value)) {
+      await replacePageScope(selectedSchoolId.value, value);
+      return;
+    }
+    if (!await confirmDiscardCurrentSection()) return;
     selectedTermId.value = value;
   },
 });
@@ -1628,31 +1752,40 @@ function validationFromError(error) {
   return error?.response?.data?.data || null;
 }
 
-function takeAuditReturn() {
+function takeAdminScopeReturn() {
   try {
     const intent = JSON.parse(sessionStorage.getItem(ADMIN_AUDIT_RETURN_KEY) || "null");
     sessionStorage.removeItem(ADMIN_AUDIT_RETURN_KEY);
-    if (signedIn.value && !route.query.section && intent?.expiresAt > Date.now() &&
-      (intent.schoolId === null || typeof intent.schoolId === "string"))
-      return intent;
+    if (signedIn.value && !route.query.section && intent?.expiresAt > Date.now()) {
+      const section = intent.section ?? 'audit';
+      if (retireableAdminSections.includes(section))
+        return {section, scope: readPageScope({section, school: intent.schoolId ?? undefined, term: intent.termId ?? undefined})};
+    }
   } catch {
     // An unavailable session store does not change the login flow.
   }
   return null;
 }
 
-function normalizeAuditTarget(section, school) {
-  if (section !== "audit" || school === undefined) return null;
-  // An ambiguous explicit scope requires a manual choice, including on a fresh PIN login.
-  return typeof school === "string" ? school : "";
+function readPageScope({section, school, term}) {
+  if (!retireableAdminSections.includes(section) || school === undefined && term === undefined) return null;
+  // An explicitly empty or repeated value is ambiguous and must not select another target.
+  const id = value => value === undefined ? null : typeof value === 'string' ? value : '';
+  return {section, schoolId: id(school), termId: id(term)};
+}
+
+async function replacePageScope(school, term) {
+  const query = {...route.query, section: tab.value, school, term: term ?? undefined, screen: undefined, classId: undefined};
+  await router.replace({query});
 }
 
 async function openAdminOAuth(provider) {
   try {
     sessionStorage.removeItem(ADMIN_AUDIT_RETURN_KEY);
-    if (tab.value === "audit")
+    if (retireableAdminSections.includes(tab.value))
       sessionStorage.setItem(ADMIN_AUDIT_RETURN_KEY, JSON.stringify({
-        schoolId: explicitAuditSchoolId ?? (requestedSchoolId || null), expiresAt: Date.now() + 15 * 60_000
+        section: tab.value, schoolId: activeExplicitScope.value ? activeExplicitScope.value.schoolId : requestedSchoolId || null,
+        termId: activeExplicitScope.value?.termId ?? null, expiresAt: Date.now() + 15 * 60_000,
       }));
   } catch {
     // Keep the fixed OAuth return path even when local return context cannot be stored.
@@ -1695,7 +1828,9 @@ async function bootstrap() {
     if (version !== bootstrapVersion) return;
     [providers.value, publicSchools.value, localAuthStatus.value] = publicValues;
     if (!loginSchoolCode.value && publicSchools.value.length) {
-      loginSchoolCode.value = (publicSchools.value.find(school => school.id === requestedSchoolId) || publicSchools.value[0]).code;
+      const pinned = activeExplicitScope.value;
+      const school = publicSchools.value.find(school => school.id === (pinned ? pinned.schoolId : requestedSchoolId));
+      loginSchoolCode.value = school?.code ?? (pinned ? '' : publicSchools.value[0].code);
     }
     if (!signedIn.value) return;
     adminMembershipsStatus.value = "loading";
@@ -1707,10 +1842,14 @@ async function bootstrap() {
     [profile.value, schoolMemberships.value] = memberships;
     adminMembershipsStatus.value = "loaded";
     const canManage = id => managerMemberships.value.some(({school}) => school.id === id);
+    if (activeExplicitScope.value) {
+      applyPageScope(activeExplicitScope.value);
+      return;
+    }
     const selectedSchoolLost = selectedSchoolId.value && !canManage(selectedSchoolId.value);
     if (selectedSchoolLost) selectedSchoolId.value = "";
     if (tab.value === "audit" && !selectedSchoolId.value &&
-      (selectedSchoolLost || auditScopeUnavailable.value || (explicitAuditSchoolId !== null && !canManage(explicitAuditSchoolId)))) {
+      (selectedSchoolLost || auditScopeUnavailable.value)) {
       auditScopeUnavailable.value = true;
       return;
     }
@@ -1722,6 +1861,16 @@ async function bootstrap() {
     if (signedIn.value) adminMembershipsStatus.value = "error";
     errorMessage.value = describeApiError(error, "加载学校管理信息失败");
   }
+}
+
+function applyPageScope(scope) {
+  const school = managerMemberships.value.find(({school}) => school.id === scope.schoolId)?.school;
+  selectedSchoolId.value = school?.id ?? '';
+  const terms = school?.terms ?? [];
+  selectedTermId.value = scope.termId === null
+    ? terms.find(term => term.status === 'ACTIVE')?.id ?? terms[0]?.id ?? ''
+    : terms.find(term => term.id === scope.termId)?.id ?? '';
+  auditScopeUnavailable.value = scope.section === 'audit' && !school;
 }
 
 async function loginAdministrator() {
@@ -2048,7 +2197,7 @@ function downloadCredentials(filename, credentials) {
 
 async function loadRoster() {
   const read = ++rosterRead;
-  if (!signedIn.value || !selectedSchool.value || !selectedTermId.value) {
+  if (!signedIn.value || interceptSection.value || !selectedSchool.value || !selectedTermId.value) {
     roster.value = null;
     return;
   }
@@ -2409,6 +2558,11 @@ watch([selectedSchoolId, selectedTermId, signedIn, () => profile.value?.id, () =
 watch(tab, (_, previous) => {
   if (previous === "teachers") invalidateTeacherAssignment();
 }, {flush: "sync"});
+function loadAdminSummaries() {
+  loadLocalAccounts();
+  loadScreenAccounts();
+  loadSchoolHomeworkSettings();
+}
 watch(selectedSchoolId, () => {
   if (selectedSchoolId.value) auditScopeUnavailable.value = false;
   termStatusScope += 1;
@@ -2416,14 +2570,19 @@ watch(selectedSchoolId, () => {
   termActivationDialog.value = false;
   activationForce.value = false;
   const activeTerm = selectedSchoolTerms.value.find((term) => term.status === "ACTIVE");
-  const preferredTerm = selectedSchoolTerms.value.find((term) => term.id === requestedTermId);
-  selectedTermId.value = preferredTerm?.id || activeTerm?.id || termOptions.value[0]?.value || "";
+  const explicitTerm = activeExplicitScope.value?.termId;
+  const preferredTerm = selectedSchoolTerms.value.find((term) => term.id === (explicitTerm ?? requestedTermId));
+  selectedTermId.value = explicitTerm != null ? preferredTerm?.id ?? '' : preferredTerm?.id || activeTerm?.id || termOptions.value[0]?.value || '';
   requestedTermId = "";
   cloneSourceTermId.value = activeTerm?.id || termOptions.value[0]?.value || "";
   recentCredentials.value = [];
-  loadLocalAccounts();
-  loadScreenAccounts();
-  loadSchoolHomeworkSettings();
+  if (!interceptSection.value) loadAdminSummaries();
+});
+watch(interceptSection, (blocked) => {
+  if (!blocked && selectedSchoolId.value) {
+    loadAdminSummaries();
+    loadRoster();
+  }
 });
 watch(signedIn, active => { if (!active) { termStatusScope += 1; termStatusOperations.clear(); } });
 watch(organizationText, () => {
@@ -2468,6 +2627,7 @@ watch([tab, selectedSchoolId, selectedTermId], ([section, schoolId, termId]) => 
   } catch {
     // URL state remains available when local storage is restricted.
   }
+  if (activeExplicitScope.value) return;
   const nextQuery = {...route.query, section, school: schoolId};
   if (termId) nextQuery.term = termId;
   else delete nextQuery.term;
@@ -2480,29 +2640,34 @@ watch([tab, selectedSchoolId, selectedTermId], ([section, schoolId, termId]) => 
     String(route.query.term || "") === termId;
   if (!unchanged) void router.replace({query: nextQuery});
 });
+function scopeMatchesSelection(scope) {
+  return scope.section === tab.value && scope.schoolId === selectedSchoolId.value &&
+    (scope.termId === null ? activeExplicitScope.value?.termId == null : scope.termId === selectedTermId.value);
+}
 onBeforeRouteUpdate(to => {
-  const target = normalizeAuditTarget(to.query.section, to.query.school);
-  if (target !== null && target !== selectedSchoolId.value && currentSectionHasUnsavedChanges.value)
+  const target = readPageScope(to.query);
+  if (target && !scopeMatchesSelection(target) && currentSectionHasUnsavedChanges.value)
     return confirmDiscardCurrentSection();
 });
-watch([() => route.query.section, () => route.query.school], ([section, school]) => {
-  const target = normalizeAuditTarget(section, school);
-  if (target !== null) {
-    explicitAuditSchoolId = target;
-    requestedSchoolId = target;
-    if (target !== selectedSchoolId.value) {
-      // A history entry may change schools without unmounting this page. Drop the old viewer before rechecking access.
-      requestedTermId = typeof route.query.term === "string" ? route.query.term : "";
-      selectedSchoolId.value = "";
-      selectedTermId.value = "";
-      auditScopeUnavailable.value = false;
-      continueWebAudit.value = false;
-      tab.value = "audit";
-      void bootstrap();
-      return;
-    }
+watch([() => route.query.section, () => route.query.school, () => route.query.term], ([section, school, term]) => {
+  const target = readPageScope({section, school, term});
+  if (target) {
+    const previous = explicitPageScope.value;
+    if (previous?.section === target.section && previous.schoolId === target.schoolId && previous.termId === target.termId) return;
+    const alreadySelected = scopeMatchesSelection(target);
+    explicitPageScope.value = target;
+    if (alreadySelected) return;
+    // Drop the old business scope before resolving browser history, including same-school term changes.
+    if (!signedIn.value && target.schoolId !== previous?.schoolId) loginSchoolCode.value = loginPassword.value = '';
+    adminMembershipsStatus.value = 'loading';
+    selectedSchoolId.value = selectedTermId.value = '';
+    auditScopeUnavailable.value = continueWebAudit.value = false;
+    tab.value = target.section;
+    void bootstrap();
+    return;
   }
   const value = normalizeAdminSection(section);
+  if (value === 'audit' || value === 'students') explicitPageScope.value = null;
   if (!ADMIN_TABS.has(value) || value === tab.value) return;
   void navigateAdminTab(value).then((changed) => {
     if (!changed) void router.replace({query: {...route.query, section: tab.value}});
@@ -2540,9 +2705,14 @@ function warnBeforeUnload(event) {
 onBeforeRouteLeave(() => !screenAccountAccessAllowed() || confirmDiscardCurrentSection());
 onMounted(() => {
   window.addEventListener("beforeunload", warnBeforeUnload);
+  void loadSectionPolicy();
+  if (returnedScope?.scope && !route.query.section) {
+    void replacePageScope(returnedScope.scope.schoolId ?? undefined, returnedScope.scope.termId);
+  }
   bootstrap();
 });
 onUnmounted(() => {
+  sectionPolicyLifetime.abort();
   assignmentScope++;
   rosterRead++;
   bootstrapVersion++;

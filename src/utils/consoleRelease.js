@@ -110,19 +110,39 @@ export async function getConsoleRelease(signal) {
 
 async function readPublicDeployment(signal) {
   try {
-    return await withRequestTimeout(signal, 3500, async deadline => {
-      const response = await fetch(deploymentPath, {...requestOptions, signal: deadline});
-      if (response.status !== 200 || response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return null;
-      const declaration = JSON.parse(await (await readLimited(response, 16384)).text());
-      return declaration?.schemaVersion === 1 ? declaration : null;
-    });
+    return await fetchPublicDeployment(signal);
   } catch {
     return null;
   }
 }
 
-export async function getAdminAuditNavigationPilot(signal) {
-  return (await readPublicDeployment(signal))?.adminAuditNavigationPilot === true;
+function fetchPublicDeployment(signal) {
+  return withRequestTimeout(signal, 3500, async deadline => {
+    const response = await fetch(deploymentPath, {...requestOptions, signal: deadline});
+    const type = response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase();
+    // Pre-declaration sites either return a missing resource or the SPA entry page.
+    if ([404, 410].includes(response.status) || response.status === 200 && type === 'text/html') return null;
+    if (response.status !== 200 || type !== 'application/json') throw Error();
+    const declaration = JSON.parse(await (await readLimited(response, 16384)).text());
+    if (declaration?.schemaVersion !== 1) throw Error();
+    return declaration;
+  });
+}
+
+export const retireableAdminSections = ['audit', 'students'];
+
+export async function getAdminSectionPolicy(addresses, signal) {
+  const declaration = await fetchPublicDeployment(signal);
+  const configured = declaration?.adminRetiredSections;
+  if (configured !== undefined && !Array.isArray(configured)) throw Error();
+  const retired = retireableAdminSections.filter(section => configured?.includes(section));
+  if (retired.length) {
+    const api = declaration.apiBaseUrl;
+    const declared = addresses && (typeof api === 'string' || api === null)
+      ? setupAddresses(addresses.website, api ?? addresses.website)?.api : null;
+    if (!declared || declared !== addresses.api) throw Error();
+  }
+  return {retired, auditNavigationPilot: declaration?.adminAuditNavigationPilot === true};
 }
 
 export async function getSchoolManagementHandoffPolicy(addresses, signal) {

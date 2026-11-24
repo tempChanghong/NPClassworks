@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {downloadConsoleRelease, getAdminAuditNavigationPilot, getConsoleRelease, getSchoolManagementHandoffPolicy, parseConsoleRelease, setupAddresses} from '../src/utils/consoleRelease.js';
+import {downloadConsoleRelease, getAdminSectionPolicy, getConsoleRelease, getSchoolManagementHandoffPolicy, parseConsoleRelease, setupAddresses} from '../src/utils/consoleRelease.js';
 import {deploymentDeclaration} from '../scripts/deployment-declaration.js';
 
 const bytes = new Uint8Array([80, 75, 3, 4, 4, 3, 2, 1]);
@@ -29,6 +29,7 @@ test('front-end builds opt in explicitly and preserve the API declaration', () =
 
 test('only a version-one same-site declaration with a Boolean opt-in moves the audit navigation', async t => {
   const controller = new AbortController();
+  const addresses = setupAddresses('https://school.test', 'https://school.test');
   let response;
   t.mock.method(globalThis, 'fetch', async (path, options) => {
     assert.equal(path, '/.well-known/npclassworks-deployment.json');
@@ -39,15 +40,30 @@ test('only a version-one same-site declaration with a Boolean opt-in moves the a
     return response;
   });
   response = globalThis.Response.json({schemaVersion: 1, apiBaseUrl: null, adminAuditNavigationPilot: true});
-  assert.equal(await getAdminAuditNavigationPilot(controller.signal), true);
+  assert.equal((await getAdminSectionPolicy(addresses, controller.signal)).auditNavigationPilot, true);
   for (const policy of [undefined, false, 'true']) {
     response = globalThis.Response.json({schemaVersion: 1, adminAuditNavigationPilot: policy});
-    assert.equal(await getAdminAuditNavigationPilot(controller.signal), false);
+    assert.equal((await getAdminSectionPolicy(addresses, controller.signal)).auditNavigationPilot, false);
   }
   response = globalThis.Response.json({schemaVersion: 2, adminAuditNavigationPilot: true});
-  assert.equal(await getAdminAuditNavigationPilot(controller.signal), false);
+  await assert.rejects(getAdminSectionPolicy(addresses, controller.signal));
   response = new globalThis.Response('<html/>', {headers: {'Content-Type': 'text/html'}});
-  assert.equal(await getAdminAuditNavigationPilot(controller.signal), false);
+  assert.deepEqual(await getAdminSectionPolicy(addresses, controller.signal), {retired: [], auditNavigationPilot: false});
+});
+
+test('section retirement accepts only the two named sections and the exact deployed API', async t => {
+  const {signal} = new AbortController();
+  const same = setupAddresses('https://school.test', 'https://school.test');
+  const split = setupAddresses('https://school.test', 'https://api.test/kv');
+  const config = {schemaVersion: 1, apiBaseUrl: null, adminRetiredSections: ['audit', 'screens', 'students', 'audit']};
+  t.mock.method(globalThis, 'fetch', async () => globalThis.Response.json(config));
+  assert.deepEqual((await getAdminSectionPolicy(same, signal)).retired, ['audit', 'students']);
+  await assert.rejects(getAdminSectionPolicy(split, signal));
+  config.apiBaseUrl = 'https://api.test/kv/';
+  config.adminRetiredSections = ['students'];
+  assert.deepEqual((await getAdminSectionPolicy(split, signal)).retired, ['students']);
+  config.adminRetiredSections = 'students';
+  await assert.rejects(getAdminSectionPolicy(split, signal));
 });
 
 test('the management handoff requires its own opt-in and verifies the actual API in either topology', async t => {
