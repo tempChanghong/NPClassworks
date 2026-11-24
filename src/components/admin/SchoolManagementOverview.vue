@@ -216,12 +216,15 @@
         </div>
       </v-card-text>
     </v-card>
-    <LocalDiagnosticPanel :management-overview="overview" />
+    <LocalDiagnosticPanel
+      :management-overview="overview"
+      @scope-unavailable="clearUnavailableOverview"
+    />
   </div>
 </template>
 
 <script setup>
-import {computed, ref, watch} from "vue";
+import {computed, onUnmounted, ref, watch} from "vue";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client.js";
 import LocalDiagnosticPanel from "@/components/admin/LocalDiagnosticPanel.vue";
 
@@ -235,6 +238,8 @@ const loading = ref(false);
 const error = ref("");
 const overview = ref(null);
 let requestVersion = 0;
+let request;
+onUnmounted(() => { requestVersion++; request?.abort(); });
 
 const summaryCards = computed(() => {
   const summary = overview.value?.summary || {};
@@ -266,8 +271,18 @@ function diagnosticSourceName(source) {
   return groupDefinitions[source]?.label || "学校配置";
 }
 
+function clearUnavailableOverview(reason) {
+  requestVersion++;
+  request?.abort();
+  overview.value = null;
+  loading.value = false;
+  error.value = describeApiError(reason, "无法读取原学校和学期的管理总览。");
+}
+
 async function load() {
   const version = ++requestVersion;
+  request?.abort();
+  request = new window.AbortController();
   const {schoolId, termId} = props;
   overview.value = null;
   if (!schoolId || !termId) {
@@ -278,7 +293,7 @@ async function load() {
   loading.value = true;
   error.value = "";
   try {
-    const response = await classworksV2Api.managementOverview(schoolId, termId);
+    const response = await classworksV2Api.managementOverview(schoolId, termId, {signal: request.signal});
     if (version === requestVersion && schoolId === props.schoolId && termId === props.termId) overview.value = response;
   } catch (requestError) {
     if (version === requestVersion && schoolId === props.schoolId && termId === props.termId)

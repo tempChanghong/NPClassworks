@@ -357,8 +357,16 @@
                 </v-row>
               </v-card-text>
             </v-card>
+            <v-alert
+              v-if="tab === 'overview' && (pageScopeIssue || !selectedTermId)"
+              type="info"
+              variant="tonal"
+              role="status"
+            >
+              {{ pageScopeIssue || (selectedSchoolTerms.length ? '请选择要核对的诊断学期。' : '本校尚无学期，可从学期管理建立首个草稿。') }}
+            </v-alert>
             <SchoolManagementOverview
-              v-if="selectedSchoolId && selectedTermId"
+              v-if="tab === 'overview' && !pageScopeIssue && pageScopeSchool && pageScopeTerm && selectedSchoolId === pageScopeSchool.id && selectedTermId === pageScopeTerm.id"
               :school-id="selectedSchoolId"
               :term-id="selectedTermId"
               @navigate="navigateOverviewTask"
@@ -1553,7 +1561,7 @@ const adminMembershipsStatus = ref("idle");
 function normalizeAdminSection(value) {
   return value === "npep" ? "npep-devices" : value === "npep-noise" ? "npep-study" : String(value || "");
 }
-const entrySection = normalizeAdminSection(route.query.section || returnedScope?.section || savedAdminContext.tab);
+const entrySection = normalizeAdminSection(route.query.section || explicitPageScope.value?.section || returnedScope?.section || savedAdminContext.tab);
 const tab = ref(ADMIN_TABS.has(entrySection)
   ? entrySection
   : "overview");
@@ -1760,7 +1768,7 @@ const selectedTermName = computed(() => selectedSchoolTerms.value
   .find((term) => term.id === selectedTermId.value)?.name || "未选择学期");
 const activeExplicitScope = computed(() => explicitPageScope.value?.section === tab.value ? explicitPageScope.value : null);
 const sectionNeedsTerm = section => section === 'students' || section === 'npep-seating' || section === 'npep-study';
-const sectionTracksTerm = section => sectionNeedsTerm(section) || ['organization', 'terms', 'structure', 'teachers', 'screens'].includes(section);
+const sectionTracksTerm = section => sectionNeedsTerm(section) || ['overview', 'organization', 'terms', 'structure', 'teachers', 'screens'].includes(section);
 const pageScope = computed(() => {
   const explicit = activeExplicitScope.value;
   if (explicit) return explicit;
@@ -1777,6 +1785,7 @@ const pageScopeIssue = computed(() => {
   if (tab.value === 'migration' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未指明源学校。请选择需要迁出的学校。';
   if (tab.value === 'terms' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未指明学校。请选择需要办理学期的学校。';
   if (tab.value === 'accounts' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未明确指定学校，请选择有权限的学校。';
+  if (tab.value === 'overview' && activeExplicitScope.value?.schoolId === '') return '总览书签未明确指定学校，请先选择有权限的学校。';
   if (tab.value === 'accounts' && activeExplicitScope.value?.accountId === '') return '原账号编号无效，请核对书签。';
   if (['structure', 'teachers'].includes(tab.value) && activeExplicitScope.value?.schoolId === '') return '原学校未明确指定，请选择有权限的学校。';
   if (tab.value === 'screens' && activeExplicitScope.value?.schoolId === '') return '旧链接未明确指定原学校。请先选择有权限的学校。';
@@ -1989,15 +1998,18 @@ function takeAdminScopeReturn() {
 }
 
 function isScopedAdminSection(section) {
-  return retireableAdminSections.includes(section) || section === 'npep-devices';
+  return section === 'overview' || retireableAdminSections.includes(section) || section === 'npep-devices';
 }
 
 function readPageScope({section, school, term, account, space, subject, teacher, screen, classId}) {
   section = normalizeAdminSection(section);
+  if (section === undefined && (school !== undefined || term !== undefined)) section = 'overview';
   const id = value => value === undefined ? null : typeof value === 'string' ? value : '';
   const objectId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,191}$/.test(value) ? value : '';
   const targetedTeaching = space !== undefined || subject !== undefined || teacher !== undefined;
   if (section === 'screens' && (school !== undefined || term !== undefined || screen !== undefined || classId !== undefined)) {
+  if (section === 'overview' && (school !== undefined || term !== undefined))
+    return {section, schoolId: id(school) ?? '', termId: id(term)};
     const screenTarget = screen === undefined && classId === undefined ? null : {
       binding: screen === undefined ? null : objectId(screen), classId: classId === undefined ? null : objectId(classId),
     };
@@ -2122,7 +2134,7 @@ function applyPageScope(scope) {
   selectedSchoolId.value = school?.id ?? '';
   const terms = school?.terms ?? [];
   selectedTermId.value = scope.termId === null
-    ? terms.find(term => term.status === 'ACTIVE')?.id ?? terms[0]?.id ?? ''
+    ? terms.find(term => term.status === 'ACTIVE')?.id ?? (scope.section === 'overview' ? '' : terms[0]?.id ?? '')
     : terms.find(term => term.id === scope.termId)?.id ?? '';
   auditScopeUnavailable.value = scope.section === 'audit' && !school;
 }
@@ -2992,7 +3004,12 @@ watch(selectedSchoolId, () => {
   const activeTerm = selectedSchoolTerms.value.find((term) => term.status === "ACTIVE");
   const explicitTerm = activeExplicitScope.value?.termId;
   const preferredTerm = selectedSchoolTerms.value.find((term) => term.id === (explicitTerm ?? requestedTermId));
-  selectedTermId.value = explicitTerm != null ? preferredTerm?.id ?? '' : preferredTerm?.id || activeTerm?.id || termOptions.value[0]?.value || '';
+  if (tab.value === 'overview') {
+    const savedTerm = !activeExplicitScope.value && selectedSchoolId.value === requestedSchoolId ? preferredTerm : null;
+    selectedTermId.value = explicitTerm != null ? preferredTerm?.id ?? '' : savedTerm?.id ?? activeTerm?.id ?? '';
+  } else {
+    selectedTermId.value = explicitTerm != null ? preferredTerm?.id ?? '' : preferredTerm?.id || activeTerm?.id || termOptions.value[0]?.value || '';
+  }
   requestedTermId = "";
   recentCredentials.value = [];
   if (!interceptSection.value) loadAdminSummaries();

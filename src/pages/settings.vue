@@ -668,6 +668,7 @@
 
             <LocalDiagnosticPanel
               v-else-if="activeSection === 'diagnostics'"
+              :allow-school-attachment="context !== 'screen'"
               page="settings-diagnostics"
             />
             <AboutNpClassworks v-else />

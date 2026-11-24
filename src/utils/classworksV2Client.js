@@ -1091,10 +1091,15 @@ export const classworksV2Api = {
   async schoolMembers(schoolId) {
     return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/members`));
   },
-  async managementOverview(schoolId, termId) {
-    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/management-overview`, {
-      params: {termId},
+  async managementOverview(schoolId, termId, {signal} = {}) {
+    const session = accountSession();
+    const result = unwrap(await client.get(`/api/v2/admin/schools/${encodeURIComponent(schoolId)}/management-overview`, {
+      signal, params: {termId, _permissionsAt: Date.now()},
     }));
+    if (!isCurrentAccountSession(session)) throw staleAccountRequest();
+    if (result?.school?.id !== schoolId || result?.term?.id !== termId || !result.summary || !Array.isArray(result.diagnostics))
+      throw new Error("服务器未返回原学校和学期的总览，请重新核对。");
+    return result;
   },
   async setTermStatus(termId, status) {
     return unwrap(await client.post(`/api/v2/admin/terms/${termId}/status`, {status}));
