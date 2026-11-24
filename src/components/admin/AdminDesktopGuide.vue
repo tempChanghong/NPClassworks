@@ -12,7 +12,7 @@
         原学校：{{ school.name }}（编号 {{ school.id }}）
       </p>
       <p class="text-break">
-        {{ term ? `${originalTerm ? '原学期' : '所选学期'}：${term.name}（编号 ${term.id}）` : '按学校查询审计，不需要选择学期。' }}
+        {{ term ? `${originalTerm ? '原学期' : '所选学期'}：${term.name}（编号 ${term.id}）` : guide.emptyTerm }}
       </p>
       <p class="mt-2">
         {{ guide.instructions }}
@@ -83,10 +83,12 @@ const props = defineProps({
   checkedRelease: {type: Object, default: null},
 });
 const guides = {
-  audit: {title: '审计记录', instructions: '在 Windows 上打开 NPEduConsole，登录并选择原学校，再从左栏进入「审计记录」。'},
+  audit: {title: '审计记录', emptyTerm: '按学校查询审计，不需要选择学期。', instructions: '在 Windows 上打开 NPEduConsole，登录并选择原学校，再从左栏进入「审计记录」。'},
   students: {title: '学生名单', instructions: '在 Windows 上打开 NPEduConsole，登录并选择原学校，进入「班级与教务 → 学期管理」，选中原学期后打开「班级与名单」。'},
   'npep-seating': {title: '自习座位表', instructions: '在 Windows 上打开 NPEduConsole，登录并选择原学校，进入「班级与教务 → 学校自习」，选中行政班后打开「座位图与逐屏状态」。'},
   'npep-study': {title: '自习监测', instructions: '在 Windows 上打开 NPEduConsole（0.1.7 或更新），登录并选择原学校。从「班级与教务 → 学校自习」办理策略、场次和照片，或从班级详情的「本班自习」查询近期报告。'},
+  organization: {title: '高级组织批量导入', emptyTerm: '请在 Console 明确选择目标学期，或新建空白草稿。',
+    instructions: '使用 NPEduConsole 0.1.8 或更新版本。到「班级与教务 → 开学组织导入」办理。归档学期请从「学期管理 → 选中原学期 → 批量更正」进入。首次建校仍可使用本站首次配置。'},
 };
 const guide = computed(() => guides[props.retiredSection]);
 const release = ref(null);

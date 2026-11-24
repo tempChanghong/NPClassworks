@@ -19,7 +19,7 @@ const noTerm = {id: 'school-empty', name: '无学期学校', code: 'EMPTY', term
 const record = {id: 'audit-exact', summary: '测试审计记录', actorType: 'ACCOUNT', action: 'ADMIN_CLASS_UPDATED',
   entityType: 'WORKSPACE', entityId: 'room-archive', success: true, createdAt: '2026-11-24T03:00:00Z', statusCode: 200};
 const adminPath = '/classworks-admin';
-const title = {audit: '审计记录', students: '学生名单', 'npep-seating': '自习座位表', 'npep-study': '自习监测'};
+const title = {audit: '审计记录', students: '学生名单', 'npep-seating': '自习座位表', 'npep-study': '自习监测', organization: '高级组织批量导入'};
 
 function deferred() {
   let release;
@@ -33,10 +33,11 @@ async function visit(page, section, school, term) {
 }
 
 async function openSections(browser, width, section, policy) {
-  const trace = {declarations: 0, admin: [], business: [], packages: [], logins: [], npep: []};
-  let schools = [first, second, noTerm];
+  const trace = {declarations: 0, admin: [], business: [], packages: [], logins: [], npep: [], setup: 0};
+  let schools = policy.schools ?? [first, second, noTerm];
   const session = await openAdmin(browser, width, 'ADMIN', {}, section, async context => {
     const reply = (route, data) => route.fulfill({json: {data}});
+    if (policy.setup) await context.route(`${api}/api/v2/setup/status`, route => { trace.setup++; return reply(route, policy.setup); });
     await context.route(origin + declarationPath, async route => {
       trace.declarations++;
       await policy.wait?.wait;
@@ -57,7 +58,7 @@ async function openSections(browser, width, section, policy) {
     await context.addCookies([{name: 'test-download-cookie', value: 'excluded', url: origin}]);
     await context.route(url => url.origin === api && url.pathname === '/api/v2/me/schools', route =>
       reply(route, schools.map(school => ({role: 'ADMIN', school}))));
-    await context.route(`${api}/api/v2/catalog/schools`, route => reply(route, [second, first, noTerm]));
+    await context.route(`${api}/api/v2/catalog/schools`, route => reply(route, policy.publicSchools ?? [second, first, noTerm]));
     await context.route(`${api}/accounts/local/login`, route => {
       trace.logins.push(route.request().postDataJSON().schoolCode);
       return reply(route, {access_token: 'test-admin', refresh_token: 'test-refresh'});
@@ -83,6 +84,7 @@ async function openSections(browser, width, section, policy) {
       const url = new URL(route.request().url());
       const {pathname} = url;
       trace.admin.push([route.request().method(), pathname, url.search]);
+      if (pathname.endsWith('/organization/template')) return reply(route, {grade: {code: 'G2', name: '高二'}, administrativeClasses: []});
       if (pathname.endsWith('/audit-logs')) {
         trace.business.push(pathname);
         return reply(route, {items: [record], nextCursor: null});
@@ -197,6 +199,71 @@ test('original school and term survive forward/back and disappear safely on loss
     expect(trace.admin).toEqual([]);
     expect(errors).toEqual([]);
     await writeFile(testInfo.outputPath('requests.json'), JSON.stringify(trace, null, 2));
+  } finally { await context.close(); }
+});
+
+test('organization waits for declaration, keeps the archived bookmark, and independently restores the old page', async ({browser}, testInfo) => {
+  const policy = {releaseVersion: '0.1.8', wait: deferred(), setup: {state: 'COMPLETED', supportsOrganizationRetirement: true},
+    declaration: {adminRetiredSections: ['organization', 'audit']}};
+  const {page, trace, context} = await openSections(browser, 1440, 'organization', policy);
+  try {
+    await expect(guide(page)).toContainText('正在核对本站的学校管理配置');
+    expect(trace.admin).toEqual([]);
+    policy.wait.release();
+    await expect(heading(page, 'organization')).toBeVisible();
+    expect(trace.setup).toBeGreaterThan(0);
+    await expect(page.locator('.admin-navigation').getByText('高级批量导入', {exact: true})).toHaveCount(0);
+    await visit(page, 'organization', 'school', 'old-term');
+    await expect(guide(page)).toContainText('原学期：归档秋季（编号 old-term）');
+    await expect(guide(page)).toContainText('批量更正');
+    await page.screenshot({path: testInfo.outputPath('organization-wide.png')});
+    await page.goBack();
+    await expect(guide(page)).toContainText('原学期：当前春季');
+    await page.setViewportSize({width: 390, height: 900});
+    await page.screenshot({path: testInfo.outputPath('organization-narrow.png')});
+    expect(trace.admin).toEqual([]);
+    policy.declaration.adminRetiredSections = ['audit'];
+    await page.reload();
+    await expect(page.getByRole('button', {name: '载入七班制模板'})).toBeVisible();
+    await page.getByRole('button', {name: '载入七班制模板'}).click();
+    await expect.poll(() => trace.admin.some(([, path]) => path.endsWith('/organization/template'))).toBe(true);
+    await writeFile(testInfo.outputPath('requests.json'), JSON.stringify(trace, null, 2));
+  } finally { policy.wait.release(); await context.close(); }
+});
+
+test('organization compatibility keeps both an old KV and login-policy-only edits safe', async ({browser}) => {
+  const policy = {releaseVersion: '0.1.8', setup: {state: 'COMPLETED'}, declaration: {adminRetiredSections: ['organization']}};
+  const {page, trace, context} = await openSections(browser, 1440, 'organization', policy);
+  try {
+    await expect(page.getByRole('button', {name: '载入七班制模板'})).toBeVisible();
+    const oauth = page.getByLabel('同时保留 OAuth 备用登录', {exact: true});
+    await oauth.click();
+    await expect(oauth).toBeChecked();
+    const navigation = visit(page, 'organization', 'school-b', 'term-b');
+    await expect(page.getByText('放弃未保存的修改？', {exact: true})).toBeVisible();
+    await page.getByRole('button', {name: '取消', exact: true}).click();
+    await navigation;
+    await expect(oauth).toBeChecked();
+    expect(trace.setup).toBeGreaterThan(0);
+    policy.releaseVersion = '0.1.7';
+    policy.setup.supportsOrganizationRetirement = true;
+    await page.reload();
+    await expect(page.getByRole('button', {name: '载入七班制模板'})).toBeVisible();
+    expect(trace.packages.some(([, path]) => path.endsWith('0.1.7-win-x64.zip'))).toBe(true);
+  } finally { await context.close(); }
+});
+
+test('a legacy administrator who has no school can still use the original organization entry', async ({browser}) => {
+  const policy = {releaseVersion: '0.1.8', schools: [], publicSchools: [], setup: {state: 'COMPLETED', supportsOrganizationRetirement: true},
+    declaration: {adminRetiredSections: ['organization']}};
+  const {page, context} = await openSections(browser, 1100, 'organization', policy);
+  try {
+    await expect(guide(page)).toContainText('原学校不可访问');
+    await expect(page.getByRole('button', {name: '载入七班制模板'})).toHaveCount(0);
+    await page.goto(origin + adminPath + '?section=organization');
+    await expect(page.getByRole('button', {name: '载入七班制模板'})).toBeVisible();
+    await expect(page.locator('.admin-navigation').getByText('高级批量导入', {exact: true})).toBeVisible();
+    await expect(heading(page, 'organization')).toHaveCount(0);
   } finally { await context.close(); }
 });
 

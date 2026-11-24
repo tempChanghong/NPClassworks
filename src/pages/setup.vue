@@ -1030,6 +1030,7 @@
 import {computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref} from "vue";
 import {useRouter} from "vue-router";
 import {clearSetupToken, completeInstanceSetup, createInstanceSetupScreen, createInstanceSetupSession, describeApiError, getInstanceSetupContext, getInstanceSetupOrganizationTemplate, getInstanceSetupStaffConfigurationTemplate, getInstanceSetupStatus, importInstanceMigration, importInstanceSetupOrganization, importInstanceSetupStaffConfiguration, importInstanceSetupTeachers, initializeInstanceCore, loginWithSchoolAccount, previewInstanceMigration, readInstanceMigrationReceipt, verifyInstanceSetupLogin} from "@/utils/classworksV2Client";
+import {readLegacyOrganizationFile} from "@/utils/legacyOrganizationFile.js";
 import {getServerUrl} from "@/utils/socketClient";
 import SetupCompletionPanel from "@/components/setup/SetupCompletionPanel.vue";
 import SetupDesktopHandoff from "@/components/setup/SetupDesktopHandoff.vue";
@@ -1201,12 +1202,14 @@ async function readJsonFile(value, onText, onError) {
   }
 }
 async function loadOrganizationFile(value) {
-  await readJsonFile(value, text => {
-    organizationText.value = text;
+  const file = selectedFile(value);
+  if (!file) return;
+  try {
+    organizationText.value = JSON.stringify(await readLegacyOrganizationFile(file), null, 2);
     organizationReport.value = null;
-  }, message => {
-    organizationReport.value = {valid: false, errors: [{message}], warnings: []};
-  });
+  } catch (error) {
+    organizationReport.value = {valid: false, errors: [{message: error.message}], warnings: []};
+  }
 }
 async function loadStaffConfigurationFile(value) {
   await readJsonFile(value, text => {

@@ -325,11 +325,19 @@
           </template>
         </v-window-item>
         <v-window-item value="organization">
+          <v-alert
+            v-if="activeExplicitScope && pageScopeIssue"
+            type="warning"
+            variant="tonal"
+          >
+            {{ pageScopeIssue }} {{ activeExplicitScope.schoolId }} {{ activeExplicitScope.termId }}
+          </v-alert>
           <archived-organization-import
-            v-if="selectedTerm?.status === 'ARCHIVED'"
+            v-else-if="selectedTerm?.status === 'ARCHIVED'"
             :key="`${selectedSchoolId}:${selectedTermId}`"
             :school-id="selectedSchoolId"
             :term-id="selectedTermId"
+            @dirty="archivedOrganizationDirty = $event"
           />
           <v-card
             v-else
@@ -1309,7 +1317,7 @@
           :school="pageScopeSchool"
           :term="pageScopeTerm"
           :original-term="Boolean(activeExplicitScope?.termId)"
-          :checked-release="tab === 'npep-study' ? sectionPolicy.studyRelease : null"
+          :checked-release="tab === 'npep-study' ? sectionPolicy.studyRelease : tab === 'organization' ? sectionPolicy.organizationRelease : null"
         />
       </section>
     </template>
@@ -1349,6 +1357,7 @@ import AuditLogViewer from "@/components/admin/AuditLogViewer.vue";
 import AdminAuditCompatibility from "@/components/admin/AdminAuditCompatibility.vue";
 import AdminDesktopGuide from "@/components/admin/AdminDesktopGuide.vue";
 import {getAdminSectionPolicy, retireableAdminSections, setupAddresses} from "@/utils/consoleRelease.js";
+import {readLegacyOrganizationFile} from "@/utils/legacyOrganizationFile.js";
 import {getServerUrl} from "@/utils/socketClient";
 import SchoolMigrationPanel from "@/components/admin/SchoolMigrationPanel.vue";
 import ArchivedOrganizationImport from "@/components/admin/ArchivedOrganizationImport.vue";
@@ -1359,6 +1368,7 @@ import {
   classworksV2Api,
   describeApiError,
   getAccountTokens,
+  getInstanceSetupStatus,
   getLocalAuthStatus,
   getOAuthProviders,
   loginWithSchoolAccount,
@@ -1418,10 +1428,12 @@ const recoveryPin = ref("");
 const recoveryKey = ref("");
 
 const organizationText = ref("");
+const archivedOrganizationDirty = ref(false);
 const organizationTextSnapshot = ref("");
 const organizationReport = ref(null);
 const organizationBusy = ref(false);
 const organizationAuthMode = ref("LOCAL_PIN");
+let organizationAuthSnapshot = "LOCAL_PIN:false";
 const organizationAllowOAuth = ref(false);
 const organizationSharedPassword = ref("");
 
@@ -1503,17 +1515,19 @@ const auditNavigationPilot = computed(() => sectionPolicy.value?.auditNavigation
 const auditResults = ref(null);
 const sectionPolicyLifetime = new window.AbortController();
 function shouldInterceptSection(section) {
+  if (section === 'organization' && sectionPolicy.value && adminMembershipsStatus.value === 'loaded' &&
+    managerMemberships.value.length === 0 && activeExplicitScope.value?.schoolId == null) return false;
   return retireableAdminSections.includes(section) && (!sectionPolicy.value || sectionPolicy.value.retired.includes(section));
 }
 const interceptSection = computed(() => shouldInterceptSection(tab.value));
 const hiddenNavigationSections = computed(() => sectionPolicy.value
-  ? [...sectionPolicy.value.retired, ...(auditNavigationPilot.value ? ['audit'] : [])]
+  ? [...sectionPolicy.value.retired.filter(section => section !== 'organization' || shouldInterceptSection(section)), ...(auditNavigationPilot.value ? ['audit'] : [])]
   : sectionPolicyError.value ? [] : retireableAdminSections);
 
 async function loadSectionPolicy() {
   sectionPolicyError.value = false;
   try {
-    const policy = await getAdminSectionPolicy(setupAddresses(window.location.origin, getServerUrl()), sectionPolicyLifetime.signal);
+    const policy = await getAdminSectionPolicy(setupAddresses(window.location.origin, getServerUrl()), sectionPolicyLifetime.signal, getInstanceSetupStatus);
     if (!sectionPolicyLifetime.signal.aborted) sectionPolicy.value = policy;
   } catch {
     if (!sectionPolicyLifetime.signal.aborted) sectionPolicyError.value = true;
@@ -1598,14 +1612,15 @@ const selectedTermName = computed(() => selectedSchoolTerms.value
   .find((term) => term.id === selectedTermId.value)?.name || "未选择学期");
 const activeExplicitScope = computed(() => explicitPageScope.value?.section === tab.value ? explicitPageScope.value : null);
 const sectionNeedsTerm = section => section === 'students' || section === 'npep-seating' || section === 'npep-study';
+const sectionTracksTerm = section => sectionNeedsTerm(section) || section === 'organization';
 const pageScope = computed(() => {
   const explicit = activeExplicitScope.value;
   if (explicit) return explicit;
-  return {schoolId: selectedSchoolId.value, termId: sectionNeedsTerm(tab.value) ? selectedTermId.value || null : null};
+  return {schoolId: selectedSchoolId.value, termId: sectionTracksTerm(tab.value) ? selectedTermId.value || null : null};
 });
 const pageScopeSchool = computed(() => managerMemberships.value.find(({school}) => school.id === pageScope.value.schoolId)?.school ?? null);
 const pageScopeTerm = computed(() => {
-  const termId = pageScope.value.termId ?? (sectionNeedsTerm(tab.value) ? selectedTermId.value : null);
+  const termId = pageScope.value.termId ?? (sectionTracksTerm(tab.value) ? selectedTermId.value : null);
   return pageScopeSchool.value?.terms?.find(term => term.id === termId) ?? null;
 });
 const pageScopeIssue = computed(() => {
@@ -1682,7 +1697,8 @@ const currentSectionHasUnsavedChanges = computed(() => {
   if (tab.value.startsWith("npep-") && npepDirty.value) return true;
   // Quick settings are shared by the screen and teacher panels, and stay editable during saving.
   if (homeworkSettingsSnapshot.value && homeworkSettingsValue() !== homeworkSettingsSnapshot.value) return true;
-  if (tab.value === "organization") return organizationText.value !== organizationTextSnapshot.value;
+  if (tab.value === "organization") return archivedOrganizationDirty.value || organizationText.value !== organizationTextSnapshot.value ||
+    `${organizationAuthMode.value}:${organizationAllowOAuth.value}` !== organizationAuthSnapshot || Boolean(organizationSharedPassword.value);
   if (tab.value === "teachers") {
     return Boolean(
       teacherEmail.value || teacherUsername.value || teacherName.value || teacherPin.value ||
@@ -1968,17 +1984,13 @@ async function loadTemplate() {
 async function loadOrganizationFile(value) {
   const file = Array.isArray(value) ? value[0] : value;
   if (!file) return;
-  const text = await file.text();
   try {
-    const organization = JSON.parse(text);
+    const organization = await readLegacyOrganizationFile(file);
     syncOrganizationAuth(organization);
-    if (organization?.school?.teacherAuth) {
-      delete organization.school.teacherAuth.sharedPassword;
-    }
     organizationText.value = JSON.stringify(organization, null, 2);
-  } catch {
-    // JSON 语法错误会在“预检”时给出更明确的位置。
-    organizationText.value = text;
+  } catch (error) {
+    errorMessage.value = `${error.message} 原表已保留。`;
+    return;
   }
   organizationReport.value = null;
 }
@@ -1989,7 +2001,7 @@ function syncOrganizationAuth(organization) {
     "LOCAL_PIN";
   organizationAllowOAuth.value = organization?.school?.teacherAuth?.allowOAuthFallback === true ||
     organization?.school?.allowOAuthTeacherLogin === true;
-  organizationSharedPassword.value = organization?.school?.teacherAuth?.sharedPassword || "";
+  organizationSharedPassword.value = "";
 }
 
 async function validateOrganization() {
@@ -2017,6 +2029,7 @@ async function commitOrganization() {
   try {
     organizationReport.value = await classworksV2Api.importOrganization(parseOrganization(), false);
     organizationTextSnapshot.value = organizationText.value;
+    organizationAuthSnapshot = `${organizationAuthMode.value}:${organizationAllowOAuth.value}`;
     organizationSharedPassword.value = "";
     successMessage.value = "学校组织配置导入成功";
     await bootstrap();

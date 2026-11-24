@@ -39,6 +39,15 @@
           文件年级：{{ file.grade.name }}（{{ file.grade.code }}）。
           默认补充。仅勾选的班级科目或教学班来源可按表替换。
         </p>
+        <v-select
+          v-for="choice in unmarkedRules"
+          :key="choice.key"
+          v-model="choice.rule.isCompulsory"
+          :items="compulsoryOptions"
+          :label="choice.label"
+          :disabled="busy || !!pending"
+          @update:model-value="clearReview"
+        />
         <v-checkbox
           v-for="(row, index) in file.administrativeClasses"
           :key="`class-${index}`"
@@ -94,7 +103,7 @@
         <template v-if="!pending">
           <v-btn
             variant="tonal"
-            :disabled="!file || gradeId === null"
+            :disabled="!file || gradeId === null || unmarkedRules.some(choice => choice.rule.isCompulsory === null)"
             :loading="busy"
             @click="preview"
           >
@@ -117,15 +126,22 @@
 </template>
 
 <script setup>
-import {computed, onMounted, onUnmounted, ref} from "vue";
+import {computed, onMounted, onUnmounted, ref, watch} from "vue";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client";
+import {readLegacyOrganizationFile} from "@/utils/legacyOrganizationFile.js";
 
 const props = defineProps({schoolId: {type: String, required: true}, termId: {type: String, required: true}});
+const emit = defineEmits(['dirty']);
 const catalog = ref(null), gradeId = ref(null), file = ref(null);
 const review = ref(null), confirmed = ref(null), pending = ref(null), canRetry = ref(false);
 const busy = ref(false), notice = ref(""), statusType = ref("info");
 let closed = false;
-onUnmounted(() => { closed = true; });
+onUnmounted(() => { closed = true; emit('dirty', false); });
+watch(file, current => emit('dirty', Boolean(current)), {flush: 'sync'});
+const compulsoryOptions = [{title: '必修', value: true}, {title: '选修', value: false}];
+const unmarkedRules = computed(() => (file.value?.administrativeClasses || []).flatMap(row => row.subjectRules
+  .filter(rule => rule.needsChoice).map(rule => ({key: `${row.code}:${rule.subjectCode}`, rule,
+    label: `${row.name} · ${rule.subjectCode}：请选择必修或选修`}))));
 
 const target = computed(() => catalog.value?.terms.find(term => term.id === props.termId));
 const activeTerm = computed(() => catalog.value?.terms.find(term => term.status === "ACTIVE"));
@@ -193,7 +209,9 @@ function readOrganization(document) {
       code: code(row?.code), name: value(row?.name), isStudentSelectable: flag(row?.isStudentSelectable), replaceSubjectRules: false,
       subjectRules: Object.entries(row?.subjectRules || {}).map(([subjectCode, raw]) => {
         const deliveryMode = code(typeof raw === "string" ? raw : raw?.deliveryMode);
-        return {subjectCode: code(subjectCode), deliveryMode, isCompulsory: flag(raw?.isCompulsory) ?? deliveryMode === "ADMIN_CLASS"};
+        const needsChoice = typeof raw === "object" && raw !== null && deliveryMode === "ADMIN_CLASS" && flag(raw.isCompulsory) === undefined;
+        return {subjectCode: code(subjectCode), deliveryMode, needsChoice,
+          isCompulsory: needsChoice ? null : flag(raw?.isCompulsory) ?? deliveryMode === "ADMIN_CLASS"};
       }),
     })),
     courseGroups: rows(document.courseGroups).map(row => ({
@@ -206,13 +224,9 @@ function readOrganization(document) {
 function loadFile(selection) {
   const selected = Array.isArray(selection) ? selection[0] : selection;
   clearReview();
-  file.value = null;
-  if (!selected) return;
+  if (!selected) { file.value = null; return; }
   return run(async () => {
-    if (selected.size > 2_000_000) throw new Error("文件过大，请按一个年级拆分。");
-    let parsed;
-    try { parsed = JSON.parse(await selected.text()); }
-    catch { throw new Error("无法读取旧组织 JSON，请核对文件格式。"); }
+    const parsed = await readLegacyOrganizationFile(selected);
     if (!closed) file.value = readOrganization(parsed);
   });
 }
@@ -220,6 +234,7 @@ function loadFile(selection) {
 function preview() {
   return run(async () => {
     clearReview();
+    if (unmarkedRules.value.some(choice => choice.rule.isCompulsory === null)) return;
     const grade = catalog.value.grades.find(row => row.id === gradeId.value);
     const fileGrade = file.value.grade;
     if (grade && grade.code !== fileGrade.code || !grade && catalog.value.grades.some(row => row.code === fileGrade.code)) {
@@ -247,6 +262,7 @@ function accept(receipt) {
   if (receipt.requestId !== pending.value.requestId || receipt.termId !== props.termId || receipt.termStatus !== "ARCHIVED")
     throw new Error("回执与本次归档更正不匹配，请重新核对。");
   pending.value = null;
+  file.value = null;
   clearReview();
   status(`服务器已确认归档更正：${receipt.administrativeClasses.length} 个行政班、${receipt.courseGroups.length} 个教学班。`, "success");
 }

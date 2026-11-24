@@ -129,17 +129,16 @@ function fetchPublicDeployment(signal) {
   });
 }
 
-export const retireableAdminSections = ['audit', 'students', 'npep-seating', 'npep-study'];
+export const retireableAdminSections = ['audit', 'students', 'npep-seating', 'npep-study', 'organization'];
 
-function supportsStudyReportMode(release) {
-  // Only stable versions at or above the first Windows release with the report mode selector.
+function supportsRelease(release, minimumPatch) {
   const version = /^(\d+)\.(\d+)\.(\d+)$/.exec(release?.version);
   if (!version) return false;
   const [, major, minor, patch] = version.map(Number);
-  return major > 0 || minor > 1 || minor === 1 && patch >= 7;
+  return major > 0 || minor > 1 || minor === 1 && patch >= minimumPatch;
 }
 
-export async function getAdminSectionPolicy(addresses, signal) {
+export async function getAdminSectionPolicy(addresses, signal, readSetupStatus) {
   const declaration = await fetchPublicDeployment(signal);
   const configured = declaration?.adminRetiredSections;
   if (configured !== undefined && !Array.isArray(configured)) throw Error();
@@ -151,11 +150,19 @@ export async function getAdminSectionPolicy(addresses, signal) {
     if (!declared || declared !== addresses.api) throw Error();
   }
   const auditNavigationPilot = declaration?.adminAuditNavigationPilot === true;
-  if (!retired.includes('npep-study')) return {retired, auditNavigationPilot};
-  const studyRelease = await getConsoleRelease(signal);
-  return supportsStudyReportMode(studyRelease)
-    ? {retired, auditNavigationPilot, studyRelease}
-    : {retired: retired.filter(section => section !== 'npep-study'), auditNavigationPilot};
+  if (!retired.includes('npep-study') && !retired.includes('organization')) return {retired, auditNavigationPilot};
+  const release = await getConsoleRelease(signal);
+  const studyRelease = retired.includes('npep-study') && supportsRelease(release, 7) ? release : null;
+  let organizationRelease = null;
+  if (retired.includes('organization') && supportsRelease(release, 8) && readSetupStatus) {
+    try {
+      const status = await readSetupStatus({signal, timeout: 3500});
+      if (status.state === 'COMPLETED' && status.supportsOrganizationRetirement === true) organizationRelease = release;
+    } catch { /* Keep the compatibility entry if the target cannot confirm support. */ }
+  }
+  return {retired: retired.filter(section => (section !== 'npep-study' || studyRelease) &&
+    (section !== 'organization' || organizationRelease)), auditNavigationPilot,
+  ...(studyRelease && {studyRelease}), ...(organizationRelease && {organizationRelease})};
 }
 
 export async function getSchoolManagementHandoffPolicy(addresses, signal) {
