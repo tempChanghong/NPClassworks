@@ -91,6 +91,8 @@ const guides = {
     instructions: '使用 NPEduConsole 0.1.8 或更新版本。到「班级与教务 → 开学组织导入」办理。归档学期请从「学期管理 → 选中原学期 → 批量更正」进入。首次建校仍可使用本站首次配置。'},
   migration: {title: '服务器迁移', emptyTerm: '迁移包按学校导出，包含该校各学期的数据。',
     instructions: '在源服务器用 NPEduConsole 0.1.8 或更新版本登录并选择原学校，再从左栏打开「学校迁移」。管理员可查看准备情况，由本校所有者验证身份并导出加密包。在空白目标服务器，从 Console 登录页打开「首次配置学校服务器 → 从迁移包恢复」，也可在目标网页的「/setup → 从旧服务器迁入整校数据」办理。'},
+  terms: {title: '学期运维', emptyTerm: '请在原学校的学期管理中选择要办理的学期。',
+    instructions: '在 NPEduConsole 0.1.8 或更新版本登录，选择原学校，从「班级与教务 → 学期管理」进入。已有归档学期时可选中原学期建立草稿或重新启用。已初始化但还没有任何学期时，点「建立空白草稿」。'},
 };
 const guide = computed(() => guides[props.retiredSection]);
 const release = ref(null);

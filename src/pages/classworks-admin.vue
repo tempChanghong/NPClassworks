@@ -270,6 +270,46 @@
         />
       </v-card>
 
+      <v-alert
+        v-if="tab === 'terms' && sectionPolicy && !sectionPolicyError && termOperation && !pageScopeIssue"
+        class="mb-4"
+        type="warning"
+        variant="tonal"
+      >
+        <div>待核对：{{ termOperation.label }}（原学期编号 {{ termOperation.term }}）。请先核对原操作，再办理新的变更。</div>
+        <v-btn
+          variant="text"
+          :disabled="termBusy"
+          @click="checkOriginalTermOperation"
+        >
+          只读核对原操作
+        </v-btn>
+        <v-btn
+          v-if="termCanRetry && !interceptSection && pageScope.termId === termOperation.term"
+          variant="text"
+          :disabled="termBusy"
+          @click="retryOriginalTermStatus"
+        >
+          按原编号重试
+        </v-btn>
+        <v-btn
+          v-else-if="termCanRetry && !interceptSection"
+          variant="text"
+          :disabled="termBusy"
+          @click="replacePageScope(termOperation.school, termOperation.term)"
+        >
+          返回原学期核对
+        </v-btn>
+        <v-btn
+          v-if="termObservedLegacy"
+          variant="text"
+          :disabled="termBusy"
+          @click="finishLegacyTermCheck"
+        >
+          结束核对
+        </v-btn>
+      </v-alert>
+
       <v-window
         v-if="!interceptSection"
         v-model="guardedTab"
@@ -971,7 +1011,15 @@
         </v-window-item>
 
         <v-window-item value="terms">
-          <template v-if="managerMemberships.length">
+          <v-alert
+            v-if="tab === 'terms' && !canUseWebTerms()"
+            type="warning"
+            variant="tonal"
+            role="status"
+          >
+            {{ pageScopeIssue }} {{ activeExplicitScope?.schoolId }} {{ activeExplicitScope?.termId }}
+          </v-alert>
+          <template v-if="canUseWebTerms()">
             <v-card class="mb-5 rounded-xl">
               <v-card-text class="pa-5">
                 <v-select
@@ -995,12 +1043,13 @@
                   </v-card-title>
                   <v-card-text class="px-5 pb-5">
                     <v-select
-                      v-model="cloneSourceTermId"
+                      :model-value="cloneSourceTermId"
                       :items="termOptions"
                       item-title="title"
                       item-value="value"
                       label="源学期"
                       variant="outlined"
+                      @update:model-value="changeCloneSource"
                     />
                     <v-text-field
                       v-model.trim="cloneTermName"
@@ -1096,6 +1145,7 @@
                       block
                       class="mb-2"
                       :loading="termBusy"
+                      :disabled="!cloneSourceTermId || Boolean(termOperation)"
                       variant="tonal"
                       @click="previewTermTransition"
                     >
@@ -1105,6 +1155,7 @@
                       block
                       color="primary"
                       :loading="termBusy"
+                      :disabled="!cloneSourceTermId || Boolean(termOperation)"
                       @click="cloneTerm"
                     >
                       建立草稿学期
@@ -1127,12 +1178,21 @@
                   <v-card-title class="pa-5">
                     全部学期
                   </v-card-title>
+                  <v-alert
+                    v-if="!selectedSchoolTerms.length"
+                    class="mx-5 mb-5"
+                    type="info"
+                    variant="tonal"
+                  >
+                    本校没有可复制的学期。已完成初始化的学校可在配套 Console 的「学期管理」建立空白草稿。
+                  </v-alert>
                   <v-list lines="three">
                     <template
                       v-for="term in selectedSchoolTerms"
                       :key="term.id"
                     >
                       <v-list-item
+                        :active="term.id === pageScope.termId"
                         :subtitle="`${term.academicYear} 学年 · 第 ${term.semester} 学期${term.startsAt ? ` · ${term.startsAt.slice(0, 10)}` : ''}`"
                         :title="term.name"
                       >
@@ -1152,6 +1212,7 @@
                               color="success"
                               size="small"
                               variant="text"
+                              :disabled="termBusy || Boolean(termOperation)"
                               @click="prepareTermActivation(term)"
                             >
                               启用
@@ -1160,6 +1221,7 @@
                               v-if="term.status !== 'DRAFT'"
                               size="small"
                               variant="text"
+                              :disabled="termBusy || Boolean(termOperation)"
                               @click="changeTermStatus(term, 'DRAFT')"
                             >
                               转为草稿
@@ -1169,6 +1231,7 @@
                               color="warning"
                               size="small"
                               variant="text"
+                              :disabled="termBusy || Boolean(termOperation)"
                               @click="changeTermStatus(term, 'ARCHIVED')"
                             >
                               归档
@@ -1184,6 +1247,7 @@
             </v-row>
             <v-dialog
               v-model="termActivationDialog"
+              :persistent="termWriting"
               max-width="760"
             >
               <v-card class="rounded-xl">
@@ -1244,17 +1308,18 @@
                   <v-spacer />
                   <v-btn
                     variant="text"
+                    :disabled="termWriting"
                     @click="termActivationDialog = false"
                   >
                     取消
                   </v-btn>
                   <v-btn
                     color="success"
-                    :disabled="!pendingTermStatus && (!activationReadiness || !activationReadiness.ready && (!activationReadiness.canForce || !activationForce))"
+                    :disabled="Boolean(termOperation) || !activationReadiness || !activationReadiness.ready && (!activationReadiness.canForce || !activationForce)"
                     :loading="termBusy"
                     @click="activateTerm"
                   >
-                    {{ pendingTermStatus ? '核对并按原编号重试' : '确认切换学期' }}
+                    确认切换学期
                   </v-btn>
                 </v-card-actions>
               </v-card>
@@ -1323,7 +1388,7 @@
           :school="pageScopeSchool"
           :term="pageScopeTerm"
           :original-term="Boolean(activeExplicitScope?.termId)"
-          :checked-release="tab === 'npep-study' ? sectionPolicy.studyRelease : tab === 'organization' ? sectionPolicy.organizationRelease : sectionPolicy.migrationRelease"
+          :checked-release="retiredGuideRelease"
         />
       </section>
     </template>
@@ -1338,7 +1403,7 @@
 </template>
 
 <script setup>
-import {computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, reactive, ref, watch} from "vue";
+import {computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch} from "vue";
 import {registerAppReloadBlocker} from "@/utils/appReloadProtection";
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter} from "vue-router";
 import {screenAccountAccessAllowed} from "@/utils/screenTemporaryExit";
@@ -1530,6 +1595,9 @@ const interceptSection = computed(() => shouldInterceptSection(tab.value));
 const hiddenNavigationSections = computed(() => sectionPolicy.value
   ? [...sectionPolicy.value.retired.filter(section => section !== 'organization' || shouldInterceptSection(section)), ...(auditNavigationPilot.value ? ['audit'] : [])]
   : sectionPolicyError.value ? [] : retireableAdminSections);
+const retiredGuideRelease = computed(() => ({'npep-study': sectionPolicy.value?.studyRelease,
+  organization: sectionPolicy.value?.organizationRelease, migration: sectionPolicy.value?.migrationRelease,
+  terms: sectionPolicy.value?.termsRelease})[tab.value] ?? null);
 
 async function loadSectionPolicy() {
   sectionPolicyError.value = false;
@@ -1561,6 +1629,7 @@ const adminNavigationItems = computed(() => adminNavigationGroups.value.flatMap(
   title: `${group.label} · ${item.title}`,
 }))));
 const termBusy = ref(false);
+const termWriting = ref(false);
 const cloneSourceTermId = ref("");
 const cloneTermName = ref("");
 const cloneAcademicYear = ref(new Date().getFullYear());
@@ -1576,8 +1645,11 @@ const termActivationDialog = ref(false);
 const activationReadiness = ref(null);
 const activationForce = ref(false);
 const activationRebindScreens = ref(true);
-const termStatusOperations = reactive(new Map());
-const pendingTermStatus = computed(() => termStatusOperations.get(selectedSchoolId.value));
+const termOperation = ref(null);
+const pendingTermStatus = computed(() => termOperation.value?.kind === 'status' ? termOperation.value : null);
+const termCanRetry = ref(false);
+const termObservedLegacy = ref(false);
+const termDraftBaseline = ref('');
 let termStatusScope = 0;
 
 const roleOptions = [
@@ -1619,7 +1691,7 @@ const selectedTermName = computed(() => selectedSchoolTerms.value
   .find((term) => term.id === selectedTermId.value)?.name || "未选择学期");
 const activeExplicitScope = computed(() => explicitPageScope.value?.section === tab.value ? explicitPageScope.value : null);
 const sectionNeedsTerm = section => section === 'students' || section === 'npep-seating' || section === 'npep-study';
-const sectionTracksTerm = section => sectionNeedsTerm(section) || section === 'organization';
+const sectionTracksTerm = section => sectionNeedsTerm(section) || section === 'organization' || section === 'terms';
 const pageScope = computed(() => {
   const explicit = activeExplicitScope.value;
   if (explicit) return explicit;
@@ -1634,6 +1706,7 @@ const pageScopeIssue = computed(() => {
   if (adminMembershipsStatus.value === 'error') return '无法核验原学校权限，请重试刷新权限。';
   if (adminMembershipsStatus.value !== 'loaded') return tab.value === 'migration' ? '正在核验源学校…' : '正在核验原学校和学期…';
   if (tab.value === 'migration' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未指明源学校。请选择需要迁出的学校。';
+  if (tab.value === 'terms' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未指明学校。请选择需要办理学期的学校。';
   if (!pageScopeSchool.value) return activeExplicitScope.value ? '原学校不可访问，或书签未明确指定原学校。' : '请选择有权限的学校。';
   if (pageScope.value.termId !== null && !pageScopeTerm.value) return '原学期不存在或不可访问，请核对书签中的学期。';
   if (tab.value === 'students' && !pageScopeTerm.value) return '请选择原学校中要办理名单的学期。';
@@ -1703,6 +1776,8 @@ const filteredRosterWorkspaces = computed(() => {
 const currentSectionHasUnsavedChanges = computed(() => {
   if (tab.value === "students") return studentRosterDirty.value;
   if (tab.value === "migration") return migrationDirty.value;
+  if (tab.value === 'terms') return termWriting.value || termActivationDialog.value ||
+    Boolean(termDraftBaseline.value && termDraftBaseline.value !== termDraftSignature());
   if (tab.value.startsWith("npep-") && npepDirty.value) return true;
   // Quick settings are shared by the screen and teacher panels, and stay editable during saving.
   if (homeworkSettingsSnapshot.value && homeworkSettingsValue() !== homeworkSettingsSnapshot.value) return true;
@@ -1722,6 +1797,10 @@ const currentSectionHasUnsavedChanges = computed(() => {
 });
 
 async function confirmDiscardCurrentSection() {
+  if (tab.value === 'terms' && termWriting.value) {
+    errorMessage.value = '正在提交学期操作，请等结果返回后再切换。';
+    return false;
+  }
   return !currentSectionHasUnsavedChanges.value || await confirmAction({
     title: "放弃未保存的修改？",
     message: tab.value === 'migration'
@@ -1740,11 +1819,11 @@ function sharesNpepManager(section) {
     !interceptSection.value && !shouldInterceptSection(section) && npepSectionReady.value;
 }
 
-async function navigateAdminTab(value) {
+async function navigateAdminTab(value, discardConfirmed = false) {
   value = normalizeAdminSection(value);
   if (!ADMIN_TABS.has(String(value)) || value === tab.value) return true;
   // The shared manager keeps drafts only when both sections are live in the same scope.
-  if (!sharesNpepManager(value) && !await confirmDiscardCurrentSection()) return false;
+  if (!discardConfirmed && !sharesNpepManager(value) && !await confirmDiscardCurrentSection()) return false;
   if (explicitPageScope.value?.section !== value) explicitPageScope.value = null;
   tab.value = value;
   return true;
@@ -1818,6 +1897,8 @@ function readPageScope({section, school, term}) {
     // A term-only bookmark carries intent but does not identify a source school.
     return {section, schoolId: typeof school === 'string' ? school : '', termId: null};
   }
+  if (section === 'terms' && school === undefined && term !== undefined)
+    return {section, schoolId: '', termId: typeof term === 'string' ? term : ''};
   if (!isScopedAdminSection(section) || school === undefined && term === undefined) return null;
   // An explicitly empty or repeated value is ambiguous and must not select another target.
   const id = value => value === undefined ? null : typeof value === 'string' ? value : '';
@@ -2335,14 +2416,14 @@ function termStatusColor(status) {
 }
 
 async function changeTermStatus(term, status) {
-  if (termBusy.value) return;
+  if (termBusy.value || termOperation.value || !canUseWebTerms()) return;
   const school = selectedSchoolId.value;
   const scope = termStatusScope;
   const action = status === "ARCHIVED" ? "ARCHIVE" : "DRAFT";
   termBusy.value = true;
   try {
     const plan = await readWebTermPlan(school, term.id, action, false);
-    if (scope !== termStatusScope) return;
+    if (!currentTermWorkspace(scope)) return;
     const details = plan ? [plan.nextActiveTerm ? `学生入口：${plan.nextActiveTerm.name}` : "学生暂无启用学期，整校迁出暂不可办。",
       ...plan.screens.map(webTermScreen)] : ["学生端只显示启用学期。离开启用状态会使原生旧配对失效。"];
     if (plan?.evidenceComplete === false) throw new Error("大屏归属或授权依据不足，请核对后重试。");
@@ -2352,24 +2433,25 @@ async function changeTermStatus(term, status) {
       details,
       confirmText: `设为${termStatusName(status)}`,
       color: "warning",
-    }) || scope !== termStatusScope) return;
+    }) || !currentTermWorkspace(scope)) return;
     if (plan) await submitWebTermPlan(school, plan, false);
-    else await classworksV2Api.setTermStatus(term.id, status);
-    if (scope !== termStatusScope) return;
+    else await writeLegacyTerm({kind: 'legacy', school, term: term.id, expectedStatus: status, label: `${term.name} · ${termStatusName(status)}`},
+      () => classworksV2Api.setTermStatus(term.id, status));
+    if (!currentTermWorkspace(scope)) return;
     successMessage.value = `学期已设为${termStatusName(status)}`;
     await bootstrap();
   } catch (error) {
-    if (scope === termStatusScope) errorMessage.value = describeApiError(error, "更新学期状态失败");
+    if (currentTermWorkspace(scope)) errorMessage.value = describeApiError(error, "更新学期状态失败");
   } finally {
-    termBusy.value = false;
+    finishTermWork(scope);
   }
 }
 
 function termTransitionInput() {
   return {
-    name: cloneTermName.value,
-    academicYear: cloneAcademicYear.value,
-    semester: cloneSemester.value,
+    name: String(cloneTermName.value ?? '').trim(),
+    academicYear: Number(cloneAcademicYear.value),
+    semester: Number(cloneSemester.value),
     startsAt: cloneStartsAt.value || null,
     endsAt: cloneEndsAt.value || null,
     carryWorkspaceMembers: carryWorkspaceMembers.value,
@@ -2379,57 +2461,92 @@ function termTransitionInput() {
   };
 }
 
+function termDraftSignature() {
+  return JSON.stringify([cloneSourceTermId.value, termTransitionInput()]);
+}
+
+function setCloneSource(termId) {
+  const source = selectedSchoolTerms.value.find(term => term.id === termId);
+  cloneSourceTermId.value = source?.id ?? '';
+  const year = source ? source.academicYear + (source.semester === 1 ? 0 : 1) : new Date().getFullYear();
+  const semester = source?.semester === 1 ? 2 : 1;
+  cloneAcademicYear.value = year;
+  cloneSemester.value = semester;
+  cloneTermName.value = source ? `${year}-${year + 1}学年第${semester === 1 ? '一' : '二'}学期` : '';
+  termTransitionPreview.value = null;
+}
+
+function changeCloneSource(termId) {
+  if (!termBusy.value && !termOperation.value && canUseWebTerms()) setCloneSource(termId);
+}
+
+function canUseWebTerms() {
+  return tab.value === 'terms' && adminMembershipsStatus.value === 'loaded' && legacySectionReady.value && !pageScopeIssue.value;
+}
+
+function currentTermWorkspace(scope) {
+  return scope === termStatusScope && canUseWebTerms();
+}
+
+function finishTermWork(scope) {
+  if (scope !== termStatusScope) return;
+  termBusy.value = termWriting.value = false;
+}
+
 async function previewTermTransition() {
-  if (!cloneSourceTermId.value) {
-    errorMessage.value = "请选择源学期";
-    return;
-  }
+  if (termBusy.value || termOperation.value || !canUseWebTerms() || !cloneSourceTermId.value) return;
+  const scope = termStatusScope, signature = termDraftSignature();
   termBusy.value = true;
   errorMessage.value = "";
   try {
-    termTransitionPreview.value = await classworksV2Api.previewTermTransition(
+    const preview = await classworksV2Api.previewTermTransition(
       cloneSourceTermId.value,
       termTransitionInput(),
     );
+    if (currentTermWorkspace(scope) && signature === termDraftSignature()) termTransitionPreview.value = preview;
   } catch (error) {
+    if (!currentTermWorkspace(scope)) return;
     termTransitionPreview.value = null;
     errorMessage.value = describeApiError(error, "学期迁移预检失败");
   } finally {
-    termBusy.value = false;
+    finishTermWork(scope);
   }
 }
 
 async function cloneTerm() {
-  if (!cloneSourceTermId.value) {
-    errorMessage.value = "请选择源学期";
-    return;
-  }
+  if (termBusy.value || termOperation.value || !canUseWebTerms() || !cloneSourceTermId.value) return;
+  const scope = termStatusScope, school = selectedSchoolId.value;
+  const source = cloneSourceTermId.value, input = termTransitionInput(), signature = termDraftSignature();
   if (!termTransitionPreview.value) {
     await previewTermTransition();
-    if (!termTransitionPreview.value) return;
   }
-  if (!await confirmAction({
-    title: "建立新学期草稿？",
-    message: "将按照当前迁移选项创建新学期草稿，创建后仍可继续调整。",
-    confirmText: "创建草稿",
-  })) return;
+  if (!currentTermWorkspace(scope) || !termTransitionPreview.value || signature !== termDraftSignature()) return;
   termBusy.value = true;
   try {
-    const result = await classworksV2Api.createTermTransition(cloneSourceTermId.value, termTransitionInput());
-    successMessage.value = `已创建草稿学期：${result.name}，复制 ${result.workspaces} 个教学空间、${result.teachingAssignments} 条任课关系。`;
-    await bootstrap();
-    cloneSourceTermId.value = result.id;
-    cloneTermName.value = "";
+    if (!await confirmAction({
+      title: '建立新学期草稿？',
+      message: '将按照已核对的迁移选项创建新学期草稿，创建后仍可继续调整。',
+      confirmText: '创建草稿',
+    }) || !currentTermWorkspace(scope) || signature !== termDraftSignature()) return;
+    const result = await writeLegacyTerm({kind: 'legacy', school, term: source, label: `复制草稿「${input.name}」`, name: input.name,
+      target: {academicYear: input.academicYear, semester: input.semester}},
+    () => classworksV2Api.createTermTransition(source, input));
+    if (!currentTermWorkspace(scope)) return;
+    const summary = Number.isInteger(result.workspaces) && Number.isInteger(result.teachingAssignments)
+      ? `复制 ${result.workspaces} 个教学空间、${result.teachingAssignments} 条任课关系。` : '';
+    successMessage.value = `已创建草稿学期「${result.name}」。${summary}`;
     termTransitionPreview.value = null;
+    if (signature === termDraftSignature()) termDraftBaseline.value = signature;
+    await bootstrap();
   } catch (error) {
-    errorMessage.value = describeApiError(error, "建立新学期失败");
+    if (currentTermWorkspace(scope)) errorMessage.value = describeApiError(error, "建立新学期失败");
   } finally {
-    termBusy.value = false;
+    finishTermWork(scope);
   }
 }
 
 async function prepareTermActivation(term) {
-  if (termBusy.value) return;
+  if (termBusy.value || termOperation.value || !canUseWebTerms()) return;
   const school = selectedSchoolId.value;
   const scope = termStatusScope;
   termBusy.value = true;
@@ -2439,13 +2556,13 @@ async function prepareTermActivation(term) {
   activationRebindScreens.value = true;
   try {
     const readiness = await webActivationReview(school, term.id, true);
-    if (scope !== termStatusScope) return;
+    if (!currentTermWorkspace(scope)) return;
     activationReadiness.value = readiness;
     termActivationDialog.value = true;
   } catch (error) {
-    if (scope === termStatusScope) errorMessage.value = describeApiError(error, "学期启用检查失败");
+    if (currentTermWorkspace(scope)) errorMessage.value = describeApiError(error, "学期启用检查失败");
   } finally {
-    termBusy.value = false;
+    finishTermWork(scope);
   }
 }
 
@@ -2453,23 +2570,25 @@ async function activateTerm() {
   const readiness = activationReadiness.value;
   const school = selectedSchoolId.value;
   const scope = termStatusScope;
-  if (termBusy.value || !readiness?.term?.id || readiness.schoolId !== school) return;
+  if (termBusy.value || termOperation.value || !canUseWebTerms() || !readiness?.term?.id || readiness.schoolId !== school) return;
   termBusy.value = true;
   errorMessage.value = "";
   try {
     const result = readiness.proof ? await submitWebTermPlan(school, readiness, activationForce.value) :
-      await classworksV2Api.activateTermTransition(readiness.term.id, {
+      await writeLegacyTerm({kind: 'legacy', school, term: readiness.term.id, expectedStatus: 'ACTIVE', label: `启用「${readiness.term.name}」`}, () =>
+        classworksV2Api.activateTermTransition(readiness.term.id, {
       force: activationForce.value,
       rebindScreens: activationRebindScreens.value,
       expectedVersion: readiness.activationVersion,
       expectedProof: readiness.activationProof,
-    });
-    if (scope !== termStatusScope) return;
+    }));
+    if (!currentTermWorkspace(scope)) return;
     successMessage.value = `已切换到${result.term.name}，迁移 ${result.reboundScreens} 台大屏。`;
     termActivationDialog.value = false;
     await bootstrap();
   } catch (error) {
-    if (scope !== termStatusScope) return;
+    if (!currentTermWorkspace(scope)) return;
+    if (termOperation.value) termActivationDialog.value = false;
     errorMessage.value = describeApiError(error, "启用学期失败");
     if (error.response?.data?.code === "TERM_ACTIVATION_CHANGED") {
       const changes = error.response.data.details?.changes;
@@ -2478,13 +2597,16 @@ async function activateTerm() {
       activationReadiness.value = null;
     }
   } finally {
-    termBusy.value = false;
+    finishTermWork(scope);
   }
 }
 
 async function readWebTermPlan(school, termId, action, rebindScreens) {
   try {
-    return await classworksV2Api.previewTermStatus(school, termId, {action, rebindScreens});
+    const plan = await classworksV2Api.previewTermStatus(school, termId, {action, rebindScreens});
+    if (plan?.schoolId !== school || plan.term?.id !== termId || plan.action !== action || plan.rebindScreens !== rebindScreens)
+      throw new Error('服务器返回的学期或迁屏选项与原操作不符。');
+    return plan;
   } catch (error) {
     if (error.response?.status !== 404 || error.response?.data?.code === "TERM_NOT_FOUND") throw error;
     return null;
@@ -2506,12 +2628,14 @@ async function webActivationReview(school, termId, rebindScreens) {
     mappedScreens: plan.screens.filter(row => row.rebound).length,
     unmappedScreens: plan.screens.filter(row => row.placementNeeded)};
   const legacy = await classworksV2Api.termTransitionReadiness(termId);
+  if (legacy?.term?.id !== termId || (legacy.schoolId && legacy.schoolId !== school))
+    throw new Error('服务器返回的启用检查与原学期不符。');
   return {...legacy, schoolId: school};
 }
 
 async function refreshTermActivation() {
   const prior = activationReadiness.value;
-  if (!prior || !termActivationDialog.value || termBusy.value || pendingTermStatus.value) return;
+  if (!prior || !termActivationDialog.value || termBusy.value || termOperation.value || !canUseWebTerms()) return;
   activationForce.value = false;
   if (!prior.proof) return;
   const school = selectedSchoolId.value;
@@ -2519,28 +2643,84 @@ async function refreshTermActivation() {
   termBusy.value = true;
   try {
     const value = await webActivationReview(school, prior.term.id, activationRebindScreens.value);
-    if (scope === termStatusScope) activationReadiness.value = value;
+    if (currentTermWorkspace(scope) && termActivationDialog.value) activationReadiness.value = value;
   } catch (error) {
-    if (scope === termStatusScope) {
+    if (currentTermWorkspace(scope)) {
       activationReadiness.value = null;
       termActivationDialog.value = false;
       errorMessage.value = describeApiError(error, "大屏选项未能重新核对");
     }
   } finally {
-    termBusy.value = false;
+    finishTermWork(scope);
   }
+}
+
+const termOperationKey = computed(() => {
+  const school = pageScopeSchool.value?.id, actor = profile.value?.id;
+  if (!signedIn.value || tab.value !== 'terms' || !school || !actor || selectedSchoolId.value !== school) return '';
+  return `npclassworks:web-term-operation:${JSON.stringify([getServerUrl(), actor, school])}`;
+});
+
+function restoreTermOperation(key) {
+  if (!key) return null;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+    return saved && saved.school === selectedSchoolId.value && typeof saved.term === 'string' && typeof saved.label === 'string' &&
+      (saved.kind === 'legacy' || saved.kind === 'status' && typeof saved.body?.requestId === 'string') ? saved : null;
+  } catch { return null; }
+}
+
+function rememberTermOperation(key, operation) {
+  if (key) try {
+    if (operation) sessionStorage.setItem(key, JSON.stringify(operation));
+    else sessionStorage.removeItem(key);
+  } catch { /* Keep the operation available in this page if storage is unavailable. */ }
+  if (key === termOperationKey.value) {
+    termOperation.value = operation;
+    termCanRetry.value = termObservedLegacy.value = false;
+  }
+}
+
+function uncertainTermWrite(error) {
+  const status = error.response?.status;
+  return !status || status === 408 || status >= 500;
+}
+
+async function writeLegacyTerm(operation, write) {
+  const key = termOperationKey.value;
+  termWriting.value = true;
+  rememberTermOperation(key, operation);
+  try {
+    const result = await write();
+    const affected = result?.term ?? result;
+    const matches = operation.target
+      ? typeof affected?.id === 'string' && affected.id.length > 0 && affected.id !== operation.term &&
+        affected.status === 'DRAFT' && affected.name === operation.name
+      : affected?.id === operation.term && affected.status === operation.expectedStatus;
+    if (!matches) throw new Error('旧接口未返回可确认的学期结果。');
+    rememberTermOperation(key, null);
+    return result;
+  } catch (error) {
+    if (!uncertainTermWrite(error)) {
+      rememberTermOperation(key, null);
+      throw error;
+    }
+    throw new Error('旧接口没有本人回执。请先只读核对服务器现状，勿重复提交。');
+  }
+}
+
+function verifiedWebTermReceipt(operation, receipt) {
+  const expectedStatus = {ACTIVATE: 'ACTIVE', ARCHIVE: 'ARCHIVED', DRAFT: 'DRAFT'}[operation.body.action];
+  if (receipt?.requestId !== operation.body.requestId || receipt.term?.id !== operation.term ||
+      receipt.term.status !== expectedStatus || receipt.operation !== operation.body.action || receipt.rebindScreens !== operation.body.rebindScreens)
+    throw new Error('服务器返回的学期回执与本次操作不相符。');
+  return receipt;
 }
 
 async function findWebTermReceipt(operation) {
   try {
     const result = await classworksV2Api.termStatusReceipt(operation.school, operation.body.requestId);
-    const receipt = result.receipt;
-    if (receipt?.requestId !== operation.body.requestId || receipt.term?.id !== operation.term ||
-        receipt.operation !== operation.body.action || receipt.rebindScreens !== operation.body.rebindScreens)
-      throw new Error("服务器返回的学期回执与本次操作不相符。");
-    if (termStatusOperations.get(operation.school)?.body.requestId === operation.body.requestId)
-      termStatusOperations.delete(operation.school);
-    return receipt;
+    return verifiedWebTermReceipt(operation, result?.receipt);
   } catch (error) {
     if (error.response?.data?.code !== "TERM_STATUS_RECEIPT_NOT_FOUND") throw error;
     return null;
@@ -2548,39 +2728,110 @@ async function findWebTermReceipt(operation) {
 }
 
 async function submitWebTermPlan(school, plan, force) {
+  const operation = {kind: 'status', school, term: plan.term.id, label: `${plan.term.name} · 学期状态`, body: {
+    requestId: globalThis.crypto.randomUUID(), proof: plan.proof, action: plan.action, rebindScreens: plan.rebindScreens, force}};
+  return sendWebTermStatus(operation, termOperationKey.value);
+}
+
+async function sendWebTermStatus(operation, key) {
   const scope = termStatusScope;
-  let operation = termStatusOperations.get(school);
-  if (operation) {
-    if (operation.school !== school || operation.term !== plan.term.id || operation.body.action !== plan.action)
-      throw new Error("有一笔未确认操作，请返回原学校、原学期，用原入口核对。");
-    const confirmed = await findWebTermReceipt(operation);
-    if (confirmed) return confirmed;
-  } else {
-    operation = {school, term: plan.term.id, body: {requestId: globalThis.crypto.randomUUID(),
-      proof: plan.proof, action: plan.action, rebindScreens: plan.rebindScreens, force}};
-    termStatusOperations.set(school, operation);
-  }
-  if (scope !== termStatusScope) throw new Error("学校已切换，请回原学校核对。");
+  termWriting.value = true;
+  rememberTermOperation(key, operation);
   let result;
   try {
-    result = await classworksV2Api.commitTermStatus(school, operation.term, operation.body);
+    result = await classworksV2Api.commitTermStatus(operation.school, operation.term, operation.body);
   } catch (error) {
-    const status = error.response?.status;
-    if (!status || status === 408 || status >= 500) {
-      const confirmed = await findWebTermReceipt(operation);
-      if (confirmed) return confirmed;
-      throw new Error("暂未查到原编号回执。请用原入口再次核对。");
+    if (scope === termStatusScope) termWriting.value = false;
+    const code = error.response?.data?.code;
+    const definitelyRejected = !uncertainTermWrite(error) && ['TERM_STATUS_REQUEST_INVALID', 'TERM_STATUS_UNCHANGED',
+      'TERM_SCREEN_EVIDENCE_UNAVAILABLE', 'TERM_NOT_FOUND'].includes(code);
+    if (definitelyRejected) {
+      rememberTermOperation(key, null);
+      throw error;
     }
-    if (termStatusOperations.get(school)?.body.requestId === operation.body.requestId) termStatusOperations.delete(school);
+    if (currentTermWorkspace(scope)) {
+      const confirmed = await findWebTermReceipt(operation);
+      if (confirmed) {
+        rememberTermOperation(key, null);
+        return confirmed;
+      }
+      throw new Error('暂未查到原编号回执。请先只读核对原操作。');
+    }
     throw error;
   }
-  if (termStatusOperations.get(school)?.body.requestId === operation.body.requestId) termStatusOperations.delete(school);
-  if (result.state === "APPLIED") return result.receipt;
-  if (plan.action === "ACTIVATE" && scope === termStatusScope) {
-    termActivationDialog.value = false;
-    activationReadiness.value = null;
+  if (result?.state === 'APPLIED') {
+    try {
+      const receipt = verifiedWebTermReceipt(operation, result.receipt);
+      rememberTermOperation(key, null);
+      return receipt;
+    } catch { /* An inconsistent response does not prove whether the original write committed. */ }
   }
-  throw new Error(`本次零写入。${result.changes?.join(" ") || "请重新预览。"}`);
+  if (result?.state === 'STALE' && Array.isArray(result.changes) && result.preview?.schoolId === operation.school &&
+    result.preview.term?.id === operation.term && result.preview.action === operation.body.action &&
+    result.preview.rebindScreens === operation.body.rebindScreens) {
+    rememberTermOperation(key, null);
+    throw new Error(`本次零写入。${result.changes.join(' ') || '请重新预览。'}`);
+  }
+  if (!currentTermWorkspace(scope)) throw new Error('原操作结果待核对。');
+  termWriting.value = false;
+  const confirmed = await findWebTermReceipt(operation);
+  if (confirmed) {
+    rememberTermOperation(key, null);
+    return confirmed;
+  }
+  throw new Error('提交结果无法核实。已保留原编号，请先只读核对原操作。');
+}
+
+async function checkOriginalTermOperation() {
+  const operation = termOperation.value, key = termOperationKey.value, scope = termStatusScope;
+  if (!key || !operation || termBusy.value || !sectionPolicy.value || sectionPolicyError.value || pageScopeIssue.value) return;
+  termBusy.value = true;
+  errorMessage.value = successMessage.value = '';
+  try {
+    if (operation.kind === 'status') {
+      const receipt = await findWebTermReceipt(operation);
+      if (scope !== termStatusScope) return;
+      if (receipt) {
+        rememberTermOperation(key, null);
+        successMessage.value = `已查到本人的原编号回执。${receipt.term.name}当时为${termStatusName(receipt.term.status)}。`;
+        await bootstrap();
+      } else {
+        termCanRetry.value = true;
+        successMessage.value = '暂未查到原编号回执。网页兼容入口可明确选择按原编号重试。';
+      }
+      return;
+    }
+    const memberships = await classworksV2Api.mySchools();
+    if (scope !== termStatusScope) return;
+    const membership = memberships.find(row => row.school.id === operation.school && ['OWNER', 'ADMIN'].includes(row.role));
+    if (!membership) { await bootstrap(); return; }
+    const current = membership.school.terms?.find(term => operation.target
+      ? term.academicYear === operation.target.academicYear && term.semester === operation.target.semester
+      : term.id === operation.term);
+    termObservedLegacy.value = true;
+    successMessage.value = current ? `服务器现有学期「${current.name}」（${termStatusName(current.status)}，编号 ${current.id}）。旧接口未提供本人回执。`
+      : '服务器目前未列出对应学期。旧接口未提供本人回执。';
+  } catch (error) {
+    if (scope === termStatusScope) errorMessage.value = describeApiError(error, '未能查回原学期操作');
+  } finally { finishTermWork(scope); }
+}
+
+function finishLegacyTermCheck() {
+  if (termObservedLegacy.value && !termBusy.value) rememberTermOperation(termOperationKey.value, null);
+}
+
+async function retryOriginalTermStatus() {
+  const operation = pendingTermStatus.value, key = termOperationKey.value, scope = termStatusScope;
+  if (!operation || !key || !termCanRetry.value || pageScope.value.termId !== operation.term || !canUseWebTerms() || termBusy.value) return;
+  termBusy.value = true;
+  try {
+    const receipt = await sendWebTermStatus(operation, key);
+    if (!currentTermWorkspace(scope)) return;
+    successMessage.value = `已核对原编号。${receipt.term.name}已${termStatusName(receipt.term.status)}。`;
+    await bootstrap();
+  } catch (error) {
+    if (currentTermWorkspace(scope)) errorMessage.value = describeApiError(error, '未能核对原学期操作');
+  } finally { finishTermWork(scope); }
 }
 
 function invalidateTeacherAssignment() {
@@ -2612,16 +2863,11 @@ function loadAdminSummaries() {
 }
 watch(selectedSchoolId, () => {
   if (selectedSchoolId.value) auditScopeUnavailable.value = false;
-  termStatusScope += 1;
-  activationReadiness.value = null;
-  termActivationDialog.value = false;
-  activationForce.value = false;
   const activeTerm = selectedSchoolTerms.value.find((term) => term.status === "ACTIVE");
   const explicitTerm = activeExplicitScope.value?.termId;
   const preferredTerm = selectedSchoolTerms.value.find((term) => term.id === (explicitTerm ?? requestedTermId));
   selectedTermId.value = explicitTerm != null ? preferredTerm?.id ?? '' : preferredTerm?.id || activeTerm?.id || termOptions.value[0]?.value || '';
   requestedTermId = "";
-  cloneSourceTermId.value = activeTerm?.id || termOptions.value[0]?.value || "";
   recentCredentials.value = [];
   if (!interceptSection.value) loadAdminSummaries();
 });
@@ -2631,7 +2877,6 @@ watch(interceptSection, (blocked) => {
     loadRoster();
   }
 });
-watch(signedIn, active => { if (!active) { termStatusScope += 1; termStatusOperations.clear(); } });
 watch(organizationText, () => {
   organizationReport.value = null;
 });
@@ -2692,8 +2937,16 @@ function scopeMatchesSelection(scope) {
   return scope.schoolId === selectedSchoolId.value &&
     (scope.termId === null ? activeExplicitScope.value?.termId == null : scope.termId === selectedTermId.value);
 }
-onBeforeRouteUpdate(to => {
+let termsDiscardRoute = '';
+onBeforeRouteUpdate(async to => {
+  termsDiscardRoute = '';
   const target = readPageScope(to.query);
+  if (!target && tab.value === 'terms' && currentSectionHasUnsavedChanges.value &&
+      ADMIN_TABS.has(normalizeAdminSection(to.query.section)) && normalizeAdminSection(to.query.section) !== 'terms') {
+    const approved = await confirmDiscardCurrentSection();
+    if (approved) termsDiscardRoute = to.fullPath;
+    return approved;
+  }
   if (!target || !currentSectionHasUnsavedChanges.value) return;
   if (scopeMatchesSelection(target) && (target.section === tab.value || sharesNpepManager(target.section))) return;
   return confirmDiscardCurrentSection();
@@ -2721,20 +2974,28 @@ watch([() => route.query.section, () => route.query.school, () => route.query.te
   const value = normalizeAdminSection(section);
   if (isScopedAdminSection(value)) explicitPageScope.value = null;
   if (!ADMIN_TABS.has(value) || value === tab.value) return;
-  void navigateAdminTab(value).then((changed) => {
+  const preconfirmed = termsDiscardRoute === route.fullPath;
+  termsDiscardRoute = '';
+  void navigateAdminTab(value, preconfirmed).then((changed) => {
     if (!changed) void router.replace({query: {...route.query, section: tab.value}});
   });
 });
-watch(cloneSourceTermId, (termId) => {
-  const source = selectedSchoolTerms.value.find((term) => term.id === termId);
-  if (!source) return;
-  const nextSemester = source.semester === 1 ? 2 : 1;
-  const nextYear = source.semester === 1 ? source.academicYear : source.academicYear + 1;
-  cloneAcademicYear.value = nextYear;
-  cloneSemester.value = nextSemester;
-  cloneTermName.value = `${nextYear}-${nextYear + 1}学年第${nextSemester === 1 ? "一" : "二"}学期`;
-  termTransitionPreview.value = null;
-});
+watch([termOperationKey, () => tab.value === 'terms' ? selectedTermId.value : '',
+  () => tab.value === 'terms' ? selectedSchool.value?.role : null, interceptSection], ([key, term]) => {
+  termStatusScope++;
+  termBusy.value = termWriting.value = false;
+  termCanRetry.value = termObservedLegacy.value = false;
+  termOperation.value = restoreTermOperation(key);
+  activationReadiness.value = null;
+  termActivationDialog.value = activationForce.value = false;
+  activationRebindScreens.value = true;
+  cloneStartsAt.value = cloneEndsAt.value = '';
+  carryWorkspaceMembers.value = carryTeachingAssignments.value = carryLeaderships.value = true;
+  carryPendingInvitations.value = false;
+  // Selected term has already been checked against the explicitly requested school and term.
+  setCloneSource(term);
+  termDraftBaseline.value = termDraftSignature();
+}, {flush: 'pre'});
 watch([
   cloneTermName,
   cloneAcademicYear,

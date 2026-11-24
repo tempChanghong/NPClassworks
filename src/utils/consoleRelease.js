@@ -129,7 +129,7 @@ function fetchPublicDeployment(signal) {
   });
 }
 
-export const retireableAdminSections = ['audit', 'students', 'npep-seating', 'npep-study', 'organization', 'migration'];
+export const retireableAdminSections = ['audit', 'students', 'npep-seating', 'npep-study', 'organization', 'migration', 'terms'];
 
 function supportsRelease(release, minimumPatch) {
   const version = /^(\d+)\.(\d+)\.(\d+)$/.exec(release?.version);
@@ -150,24 +150,28 @@ export async function getAdminSectionPolicy(addresses, signal, readSetupStatus) 
     if (!declared || declared !== addresses.api) throw Error();
   }
   const auditNavigationPilot = declaration?.adminAuditNavigationPilot === true;
-  const needsSetupStatus = retired.includes('organization') || retired.includes('migration');
+  const needsSetupStatus = retired.some(section => ['organization', 'migration', 'terms'].includes(section));
   if (!retired.includes('npep-study') && !needsSetupStatus) return {retired, auditNavigationPilot};
   const release = await getConsoleRelease(signal);
   const studyRelease = retired.includes('npep-study') && supportsRelease(release, 7) ? release : null;
   let organizationRelease = null;
   let migrationRelease = null;
+  let termsRelease = null;
   if (needsSetupStatus && supportsRelease(release, 8) && readSetupStatus) {
     try {
       const status = await readSetupStatus({signal, timeout: 3500});
       if (status.state === 'COMPLETED') {
         if (retired.includes('organization') && status.supportsOrganizationRetirement === true) organizationRelease = release;
         if (retired.includes('migration') && status.supportsSchoolMigrationExport === true) migrationRelease = release;
+        if (retired.includes('terms') && status.supportsDesktopTermManagement === true) termsRelease = release;
       }
     } catch { /* Keep the compatibility entry if the target cannot confirm support. */ }
   }
   return {retired: retired.filter(section => (section !== 'npep-study' || studyRelease) &&
-    (section !== 'organization' || organizationRelease) && (section !== 'migration' || migrationRelease)), auditNavigationPilot,
-  ...(studyRelease && {studyRelease}), ...(organizationRelease && {organizationRelease}), ...(migrationRelease && {migrationRelease})};
+    (section !== 'organization' || organizationRelease) && (section !== 'migration' || migrationRelease) &&
+    (section !== 'terms' || termsRelease)), auditNavigationPilot,
+  ...(studyRelease && {studyRelease}), ...(organizationRelease && {organizationRelease}), ...(migrationRelease && {migrationRelease}),
+  ...(termsRelease && {termsRelease})};
 }
 
 export async function getSchoolManagementHandoffPolicy(addresses, signal) {
