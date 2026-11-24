@@ -1784,8 +1784,8 @@ const pageScopeIssue = computed(() => {
   if (adminMembershipsStatus.value !== 'loaded') return tab.value === 'migration' ? '正在核验源学校…' : '正在核验原学校和学期…';
   if (tab.value === 'migration' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未指明源学校。请选择需要迁出的学校。';
   if (tab.value === 'terms' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未指明学校。请选择需要办理学期的学校。';
-  if (tab.value === 'accounts' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未明确指定学校，请选择有权限的学校。';
   if (tab.value === 'overview' && activeExplicitScope.value?.schoolId === '') return '总览书签未明确指定学校，请先选择有权限的学校。';
+  if (tab.value === 'accounts' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未明确指定学校，请选择有权限的学校。';
   if (tab.value === 'accounts' && activeExplicitScope.value?.accountId === '') return '原账号编号无效，请核对书签。';
   if (['structure', 'teachers'].includes(tab.value) && activeExplicitScope.value?.schoolId === '') return '原学校未明确指定，请选择有权限的学校。';
   if (tab.value === 'screens' && activeExplicitScope.value?.schoolId === '') return '旧链接未明确指定原学校。请先选择有权限的学校。';
@@ -2002,14 +2002,14 @@ function isScopedAdminSection(section) {
 }
 
 function readPageScope({section, school, term, account, space, subject, teacher, screen, classId}) {
-  section = normalizeAdminSection(section);
   if (section === undefined && (school !== undefined || term !== undefined)) section = 'overview';
+  section = normalizeAdminSection(section);
   const id = value => value === undefined ? null : typeof value === 'string' ? value : '';
   const objectId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,191}$/.test(value) ? value : '';
   const targetedTeaching = space !== undefined || subject !== undefined || teacher !== undefined;
-  if (section === 'screens' && (school !== undefined || term !== undefined || screen !== undefined || classId !== undefined)) {
   if (section === 'overview' && (school !== undefined || term !== undefined))
     return {section, schoolId: id(school) ?? '', termId: id(term)};
+  if (section === 'screens' && (school !== undefined || term !== undefined || screen !== undefined || classId !== undefined)) {
     const screenTarget = screen === undefined && classId === undefined ? null : {
       binding: screen === undefined ? null : objectId(screen), classId: classId === undefined ? null : objectId(classId),
     };
