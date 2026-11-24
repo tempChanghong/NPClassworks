@@ -2048,7 +2048,7 @@ function downloadCredentials(filename, credentials) {
 
 async function loadRoster() {
   const read = ++rosterRead;
-  if (!selectedSchoolId.value || !selectedTermId.value) {
+  if (!signedIn.value || !selectedSchool.value || !selectedTermId.value) {
     roster.value = null;
     return;
   }
@@ -2448,8 +2448,8 @@ watch([
 watch(selectedTermId, () => {
   selectedWorkspaceCodes.value = [];
   assignmentReport.value = null;
-  loadRoster();
 });
+watch([selectedTermId, selectedSchoolId, () => selectedSchool.value?.role, selectedTeacherAuthMode], loadRoster);
 watch(tab, (value) => {
   if (value === "accounts") loadLocalAccounts();
   if (value === "screens") {
