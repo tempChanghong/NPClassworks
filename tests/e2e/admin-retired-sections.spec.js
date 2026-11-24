@@ -19,7 +19,7 @@ const noTerm = {id: 'school-empty', name: '无学期学校', code: 'EMPTY', term
 const record = {id: 'audit-exact', summary: '测试审计记录', actorType: 'ACCOUNT', action: 'ADMIN_CLASS_UPDATED',
   entityType: 'WORKSPACE', entityId: 'room-archive', success: true, createdAt: '2026-11-24T03:00:00Z', statusCode: 200};
 const adminPath = '/classworks-admin';
-const title = {audit: '审计记录', students: '学生名单', 'npep-seating': '自习座位表', 'npep-study': '自习监测', organization: '高级组织批量导入'};
+const title = {audit: '审计记录', students: '学生名单', 'npep-seating': '自习座位表', 'npep-study': '自习监测', organization: '高级组织批量导入', migration: '服务器迁移'};
 
 function deferred() {
   let release;
@@ -33,7 +33,7 @@ async function visit(page, section, school, term) {
 }
 
 async function openSections(browser, width, section, policy) {
-  const trace = {declarations: 0, admin: [], business: [], packages: [], logins: [], npep: [], setup: 0};
+  const trace = {declarations: 0, admin: [], business: [], packages: [], logins: [], npep: [], setup: 0, migration: []};
   let schools = policy.schools ?? [first, second, noTerm];
   const session = await openAdmin(browser, width, 'ADMIN', {}, section, async context => {
     const reply = (route, data) => route.fulfill({json: {data}});
@@ -51,6 +51,7 @@ async function openSections(browser, width, section, policy) {
         const version = policy.releaseVersion ?? release.version;
         return route.fulfill({json: {...release, version, fileName: `NPEduConsole-${version}-win-x64.zip`}});
       }
+      if (request.method() === 'GET') await policy.downloadWait?.wait;
       const body = policy.badZip ? Buffer.from(zip).fill(255, zip.length - 1) : zip;
       return route.fulfill({contentType: 'application/zip', headers: {'Content-Length': String(zip.length)},
         ...(request.method() === 'GET' && {body})});
@@ -84,6 +85,13 @@ async function openSections(browser, width, section, policy) {
       const url = new URL(route.request().url());
       const {pathname} = url;
       trace.admin.push([route.request().method(), pathname, url.search]);
+      if (pathname.includes('/migration/')) {
+        trace.migration.push([route.request().method(), pathname]);
+        if (policy.migrationRoute) return policy.migrationRoute(route, pathname);
+        const school = (pathname.includes('/school-b/') ? second : pathname.includes('/school-empty/') ? noTerm : first);
+        if (pathname.endsWith('/readiness')) return reply(route, {school, role: 'OWNER', hasActiveTerm: Boolean(school.terms.length), reauthMethod: 'PIN'});
+        return route.fulfill({status: 404, json: {message: 'not in this fixture'}});
+      }
       if (pathname.endsWith('/organization/template')) return reply(route, {grade: {code: 'G2', name: '高二'}, administrativeClasses: []});
       if (pathname.endsWith('/audit-logs')) {
         trace.business.push(pathname);
@@ -266,6 +274,201 @@ test('a legacy administrator who has no school can still use the original organi
     await expect(heading(page, 'organization')).toHaveCount(0);
   } finally { await context.close(); }
 });
+
+const migrationPolicy = () => ({releaseVersion: '0.1.8', setup: {state: 'COMPLETED', supportsSchoolMigrationExport: true,
+  supportsOrganizationRetirement: true}, declaration: {adminRetiredSections: ['migration']}});
+
+test('migration pilot waits without business requests and remembers the exact source through history, download and revocation', async ({browser}, testInfo) => {
+  const policy = {...migrationPolicy(), wait: deferred(), downloadWait: deferred()};
+  const {page, trace, context, setSchools} = await openSections(browser, 1440, 'migration', policy);
+  const downloads = [];
+  page.on('download', download => downloads.push(download.suggestedFilename()));
+  try {
+    await expect(guide(page)).toContainText('正在核对本站的学校管理配置');
+    expect(trace.migration).toEqual([]);
+    policy.wait.release();
+    await expect(heading(page, 'migration')).toBeVisible();
+    await expect(guide(page)).toContainText('原学校：甲校（编号 school）');
+    await expect(guide(page)).toContainText('迁移包按学校导出');
+    await expect(guide(page)).not.toContainText('当前春季');
+    await expect(page.locator('.admin-navigation').getByText('服务器迁移', {exact: true})).toHaveCount(0);
+    await expect(page.locator('.admin-navigation').getByLabel('学期', {exact: true})).toHaveCount(0);
+    await page.screenshot({path: testInfo.outputPath('migration-wide.png')});
+    const download = guide(page).getByRole('button', {name: '获取 Windows 管理端'});
+    await download.focus();
+    await expect(download).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect.poll(() => trace.packages.some(([method, path]) => method === 'GET' && path.endsWith('.zip'))).toBe(true);
+    await visit(page, 'migration', 'school-b');
+    await expect(guide(page)).toContainText('原学校：乙校');
+    policy.downloadWait.release();
+    await page.goBack();
+    await expect(guide(page)).toContainText('原学校：甲校');
+    await page.goForward();
+    await expect(guide(page)).toContainText('原学校：乙校');
+    await page.goBack();
+    await page.setViewportSize({width: 390, height: 980});
+    await page.locator('.admin-mobile-page-switcher .v-field').click();
+    await expect(page.getByRole('option', {name: /管理总览$/})).toBeVisible();
+    await expect(page.getByRole('option', {name: /服务器迁移$/})).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await page.screenshot({path: testInfo.outputPath('migration-narrow.png')});
+    setSchools([second]);
+    await page.getByRole('button', {name: '刷新', exact: true}).click();
+    await expect(guide(page)).toContainText('原学校不可访问');
+    await expect(guide(page)).not.toContainText('乙校');
+    await expect(download).toHaveCount(0);
+    await page.locator('.admin-navigation .v-select').first().locator('.v-field').click();
+    await page.getByRole('option', {name: /乙校/}).click();
+    await expect(guide(page)).toContainText('原学校：乙校');
+    expect(downloads).toEqual([]);
+    expect(trace.migration).toEqual([]);
+    await writeFile(testInfo.outputPath('requests.json'), JSON.stringify(trace, null, 2));
+  } finally { policy.wait.release(); policy.downloadWait.release(); await context.close(); }
+});
+
+test('migration compatibility keeps drafts on cancelled navigation, rejects the wrong readiness school and rolls back only its section', async ({browser}) => {
+  const policy = migrationPolicy();
+  policy.setup.supportsSchoolMigrationExport = false;
+  let wrongSchool = false, omitSchoolId = false;
+  policy.migrationRoute = (route, path) => {
+    const school = wrongSchool || path.includes('/school-b/') ? second : first;
+    return route.fulfill({json: {data: {school: omitSchoolId ? {name: school.name, code: school.code} : school,
+      role: 'OWNER', hasActiveTerm: true, reauthMethod: 'PIN'}}});
+  };
+  const {page, context, trace} = await openSections(browser, 1200, 'migration', policy);
+  try {
+    const phrase = page.getByLabel('迁移密码', {exact: true});
+    const pin = page.getByLabel('当前管理员 PIN', {exact: true});
+    await phrase.fill('fixture phrase kept only in page');
+    await pin.fill('012345');
+    const leaving = visit(page, 'migration', 'school-b');
+    await expect(page.getByText('放弃未保存的修改？', {exact: true})).toBeVisible();
+    await page.getByRole('button', {name: '取消', exact: true}).click();
+    await leaving;
+    await expect(phrase).toHaveValue('fixture phrase kept only in page');
+    await expect(pin).toHaveValue('012345');
+    expect(trace.migration).toEqual([['GET', '/api/v2/admin/schools/school/migration/readiness']]);
+    const confirmed = visit(page, 'migration', 'school-b');
+    await page.getByRole('button', {name: '放弃并离开', exact: true}).click();
+    await confirmed;
+    await expect(pin).toHaveValue('');
+    await expect(phrase).toHaveValue('');
+    wrongSchool = true;
+    await visit(page, 'migration', 'school');
+    await expect(page.getByText(/服务器返回的迁移准备情况与所选源学校不一致/)).toBeVisible();
+    await expect(phrase).toHaveCount(0);
+    wrongSchool = false;
+    omitSchoolId = true;
+    policy.setup.supportsSchoolMigrationExport = true;
+    policy.releaseVersion = '0.1.7';
+    await page.reload();
+    await expect(phrase).toBeVisible();
+    policy.releaseVersion = '0.1.8';
+    policy.declaration.adminRetiredSections = ['audit'];
+    await page.reload();
+    await expect(phrase).toBeVisible();
+    await visit(page, 'audit', 'school');
+    await expect(heading(page, 'audit')).toBeVisible();
+  } finally { await context.close(); }
+});
+
+for (const type of ['PIN', 'OAuth']) {
+  test(`migration ${type} preserves an explicit source and asks again for a term-only bookmark`, async ({browser}) => {
+    const policy = migrationPolicy();
+    policy.setup.supportsSchoolMigrationExport = false;
+    const {page, context, trace} = await openSections(browser, 1100, 'migration', policy);
+    const returns = [];
+    try {
+      await page.getByLabel('迁移密码', {exact: true}).waitFor();
+      if (type === 'OAuth') {
+        await context.route(`${api}/accounts/oauth/providers`, route => route.fulfill({json: {data: [{id: 'isolated', displayName: '隔离 OAuth'}]}}));
+        await context.route(url => url.origin === api && url.pathname === '/accounts/oauth/isolated', route => {
+          returns.push(new URL(route.request().url()).searchParams.get('redirect_uri'));
+          return route.fulfill({contentType: 'text/html', body: `<script>location.replace(${JSON.stringify(origin + '/__test/migration-oauth-return')})</script>`});
+        });
+        await context.route(`${origin}/__test/migration-oauth-return`, route => route.fulfill({contentType: 'text/html', body: `<script>
+          localStorage.setItem('classworks-v2-access-token','test-admin');
+          localStorage.setItem('classworks-v2-refresh-token','test-refresh');
+          location.replace('/classworks-admin');
+          </script>`}));
+      }
+      for (const scoped of [true, false]) {
+        await page.evaluate(() => {
+          localStorage.removeItem('classworks-v2-access-token');
+          localStorage.removeItem('classworks-v2-refresh-token');
+          localStorage.setItem('npclassworks-admin-context:v1', JSON.stringify({tab: 'audit', schoolId: 'school-b', termId: 'term-b'}));
+        });
+        trace.migration.length = 0;
+        await page.goto(`${origin}${adminPath}?section=migration&${scoped ? 'school=school&' : ''}term=old-term`);
+        if (type === 'PIN') {
+          if (!scoped) {
+            await page.locator('.v-select').filter({hasText: '学校'}).first().locator('.v-field').click();
+            await page.getByRole('option', {name: '甲校', exact: true}).click();
+          }
+          await page.getByRole('textbox', {name: /^管理员短账号/}).fill('isolated-admin');
+          await page.getByLabel(/^个人 PIN/).fill('012345');
+          await page.getByRole('button', {name: '登录', exact: true}).click();
+        } else await page.getByRole('button', {name: '使用 隔离 OAuth 登录', exact: true}).click();
+        if (scoped) {
+          await expect(page.getByLabel('迁移密码', {exact: true})).toBeVisible();
+          expect(trace.migration).toEqual([['GET', '/api/v2/admin/schools/school/migration/readiness']]);
+        } else {
+          await expect(page.getByText(/这条旧链接未指明源学校/)).toBeVisible();
+          expect(trace.migration).toEqual([]);
+          await page.locator('.admin-navigation .v-select').first().locator('.v-field').click();
+          await page.getByRole('option', {name: /乙校/}).click();
+          await expect(page.getByLabel('迁移密码', {exact: true})).toBeVisible();
+          expect(trace.migration).toEqual([['GET', '/api/v2/admin/schools/school-b/migration/readiness']]);
+        }
+      }
+      if (type === 'PIN') expect(trace.logins).toEqual(['FIRST', 'FIRST']);
+      else expect(returns).toEqual([origin + adminPath, origin + adminPath]);
+    } finally { await context.close(); }
+  });
+}
+
+for (const method of ['PIN', 'OAUTH']) {
+  test(`leaving legacy migration closes the pending ${method} attempt without saving a late package`, async ({browser}) => {
+    const policy = migrationPolicy();
+    policy.declaration.adminRetiredSections = [];
+    const blocked = deferred();
+    const challenge = 'a'.repeat(43);
+    policy.migrationRoute = async (route, path) => {
+      const reply = data => route.fulfill({json: {data}}).catch(() => {});
+      if (path.endsWith('/readiness')) return reply({school: path.includes('/school-b/') ? second : first,
+        role: 'OWNER', hasActiveTerm: true, reauthMethod: method});
+      if (path.endsWith('/reauth')) {
+        await blocked.wait;
+        return reply({reauthId: challenge, browserPath: `accounts/oauth/migration/${challenge}`, expiresIn: 60});
+      }
+      await blocked.wait;
+      return route.fulfill({contentType: 'application/vnd.npclassworks.transfer+json', body: '{}'}).catch(() => {});
+    };
+    const {page, context, trace} = await openSections(browser, 1100, 'migration', policy);
+    const downloads = [];
+    page.on('download', download => downloads.push(download.suggestedFilename()));
+    try {
+      await page.getByLabel('迁移密码', {exact: true}).fill('synthetic page-only phrase');
+      if (method === 'PIN') await page.getByLabel('当前管理员 PIN', {exact: true}).fill('012345');
+      await page.getByRole('checkbox', {name: /我明白该文件包含整校业务数据/}).check();
+      const popup = method === 'OAUTH' ? page.waitForEvent('popup') : null;
+      await page.getByRole('button', {name: '生成并下载迁移包'}).click();
+      const window = popup ? await popup : null;
+      await expect.poll(() => trace.migration.some(([verb]) => verb === 'POST')).toBe(true);
+      const change = visit(page, 'migration', 'school-b');
+      await page.getByRole('button', {name: '放弃并离开', exact: true}).click();
+      await change;
+      await expect(page.getByLabel('迁移密码', {exact: true})).toHaveValue('');
+      if (window) await expect.poll(() => window.isClosed()).toBe(true);
+      blocked.release();
+      expect(downloads).toEqual([]);
+      expect(trace.migration.filter(([verb]) => verb === 'POST').map(([, path]) => path)).toEqual([
+        `/api/v2/admin/schools/school/migration/${method === 'PIN' ? 'export' : 'reauth'}`]);
+      expect(await page.evaluate(() => JSON.stringify([Object.values(localStorage), Object.values(sessionStorage)]))).not.toContain('synthetic page-only phrase');
+    } finally { blocked.release(); await context.close(); }
+  });
+}
 
 test('a declaration error keeps the original scope and offers an explicit legacy choice', async ({browser}) => {
   const policy = {declaration: {apiBaseUrl: 'https://different.example', adminRetiredSections: ['audit']}};

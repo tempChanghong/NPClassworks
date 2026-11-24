@@ -87,6 +87,30 @@ test('study retirement requires a stable release with the mode picker and leaves
   assert.deepEqual((await getAdminSectionPolicy(addresses, signal)).retired, ['npep-seating']);
 });
 
+test('migration retirement requires the named source capability and a matching stable package', async t => {
+  const {signal} = new AbortController();
+  const addresses = setupAddresses('https://school.test', 'https://api.test/kv');
+  const declaration = {schemaVersion: 1, apiBaseUrl: 'https://api.test/kv', adminRetiredSections: ['organization', 'migration']};
+  const status = {state: 'COMPLETED', supportsOrganizationRetirement: true};
+  let version = '0.1.8', available = true, calls = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.startsWith('/.well-known/')) return globalThis.Response.json(declaration);
+    if (url.endsWith('/console-release.json')) return globalThis.Response.json({...record, version, fileName: `NPEduConsole-${version}-win-x64.zip`});
+    return available ? zip(null) : new globalThis.Response(null, {status: 404});
+  });
+  const read = () => getAdminSectionPolicy(addresses, signal, async () => { calls++; return status; });
+  assert.deepEqual((await read()).retired, ['organization']);
+  status.supportsSchoolMigrationExport = true;
+  assert.deepEqual((await read()).retired, ['organization', 'migration']);
+  assert.equal(calls, 2, 'both gates share a status read');
+  available = false;
+  assert.deepEqual((await read()).retired, []);
+  available = true;
+  version = '0.1.8-rc.1';
+  assert.deepEqual((await read()).retired, []);
+  assert.equal(calls, 2, 'a missing or old release does not need a status read');
+});
+
 test('the management handoff requires its own opt-in and verifies the actual API in either topology', async t => {
   const {signal} = new AbortController();
   const website = 'https://school.example.test';

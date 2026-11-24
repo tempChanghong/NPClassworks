@@ -14,6 +14,7 @@
         @update:model-value="$emit('update:schoolId', $event)"
       />
       <v-select
+        v-if="showTerm"
         :disabled="!schoolId"
         hide-details
         :items="termOptions"
@@ -67,6 +68,7 @@ defineProps({
   termId: {type: String, default: ""},
   schoolOptions: {type: Array, default: () => []},
   termOptions: {type: Array, default: () => []},
+  showTerm: {type: Boolean, default: true},
   groups: {type: Array, default: () => []},
   auditNavigationPilot: Boolean,
 });

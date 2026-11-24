@@ -1025,24 +1025,24 @@ export const classworksV2Api = {
   async auditLogs(schoolId, params = {}, signal) {
     return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/audit-logs`, {params, signal}));
   },
-  async schoolMigrationReadiness(schoolId) {
+  async schoolMigrationReadiness(schoolId, {signal} = {}) {
     return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/migration/readiness`, {
-      timeout: 120000,
+      signal, timeout: 120000,
     }));
   },
-  async beginSchoolMigrationReauthentication(schoolId, requestId) {
-    const started = unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/migration/reauth`, {requestId}));
+  async beginSchoolMigrationReauthentication(schoolId, requestId, {signal} = {}) {
+    const started = unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/migration/reauth`, {requestId}, {signal}));
     if (!/^[A-Za-z0-9_-]{43}$/.test(started?.reauthId) || started.browserPath !== `accounts/oauth/migration/${started.reauthId}`)
       throw new Error("服务器返回的迁移认证地址无效");
     return {...started, uri: new URL(started.browserPath, `${baseUrl()}/`).href};
   },
-  async schoolMigrationReauthenticationState(schoolId, reauthId) {
-    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/migration/reauth/${encodeURIComponent(reauthId)}`));
+  async schoolMigrationReauthenticationState(schoolId, reauthId, {signal} = {}) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/migration/reauth/${encodeURIComponent(reauthId)}`, {signal}));
   },
-  async exportSchoolMigration(schoolId, input) {
+  async exportSchoolMigration(schoolId, input, {signal} = {}) {
     try {
       const response = await client.post(`/api/v2/admin/schools/${schoolId}/migration/export`, input, {
-        responseType: "blob",
+        signal, responseType: "blob",
         timeout: 180000,
       });
       const disposition = response.headers["content-disposition"] || "";

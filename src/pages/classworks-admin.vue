@@ -247,6 +247,7 @@
         :audit-navigation-pilot="auditNavigationPilot"
         :school-options="schoolOptions"
         :term-options="termOptions"
+        :show-term="tab !== 'migration'"
       />
 
       <v-card class="admin-mobile-page-switcher mb-5 rounded-xl">
@@ -878,23 +879,28 @@
         </v-window-item>
 
         <v-window-item value="migration">
-          <template v-if="managerMemberships.length">
-            <v-card class="mb-5 rounded-xl">
-              <v-card-text class="pa-5">
-                <v-select
-                  v-model="guardedSchoolId"
-                  :items="schoolOptions"
-                  item-title="title"
-                  item-value="value"
-                  label="需要迁出的学校"
-                  variant="outlined"
-                />
-              </v-card-text>
-            </v-card>
+          <template v-if="tab === 'migration'">
             <SchoolMigrationPanel
-              v-if="selectedSchoolId"
-              :school-id="selectedSchoolId"
+              v-if="legacySectionReady"
+              :key="`${pageScope.schoolId}:${profile?.id}:${selectedSchool?.role}`"
+              :school-id="pageScope.schoolId"
+              @dirty="migrationDirty = $event"
+              @access-lost="bootstrap"
             />
+            <v-alert
+              v-else-if="pageScopeIssue"
+              type="warning"
+              variant="tonal"
+              role="status"
+            >
+              <div>{{ pageScopeIssue }}</div>
+              <div
+                v-if="pageScope.schoolId"
+                class="text-break"
+              >
+                原学校编号：{{ pageScope.schoolId }}
+              </div>
+            </v-alert>
           </template>
         </v-window-item>
 
@@ -1317,7 +1323,7 @@
           :school="pageScopeSchool"
           :term="pageScopeTerm"
           :original-term="Boolean(activeExplicitScope?.termId)"
-          :checked-release="tab === 'npep-study' ? sectionPolicy.studyRelease : tab === 'organization' ? sectionPolicy.organizationRelease : null"
+          :checked-release="tab === 'npep-study' ? sectionPolicy.studyRelease : tab === 'organization' ? sectionPolicy.organizationRelease : sectionPolicy.migrationRelease"
         />
       </section>
     </template>
@@ -1379,6 +1385,7 @@ const ADMIN_CONTEXT_KEY = "npclassworks-admin-context:v1";
 const ADMIN_AUDIT_RETURN_KEY = "npclassworks-admin-audit-return:v1";
 const ADMIN_TABS = new Set(["overview", "structure", "students", "organization", "teachers", "accounts", "screens", "npep-devices", "npep-study", "npep-seating", "migration", "audit", "terms"]);
 const studentRosterDirty = ref(false);
+const migrationDirty = ref(false);
 const continueWebAudit = ref(false);
 const auditScopeUnavailable = ref(false);
 
@@ -1625,7 +1632,8 @@ const pageScopeTerm = computed(() => {
 });
 const pageScopeIssue = computed(() => {
   if (adminMembershipsStatus.value === 'error') return '无法核验原学校权限，请重试刷新权限。';
-  if (adminMembershipsStatus.value !== 'loaded') return '正在核验原学校和学期…';
+  if (adminMembershipsStatus.value !== 'loaded') return tab.value === 'migration' ? '正在核验源学校…' : '正在核验原学校和学期…';
+  if (tab.value === 'migration' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未指明源学校。请选择需要迁出的学校。';
   if (!pageScopeSchool.value) return activeExplicitScope.value ? '原学校不可访问，或书签未明确指定原学校。' : '请选择有权限的学校。';
   if (pageScope.value.termId !== null && !pageScopeTerm.value) return '原学期不存在或不可访问，请核对书签中的学期。';
   if (tab.value === 'students' && !pageScopeTerm.value) return '请选择原学校中要办理名单的学期。';
@@ -1694,6 +1702,7 @@ const filteredRosterWorkspaces = computed(() => {
 });
 const currentSectionHasUnsavedChanges = computed(() => {
   if (tab.value === "students") return studentRosterDirty.value;
+  if (tab.value === "migration") return migrationDirty.value;
   if (tab.value.startsWith("npep-") && npepDirty.value) return true;
   // Quick settings are shared by the screen and teacher panels, and stay editable during saving.
   if (homeworkSettingsSnapshot.value && homeworkSettingsValue() !== homeworkSettingsSnapshot.value) return true;
@@ -1715,7 +1724,9 @@ const currentSectionHasUnsavedChanges = computed(() => {
 async function confirmDiscardCurrentSection() {
   return !currentSectionHasUnsavedChanges.value || await confirmAction({
     title: "放弃未保存的修改？",
-    message: "当前页面有尚未保存的内容。离开后，这些修改不会保留。",
+    message: tab.value === 'migration'
+      ? '离开会清除此页输入的口令和 PIN。正在进行的验证或下载将关闭，源服务器可能已生成迁移包。'
+      : '当前页面有尚未保存的内容。离开后，这些修改不会保留。',
     confirmText: "放弃并离开",
     color: "warning",
   });
@@ -1803,6 +1814,10 @@ function isScopedAdminSection(section) {
 
 function readPageScope({section, school, term}) {
   section = normalizeAdminSection(section);
+  if (section === 'migration' && (school !== undefined || term !== undefined)) {
+    // A term-only bookmark carries intent but does not identify a source school.
+    return {section, schoolId: typeof school === 'string' ? school : '', termId: null};
+  }
   if (!isScopedAdminSection(section) || school === undefined && term === undefined) return null;
   // An explicitly empty or repeated value is ambiguous and must not select another target.
   const id = value => value === undefined ? null : typeof value === 'string' ? value : '';
@@ -2661,7 +2676,8 @@ watch([tab, selectedSchoolId, selectedTermId], ([section, schoolId, termId]) => 
   }
   if (activeExplicitScope.value) return;
   const nextQuery = {...route.query, section, school: schoolId};
-  if (termId) nextQuery.term = termId;
+  const urlTermId = section === 'migration' ? '' : termId;
+  if (urlTermId) nextQuery.term = urlTermId;
   else delete nextQuery.term;
   if (section !== "screens" || route.query.school !== schoolId || route.query.term !== termId) {
     delete nextQuery.screen;
@@ -2669,7 +2685,7 @@ watch([tab, selectedSchoolId, selectedTermId], ([section, schoolId, termId]) => 
   }
   const unchanged = String(route.query.section || "") === section &&
     String(route.query.school || "") === schoolId &&
-    String(route.query.term || "") === termId;
+    String(route.query.term || "") === urlTermId;
   if (!unchanged) void router.replace({query: nextQuery});
 });
 function scopeMatchesSelection(scope) {

@@ -37,7 +37,12 @@
       </v-alert>
 
       <template v-if="readiness">
-        <v-alert v-if="readiness.hasActiveTerm === false" class="mb-4" type="warning" variant="tonal">
+        <v-alert
+          v-if="readiness.hasActiveTerm === false"
+          class="mb-4"
+          type="warning"
+          variant="tonal"
+        >
           整校迁出需有一个启用学期。请先在学期管理核对。
         </v-alert>
         <div class="migration-summary mb-5">
@@ -66,73 +71,84 @@
           </template>
         </v-alert>
 
-        <div class="text-subtitle-1 font-weight-bold mb-3">
-          1. 设置迁移包密码
-        </div>
-        <v-row>
-          <v-col
-            cols="12"
-            md="7"
-          >
-            <v-text-field
-              v-model="passphrase"
-              :append-inner-icon="showPassphrase ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
-              hint="至少 12 个字符；新服务器导入时必须使用"
-              label="迁移密码"
-              persistent-hint
-              :type="showPassphrase ? 'text' : 'password'"
-              variant="outlined"
-              @click:append-inner="showPassphrase = !showPassphrase"
-            />
-          </v-col>
-          <v-col
-            class="d-flex align-start ga-2"
-            cols="12"
-            md="5"
-          >
-            <v-btn
-              prepend-icon="mdi-auto-fix"
-              variant="tonal"
-              @click="generatePassphrase"
+        <v-alert
+          v-if="readiness.role !== 'OWNER'"
+          class="mb-4"
+          type="info"
+          variant="tonal"
+        >
+          你可以核对迁出准备情况，请由本校所有者导出迁移包。
+        </v-alert>
+        <div v-if="hasExportControls">
+          <div class="text-subtitle-1 font-weight-bold mb-3">
+            1. 设置迁移包密码
+          </div>
+          <v-row>
+            <v-col
+              cols="12"
+              md="7"
             >
-              生成强密码
-            </v-btn>
-            <v-btn
-              :disabled="!passphrase"
-              icon="mdi-content-copy"
-              title="复制迁移密码"
-              variant="text"
-              @click="copyPassphrase"
-            />
-          </v-col>
-        </v-row>
+              <v-text-field
+                v-model="passphrase"
+                :append-inner-icon="showPassphrase ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"
+                hint="至少 12 个字符；新服务器导入时必须使用"
+                label="迁移密码"
+                persistent-hint
+                :type="showPassphrase ? 'text' : 'password'"
+                variant="outlined"
+                @click:append-inner="showPassphrase = !showPassphrase"
+              />
+            </v-col>
+            <v-col
+              class="d-flex align-start ga-2"
+              cols="12"
+              md="5"
+            >
+              <v-btn
+                prepend-icon="mdi-auto-fix"
+                variant="tonal"
+                @click="generatePassphrase"
+              >
+                生成强密码
+              </v-btn>
+              <v-btn
+                :disabled="!passphrase"
+                icon="mdi-content-copy"
+                title="复制迁移密码"
+                variant="text"
+                @click="copyPassphrase"
+              />
+            </v-col>
+          </v-row>
 
-        <div class="text-subtitle-1 font-weight-bold mt-3 mb-3">
-          2. 验证管理员身份
+          <div class="text-subtitle-1 font-weight-bold mt-3 mb-3">
+            2. 验证管理员身份
+          </div>
+          <v-text-field
+            v-if="readiness.reauthMethod === 'PIN'"
+            v-model="currentPin"
+            autocomplete="current-password"
+            label="当前管理员 PIN"
+            type="password"
+            variant="outlined"
+          />
+          <p v-else-if="readiness.reauthMethod === 'OAUTH'">
+            导出时会打开新的浏览器窗口，必须用同一身份提供方重新验证本校所有者。
+          </p>
+          <p v-else>
+            此提供方暂无法核实本次重新认证。普通登录仍可用，请联系运维或由本校有效的本地所有者办理。
+          </p>
+
+          <v-checkbox
+            v-model="acknowledged"
+            color="warning"
+            label="我明白该文件包含整校业务数据，目标必须是空白实例，并会妥善保管迁移文件和密码"
+          />
         </div>
-        <v-text-field
-          v-if="readiness.reauthMethod === 'PIN'"
-          v-model="currentPin"
-          autocomplete="current-password"
-          label="当前管理员 PIN"
-          type="password"
-          variant="outlined"
-        />
-        <p v-else-if="readiness.reauthMethod === 'OAUTH'">
-          导出时会打开新的浏览器窗口，必须用同一身份提供方重新验证本校所有者。
-        </p>
-        <p v-else>
-          此提供方暂无法核实本次重新认证。普通登录仍可用，请联系运维或由本校有效的本地所有者办理。
-        </p>
-
-        <v-checkbox
-          v-model="acknowledged"
-          color="warning"
-          label="我明白该文件包含整校业务数据，目标必须是空白实例，并会妥善保管迁移文件和密码"
-        />
 
         <div class="d-flex flex-wrap ga-3">
           <v-btn
+            v-if="hasExportControls"
             color="primary"
             :disabled="!canExport"
             :loading="exporting"
@@ -144,6 +160,7 @@
           </v-btn>
           <v-btn
             :loading="loading"
+            :disabled="exporting"
             prepend-icon="mdi-refresh"
             variant="text"
             @click="loadReadiness"
@@ -154,9 +171,16 @@
       </template>
 
       <v-skeleton-loader
-        v-else
+        v-else-if="loading"
         type="article, actions"
       />
+      <v-btn
+        v-else
+        variant="text"
+        @click="loadReadiness"
+      >
+        重新统计
+      </v-btn>
     </v-card-text>
   </v-card>
 </template>
@@ -166,6 +190,7 @@ import {computed, onBeforeUnmount, onMounted, ref, watch} from "vue";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client";
 
 const props = defineProps({schoolId: {type: String, required: true}});
+const emit = defineEmits(['dirty', 'access-lost']);
 const readiness = ref(null);
 const loading = ref(false);
 const exporting = ref(false);
@@ -175,9 +200,9 @@ const passphrase = ref("");
 const showPassphrase = ref(false);
 const currentPin = ref("");
 const acknowledged = ref(false);
-let generation = 0;
-let disposed = false;
-const isCurrent = (scope, schoolId) => !disposed && generation === scope && props.schoolId === schoolId;
+const lifetime = new window.AbortController();
+const {signal} = lifetime;
+let popup = null;
 
 const countItems = computed(() => {
   const counts = readiness.value?.counts || {};
@@ -194,12 +219,32 @@ const countItems = computed(() => {
     ] : []),
   ];
 });
-const canExport = computed(() => readiness.value?.role === "OWNER" && readiness.value.hasActiveTerm !== false &&
+const hasExportControls = computed(() => readiness.value?.role === 'OWNER' && readiness.value.hasActiveTerm !== false);
+const canExport = computed(() => hasExportControls.value && !loading.value &&
   acknowledged.value && passphrase.value.length >= 12 && (
   readiness.value?.reauthMethod === "PIN"
     ? Boolean(currentPin.value)
     : readiness.value?.reauthMethod === "OAUTH"
 ));
+watch(() => Boolean(passphrase.value || currentPin.value || acknowledged.value || exporting.value),
+  dirty => emit('dirty', dirty), {flush: 'sync'});
+
+function clearExportInput() {
+  passphrase.value = '';
+  currentPin.value = '';
+  acknowledged.value = false;
+  showPassphrase.value = false;
+}
+
+function showFailure(error, fallback) {
+  if (signal.aborted) return;
+  errorMessage.value = describeApiError(error, fallback);
+  if (error.response?.status === 403) {
+    readiness.value = null;
+    clearExportInput();
+    emit('access-lost');
+  }
+}
 
 function generatePassphrase() {
   const bytes = new Uint8Array(24);
@@ -211,55 +256,56 @@ async function copyPassphrase() {
   await navigator.clipboard.writeText(passphrase.value);
 }
 async function loadReadiness() {
-  if (!props.schoolId) return;
-  const scope = generation, school = props.schoolId;
+  if (loading.value || exporting.value || signal.aborted) return;
   loading.value = true;
   errorMessage.value = "";
   try {
-    const current = await classworksV2Api.schoolMigrationReadiness(school);
-    if (isCurrent(scope, school)) readiness.value = current;
+    const current = await classworksV2Api.schoolMigrationReadiness(props.schoolId, {signal});
+    if (signal.aborted) return;
+    if (!current?.school || (current.school.id != null && current.school.id !== props.schoolId))
+      throw new Error('服务器返回的迁移准备情况与所选源学校不一致，请重新核对。');
+    readiness.value = current;
+    if (!hasExportControls.value || !['PIN', 'OAUTH'].includes(current.reauthMethod)) clearExportInput();
   } catch (error) {
-    if (!isCurrent(scope, school)) return;
-    readiness.value = null;
-    errorMessage.value = describeApiError(error, "无法读取迁移数据统计");
+    if (!signal.aborted) readiness.value = null;
+    showFailure(error, error.response ? '无法读取迁移数据统计' : error.message || '无法读取迁移数据统计');
   } finally {
-    if (isCurrent(scope, school)) loading.value = false;
+    if (!signal.aborted) loading.value = false;
   }
 }
 async function exportPackage() {
   if (!canExport.value || exporting.value) return;
-  const scope = generation, school = props.schoolId, useBrowser = readiness.value.reauthMethod === "OAUTH";
-  const browser = useBrowser ? window.open("about:blank", "_blank") : null;
-  if (browser) browser.opener = null;
-  if (useBrowser && !browser) { errorMessage.value = "请允许打开认证窗口后重试。"; return; }
+  const school = props.schoolId, useBrowser = readiness.value.reauthMethod === 'OAUTH';
+  popup = useBrowser ? window.open('about:blank', '_blank') : null;
+  if (popup) popup.opener = null;
+  if (useBrowser && !popup) { errorMessage.value = '请允许打开认证窗口后重试。'; return; }
   exporting.value = true;
   errorMessage.value = "";
   downloaded.value = false;
-  const requestId = crypto.randomUUID(), password = passphrase.value, pin = currentPin.value;
-  passphrase.value = "";
-  currentPin.value = "";
-  showPassphrase.value = false;
+  const requestId = window.crypto.randomUUID(), password = passphrase.value, pin = currentPin.value;
+  clearExportInput();
   try {
     let reauthId;
     if (useBrowser) {
-      const started = await classworksV2Api.beginSchoolMigrationReauthentication(school, requestId);
-      if (!isCurrent(scope, school)) return;
-      browser.location.replace(started.uri);
+      const started = await classworksV2Api.beginSchoolMigrationReauthentication(school, requestId, {signal});
+      if (signal.aborted) return;
+      popup.location.replace(started.uri);
       const until = Date.now() + started.expiresIn * 1000;
-      while (isCurrent(scope, school) && Date.now() < until) {
-        const status = await classworksV2Api.schoolMigrationReauthenticationState(school, started.reauthId);
+      while (!signal.aborted && Date.now() < until) {
+        const status = await classworksV2Api.schoolMigrationReauthenticationState(school, started.reauthId, {signal});
         if (status.state === "VERIFIED") { reauthId = started.reauthId; break; }
+        if (popup.closed) break;
         if (!["PENDING", "AUTHENTICATING", "VERIFYING"].includes(status.state)) break;
         await new Promise(resolve => setTimeout(resolve, 1800));
       }
-      if (!isCurrent(scope, school)) return;
+      if (signal.aborted) return;
       if (!reauthId) throw new Error("尚未核实同一所有者的本次重新认证，请重试。");
     }
     const result = await classworksV2Api.exportSchoolMigration(school, {
       passphrase: password,
       ...(useBrowser ? {requestId, reauthId} : {currentPin: pin}),
-    });
-    if (!isCurrent(scope, school)) return;
+    }, {signal});
+    if (signal.aborted) return;
     const url = URL.createObjectURL(result.blob);
     const link = document.createElement("a");
     link.href = url;
@@ -268,26 +314,21 @@ async function exportPackage() {
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     downloaded.value = true;
   } catch (error) {
-    if (isCurrent(scope, school)) errorMessage.value = describeApiError(error, error.message || "迁移包生成失败");
+    showFailure(error, error.message || '迁移包生成失败');
   } finally {
-    browser?.close();
-    if (isCurrent(scope, school)) exporting.value = false;
+    popup?.close();
+    popup = null;
+    if (!signal.aborted) exporting.value = false;
   }
 }
 
-watch(() => props.schoolId, () => {
-  generation++;
-  readiness.value = null;
-  downloaded.value = false;
-  acknowledged.value = false;
-  currentPin.value = "";
-  passphrase.value = "";
-  showPassphrase.value = false;
-  exporting.value = false;
-  void loadReadiness();
-});
 onMounted(loadReadiness);
-onBeforeUnmount(() => { disposed = true; });
+onBeforeUnmount(() => {
+  lifetime.abort();
+  popup?.close();
+  clearExportInput();
+  emit('dirty', false);
+});
 </script>
 
 <style scoped>

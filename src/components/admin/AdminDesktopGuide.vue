@@ -89,6 +89,8 @@ const guides = {
   'npep-study': {title: '自习监测', instructions: '在 Windows 上打开 NPEduConsole（0.1.7 或更新），登录并选择原学校。从「班级与教务 → 学校自习」办理策略、场次和照片，或从班级详情的「本班自习」查询近期报告。'},
   organization: {title: '高级组织批量导入', emptyTerm: '请在 Console 明确选择目标学期，或新建空白草稿。',
     instructions: '使用 NPEduConsole 0.1.8 或更新版本。到「班级与教务 → 开学组织导入」办理。归档学期请从「学期管理 → 选中原学期 → 批量更正」进入。首次建校仍可使用本站首次配置。'},
+  migration: {title: '服务器迁移', emptyTerm: '迁移包按学校导出，包含该校各学期的数据。',
+    instructions: '在源服务器用 NPEduConsole 0.1.8 或更新版本登录并选择原学校，再从左栏打开「学校迁移」。管理员可查看准备情况，由本校所有者验证身份并导出加密包。在空白目标服务器，从 Console 登录页打开「首次配置学校服务器 → 从迁移包恢复」，也可在目标网页的「/setup → 从旧服务器迁入整校数据」办理。'},
 };
 const guide = computed(() => guides[props.retiredSection]);
 const release = ref(null);
