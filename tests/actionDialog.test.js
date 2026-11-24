@@ -24,6 +24,12 @@ test("promptAction returns entered text and resets prior options", async () => {
   actionDialogState.value = "5678";
   settleActionDialog(true);
   assert.equal(await pending, "5678");
+  assert.equal(actionDialogState.value, "");
+
+  const secret = promptAction({title: "重置 PIN", value: "5678", secret: true});
+  settleActionDialog(false);
+  assert.equal(await secret, null);
+  assert.equal(actionDialogState.value, "");
 
   const cancelled = confirmAction({title: "继续？"});
   assert.equal(actionDialogState.mode, "confirm");

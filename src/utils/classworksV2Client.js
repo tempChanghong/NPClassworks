@@ -14,6 +14,7 @@ const OAUTH_SCREEN_CONTEXT_KEY = "classworks-v2-oauth-screen-context";
 const OAUTH_VERIFIER_KEY = "classworks-v2-oauth-verifier";
 const SCREEN_TOKEN_KEY = "classworks-v2-screen-token";
 const SETUP_TOKEN_KEY = "classworks-v2-setup-token";
+const accountSessionListeners = new Set();
 
 const client = axios.create({
   timeout: 15000,
@@ -61,6 +62,32 @@ export function getAccountTokens() {
   return rawAccountTokens();
 }
 
+// Refreshing an access token leaves the refresh token (and the operator) unchanged.
+export function watchAccountSessionChange(callback) {
+  const identity = () => {
+    const {refreshToken, accessToken} = rawAccountTokens();
+    return refreshToken || accessToken;
+  };
+  let previous = identity();
+  function changed(external) {
+    const next = identity();
+    if (next === previous) return;
+    const wasSignedIn = Boolean(previous);
+    previous = next;
+    callback({wasSignedIn, external});
+  }
+  function onStorage(event) {
+    if (event.storageArea === window.localStorage &&
+      (event.key === null || event.key === ACCESS_TOKEN_KEY || event.key === REFRESH_TOKEN_KEY)) changed(true);
+  }
+  accountSessionListeners.add(changed);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    accountSessionListeners.delete(changed);
+  };
+}
+
 function assertScreenAccountContext(context = screenAccountContext()) {
   if (!screenAccountAccessAllowed() || context !== screenAccountContext()) {
     throw new axios.CanceledError("大屏临时退出已结束，请重新验证 PIN 后登录");
@@ -84,6 +111,7 @@ export function saveAccountTokens({accessToken, refreshToken}) {
   if (refreshToken) accountSessionVersion += 1;
   if (accessToken) localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
   if (refreshToken) localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  for (const changed of accountSessionListeners) changed(false);
   refreshSocketCredentials();
 }
 
@@ -91,6 +119,7 @@ export function clearAccountTokens() {
   accountSessionVersion += 1;
   localStorage.removeItem(ACCESS_TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
+  for (const changed of accountSessionListeners) changed(false);
   refreshSocketCredentials();
 }
 

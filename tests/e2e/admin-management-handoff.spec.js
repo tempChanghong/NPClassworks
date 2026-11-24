@@ -173,6 +173,12 @@ for (const [name, policy, message, probes] of fallbacks) test(`school management
     await page.getByRole('link', {name: '继续使用网页版', exact: true}).click();
     await expect(page).toHaveURL(origin + '/classworks-admin');
     expect(trace.releases).toHaveLength(probes);
+    if (name === 'missing ZIP') {
+      await page.goto(origin + '/school-management');
+      await chooseSchool(page, beta, true);
+      await page.getByRole('link', {name: '继续使用网页版', exact: true}).click();
+      await expect(page).toHaveURL(origin + '/classworks-admin?school=' + beta.id);
+    }
   } finally { await context.close(); }
 });
 

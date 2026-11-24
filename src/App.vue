@@ -15,6 +15,7 @@
     <!-- 正常路由 -->
     <router-view v-slot="{ Component, route }">
       <transition
+        :key="isSchoolManagementPath(route.path) ? managementSessionRevision : 0"
         mode="out-in"
         name="md3"
       >
@@ -46,6 +47,8 @@ import {useClassworksV2Store} from "@/stores/classworksV2";
 import {installScreenSessionLifecycle} from "@/utils/screenSessionLifecycle";
 import {screenExitState} from "@/utils/screenTemporaryExit";
 import {isSchoolManagementPath} from "@/utils/schoolManagementEntry.js";
+import {watchAccountSessionChange} from "@/utils/classworksV2Client";
+import {settleActionDialog} from "@/utils/actionDialog";
 import {findBackgroundPreset, loadPresetBackground, pruneBackgroundCache} from "@/utils/backgroundPresets";
 
 const currentRoute = useRoute();
@@ -54,6 +57,8 @@ const store = useClassworksV2Store();
 const hideLockedManagement = computed(() => isSchoolManagementPath(currentRoute.path)
   && screenExitState.value.bound && !screenExitState.value.unlocked);
 let stopScreenLifecycle;
+const managementSessionRevision = ref(0);
+let stopWatchingAccount;
 
 const theme = useTheme();
 
@@ -158,6 +163,13 @@ const onAppInstalled = () => {
 
 onMounted(() => {
   stopScreenLifecycle = installScreenSessionLifecycle({router, store});
+  stopWatchingAccount = watchAccountSessionChange(({wasSignedIn, external}) => {
+    // The local sign-in form completes its own bootstrap. Other session boundaries
+    // discard the old operator's entire management view, keeping the original URL.
+    if ((!external && !wasSignedIn) || !isSchoolManagementPath(currentRoute.path)) return;
+    settleActionDialog(false);
+    managementSessionRevision.value++;
+  });
   // 应用保存的主题设置
   const savedTheme = getSetting("theme.mode");
   theme.global.name.value = savedTheme;
@@ -180,6 +192,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   stopScreenLifecycle?.();
+  stopWatchingAccount?.();
   if (unwatchSettings) unwatchSettings();
   window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
   window.removeEventListener('appinstalled', onAppInstalled);

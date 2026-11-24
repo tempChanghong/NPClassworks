@@ -27,11 +27,11 @@
         </v-alert>
         <template v-if="!checking && schools.length">
           <v-alert
-            v-if="requestedSchool && !selectedSchool"
+            v-if="requestedSchool !== undefined && !selectedSchool"
             type="info"
             variant="tonal"
           >
-            原学校不可访问。请选择你可以管理的学校。
+            {{ requestedSchool ? '原学校不可访问。请选择你可以管理的学校。' : '无法确定链接中的原学校。请选择学校。' }}
           </v-alert>
           <p v-if="release && !problem">
             在 Windows 打开 NPEduConsole 并填写服务器地址。用短账号和 PIN 登录时填写下方学校代码。若使用浏览器登录，认证后选择同一所学校。
@@ -139,7 +139,11 @@ const accountKey = () => {
   return tokens.refreshToken || tokens.accessToken;
 };
 const openingAccount = accountKey();
-const requestedSchool = computed(() => typeof route.query.school === 'string' ? route.query.school : '');
+// An empty or repeated school parameter retains the bookmark's unresolved scope.
+const requestedSchool = computed(() => {
+  const school = route.query.school;
+  return school === undefined || typeof school === 'string' ? school : '';
+});
 const sectionPolicy = ref(null);
 const pendingActor = ref(null);
 const addressRows = addresses?.separate ? [
@@ -156,21 +160,15 @@ const webLabel = computed(() => portalRetired.value && !openingAccount ? '管理
   pendingTerm.value ? '核对原网页学期操作' :
     sectionPolicy.value?.retired.length ? '查看网页版可办栏目' : '继续使用网页版');
 const webTarget = computed(() => {
-  const hasScope = requestedSchool.value || release.value;
-  const school = hasScope ? selectedSchool.value?.id || requestedSchool.value : '';
+  const school = selectedSchool.value?.id ?? requestedSchool.value;
   const section = pendingTerm.value ? 'terms' : sectionPolicy.value?.retired.length ? adminEntrySection : undefined;
-  return {path: legacySchoolManagementPath, query: {section, ...(school && {school}),
+  return {path: legacySchoolManagementPath, query: {section, school,
     ...(pendingTerm.value && {term: pendingTerm.value.term})}};
 });
 
 function isCurrent(attempt) {
   return attempt === lifetime && !attempt.signal.aborted &&
     screenAccountAccessAllowed() && accountKey() === openingAccount;
-}
-
-function leaveIfAccountChanged() {
-  if (!lifetime.signal.aborted && screenAccountAccessAllowed() && accountKey() !== openingAccount)
-    void router.replace(legacySchoolManagementPath);
 }
 
 async function readGuide() {
@@ -227,7 +225,7 @@ async function readGuide() {
       return;
     }
     schools.value = [...rows.values()];
-    selectedSchoolId.value = schoolId
+    selectedSchoolId.value = schoolId !== undefined
       ? rows.has(schoolId) ? schoolId : ''
       : schools.value.length === 1 ? schools.value[0].id : '';
     if (!availableRelease) {
@@ -250,10 +248,7 @@ async function readGuide() {
   } catch {
     if (isCurrent(attempt)) problem.value = '暂时无法核对学校和 KV 状态。请继续使用网页版。';
   } finally {
-    if (!signal.aborted) {
-      checking.value = false;
-      leaveIfAccountChanged();
-    }
+    if (isCurrent(attempt)) checking.value = false;
   }
 }
 
@@ -287,13 +282,11 @@ watch(selectedSchoolId, () => {
   notice.value = '';
 }, {flush: 'sync'});
 onMounted(() => {
-  window.addEventListener('storage', leaveIfAccountChanged);
   void readGuide();
 });
 onBeforeUnmount(() => {
   lifetime.abort();
   downloadAttempt?.abort();
-  window.removeEventListener('storage', leaveIfAccountChanged);
 });
 </script>
 
