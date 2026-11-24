@@ -5,7 +5,7 @@
     variant="tonal"
   >
     <h2 class="text-h6 font-weight-medium">
-      {{ retiredSection ? `网页版已停止办理${retiredSection === 'audit' ? '审计记录' : '学生名单'}` : '在 NPEduConsole 查看审计记录' }}
+      {{ retiredSection ? `网页版已停止办理${guide.title}` : '在 NPEduConsole 查看审计记录' }}
     </h2>
     <template v-if="retiredSection">
       <p class="mt-1 text-break">
@@ -15,9 +15,13 @@
         {{ term ? `${originalTerm ? '原学期' : '所选学期'}：${term.name}（编号 ${term.id}）` : '按学校查询审计，不需要选择学期。' }}
       </p>
       <p class="mt-2">
-        {{ retiredSection === 'audit'
-          ? '在 Windows 上打开 NPEduConsole，登录并选择原学校，再从左栏进入「审计记录」。'
-          : '在 Windows 上打开 NPEduConsole，登录并选择原学校，进入「班级与教务 → 学期管理」，选中原学期后打开「班级与名单」。' }}
+        {{ guide.instructions }}
+      </p>
+      <p
+        v-if="retiredSection.startsWith('npep-') && term?.status !== 'ACTIVE'"
+        class="mt-1 text-body-2"
+      >
+        原学期未启用。学校自习仅办理启用学期，请先向学校核对原学期。
       </p>
     </template>
     <p
@@ -67,7 +71,7 @@
 </template>
 
 <script setup>
-import {onMounted, onUnmounted, ref} from 'vue';
+import {computed, onMounted, onUnmounted, ref} from 'vue';
 import {getConsoleRelease, saveConsoleRelease} from '@/utils/consoleRelease.js';
 
 defineEmits(['continue-web']);
@@ -76,7 +80,15 @@ const props = defineProps({
   school: {type: Object, default: null},
   term: {type: Object, default: null},
   originalTerm: Boolean,
+  checkedRelease: {type: Object, default: null},
 });
+const guides = {
+  audit: {title: '审计记录', instructions: '在 Windows 上打开 NPEduConsole，登录并选择原学校，再从左栏进入「审计记录」。'},
+  students: {title: '学生名单', instructions: '在 Windows 上打开 NPEduConsole，登录并选择原学校，进入「班级与教务 → 学期管理」，选中原学期后打开「班级与名单」。'},
+  'npep-seating': {title: '自习座位表', instructions: '在 Windows 上打开 NPEduConsole，登录并选择原学校，进入「班级与教务 → 学校自习」，选中行政班后打开「座位图与逐屏状态」。'},
+  'npep-study': {title: '自习监测', instructions: '在 Windows 上打开 NPEduConsole（0.1.7 或更新），登录并选择原学校。从「班级与教务 → 学校自习」办理策略、场次和照片，或从班级详情的「本班自习」查询近期报告。'},
+};
+const guide = computed(() => guides[props.retiredSection]);
 const release = ref(null);
 const downloadChecked = ref(false);
 const busy = ref(false);
@@ -84,7 +96,7 @@ const notice = ref('');
 const lifetime = new window.AbortController();
 
 onMounted(async () => {
-  const found = window.crypto?.subtle ? await getConsoleRelease(lifetime.signal) : null;
+  const found = window.crypto?.subtle ? props.checkedRelease ?? await getConsoleRelease(lifetime.signal) : null;
   if (lifetime.signal.aborted) return;
   release.value = found;
   downloadChecked.value = true;

@@ -129,7 +129,15 @@ function fetchPublicDeployment(signal) {
   });
 }
 
-export const retireableAdminSections = ['audit', 'students'];
+export const retireableAdminSections = ['audit', 'students', 'npep-seating', 'npep-study'];
+
+function supportsStudyReportMode(release) {
+  // Only stable versions at or above the first Windows release with the report mode selector.
+  const version = /^(\d+)\.(\d+)\.(\d+)$/.exec(release?.version);
+  if (!version) return false;
+  const [, major, minor, patch] = version.map(Number);
+  return major > 0 || minor > 1 || minor === 1 && patch >= 7;
+}
 
 export async function getAdminSectionPolicy(addresses, signal) {
   const declaration = await fetchPublicDeployment(signal);
@@ -142,7 +150,12 @@ export async function getAdminSectionPolicy(addresses, signal) {
       ? setupAddresses(addresses.website, api ?? addresses.website)?.api : null;
     if (!declared || declared !== addresses.api) throw Error();
   }
-  return {retired, auditNavigationPilot: declaration?.adminAuditNavigationPilot === true};
+  const auditNavigationPilot = declaration?.adminAuditNavigationPilot === true;
+  if (!retired.includes('npep-study')) return {retired, auditNavigationPilot};
+  const studyRelease = await getConsoleRelease(signal);
+  return supportsStudyReportMode(studyRelease)
+    ? {retired, auditNavigationPilot, studyRelease}
+    : {retired: retired.filter(section => section !== 'npep-study'), auditNavigationPilot};
 }
 
 export async function getSchoolManagementHandoffPolicy(addresses, signal) {

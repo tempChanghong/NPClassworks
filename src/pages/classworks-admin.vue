@@ -851,7 +851,7 @@
 
         <v-window-item :value="tab.startsWith('npep-') ? tab : 'npep-devices'">
           <NpepDeviceManager
-            v-if="tab.startsWith('npep-') && selectedSchoolId && selectedSchool"
+            v-if="tab.startsWith('npep-') && npepSectionReady"
             :key="selectedSchoolId"
             :section="tab.slice(5)"
             :school-id="selectedSchoolId"
@@ -865,7 +865,7 @@
             type="info"
             variant="tonal"
           >
-            {{ adminMembershipsStatus === 'loading' ? '正在核验学校管理权限…' : '请选择具有 OWNER/ADMIN 权限的学校后管理 NPEP。' }}
+            {{ pageScopeIssue || '请选择具有 OWNER/ADMIN 权限的学校后管理 NPEP。' }}
           </v-alert>
         </v-window-item>
 
@@ -1309,6 +1309,7 @@
           :school="pageScopeSchool"
           :term="pageScopeTerm"
           :original-term="Boolean(activeExplicitScope?.termId)"
+          :checked-release="tab === 'npep-study' ? sectionPolicy.studyRelease : null"
         />
       </section>
     </template>
@@ -1394,7 +1395,9 @@ const localAuthStatus = ref({bootstrapRequired: false, bootstrapAvailable: false
 const profile = ref(null);
 const schoolMemberships = ref([]);
 const adminMembershipsStatus = ref("idle");
-const normalizeAdminSection = value => value === "npep" ? "npep-devices" : value === "npep-noise" ? "npep-study" : String(value || "");
+function normalizeAdminSection(value) {
+  return value === "npep" ? "npep-devices" : value === "npep-noise" ? "npep-study" : String(value || "");
+}
 const entrySection = normalizeAdminSection(route.query.section || returnedScope?.section || savedAdminContext.tab);
 const tab = ref(ADMIN_TABS.has(entrySection)
   ? entrySection
@@ -1499,8 +1502,10 @@ const sectionPolicyError = ref(false);
 const auditNavigationPilot = computed(() => sectionPolicy.value?.auditNavigationPilot === true && !sectionPolicy.value.retired.includes('audit'));
 const auditResults = ref(null);
 const sectionPolicyLifetime = new window.AbortController();
-const interceptSection = computed(() => retireableAdminSections.includes(tab.value) &&
-  (!sectionPolicy.value || sectionPolicy.value.retired.includes(tab.value)));
+function shouldInterceptSection(section) {
+  return retireableAdminSections.includes(section) && (!sectionPolicy.value || sectionPolicy.value.retired.includes(section));
+}
+const interceptSection = computed(() => shouldInterceptSection(tab.value));
 const hiddenNavigationSections = computed(() => sectionPolicy.value
   ? [...sectionPolicy.value.retired, ...(auditNavigationPilot.value ? ['audit'] : [])]
   : sectionPolicyError.value ? [] : retireableAdminSections);
@@ -1592,14 +1597,15 @@ const selectedTerm = computed(() => selectedSchoolTerms.value.find((term) => ter
 const selectedTermName = computed(() => selectedSchoolTerms.value
   .find((term) => term.id === selectedTermId.value)?.name || "未选择学期");
 const activeExplicitScope = computed(() => explicitPageScope.value?.section === tab.value ? explicitPageScope.value : null);
+const sectionNeedsTerm = section => section === 'students' || section === 'npep-seating' || section === 'npep-study';
 const pageScope = computed(() => {
   const explicit = activeExplicitScope.value;
   if (explicit) return explicit;
-  return {schoolId: selectedSchoolId.value, termId: tab.value === 'students' ? selectedTermId.value || null : null};
+  return {schoolId: selectedSchoolId.value, termId: sectionNeedsTerm(tab.value) ? selectedTermId.value || null : null};
 });
 const pageScopeSchool = computed(() => managerMemberships.value.find(({school}) => school.id === pageScope.value.schoolId)?.school ?? null);
 const pageScopeTerm = computed(() => {
-  const termId = pageScope.value.termId ?? (tab.value === 'students' ? selectedTermId.value : null);
+  const termId = pageScope.value.termId ?? (sectionNeedsTerm(tab.value) ? selectedTermId.value : null);
   return pageScopeSchool.value?.terms?.find(term => term.id === termId) ?? null;
 });
 const pageScopeIssue = computed(() => {
@@ -1608,10 +1614,13 @@ const pageScopeIssue = computed(() => {
   if (!pageScopeSchool.value) return activeExplicitScope.value ? '原学校不可访问，或书签未明确指定原学校。' : '请选择有权限的学校。';
   if (pageScope.value.termId !== null && !pageScopeTerm.value) return '原学期不存在或不可访问，请核对书签中的学期。';
   if (tab.value === 'students' && !pageScopeTerm.value) return '请选择原学校中要办理名单的学期。';
+  if (sectionNeedsTerm(tab.value) && !pageScopeTerm.value) return '原学校没有可核对的自习学期。';
   return '';
 });
 const legacySectionReady = computed(() => Boolean(sectionPolicy.value && !interceptSection.value && pageScopeSchool.value &&
   selectedSchoolId.value === pageScopeSchool.value.id &&
+  (pageScope.value.termId === null || pageScopeTerm.value?.id === selectedTermId.value)));
+const npepSectionReady = computed(() => Boolean(selectedSchool.value && selectedSchoolId.value === pageScopeSchool.value?.id &&
   (pageScope.value.termId === null || pageScopeTerm.value?.id === selectedTermId.value)));
 const {
   localAccounts,
@@ -1699,11 +1708,16 @@ const releaseReloadProtection = registerAppReloadBlocker(() => currentSectionHas
   && "学校管理页面有未保存的更改，请先保存或取消编辑，再刷新。");
 onUnmounted(releaseReloadProtection);
 
+function sharesNpepManager(section) {
+  return tab.value.startsWith('npep-') && section.startsWith('npep-') &&
+    !interceptSection.value && !shouldInterceptSection(section) && npepSectionReady.value;
+}
+
 async function navigateAdminTab(value) {
   value = normalizeAdminSection(value);
   if (!ADMIN_TABS.has(String(value)) || value === tab.value) return true;
-  // NPEP sections share one mounted manager; switching between them retains drafts.
-  if (!(tab.value.startsWith("npep-") && value.startsWith("npep-")) && !await confirmDiscardCurrentSection()) return false;
+  // The shared manager keeps drafts only when both sections are live in the same scope.
+  if (!sharesNpepManager(value) && !await confirmDiscardCurrentSection()) return false;
   if (explicitPageScope.value?.section !== value) explicitPageScope.value = null;
   tab.value = value;
   return true;
@@ -1717,7 +1731,7 @@ const guardedSchoolId = computed({
   get: () => selectedSchoolId.value,
   set: async (value) => {
     if (value === selectedSchoolId.value) return;
-    if (retireableAdminSections.includes(tab.value)) {
+    if (isScopedAdminSection(tab.value)) {
       await replacePageScope(value, null);
       return;
     }
@@ -1729,7 +1743,7 @@ const guardedTermId = computed({
   get: () => selectedTermId.value,
   set: async (value) => {
     if (value === selectedTermId.value) return;
-    if (retireableAdminSections.includes(tab.value)) {
+    if (isScopedAdminSection(tab.value)) {
       await replacePageScope(selectedSchoolId.value, value);
       return;
     }
@@ -1758,7 +1772,7 @@ function takeAdminScopeReturn() {
     sessionStorage.removeItem(ADMIN_AUDIT_RETURN_KEY);
     if (signedIn.value && !route.query.section && intent?.expiresAt > Date.now()) {
       const section = intent.section ?? 'audit';
-      if (retireableAdminSections.includes(section))
+      if (isScopedAdminSection(section))
         return {section, scope: readPageScope({section, school: intent.schoolId ?? undefined, term: intent.termId ?? undefined})};
     }
   } catch {
@@ -1767,8 +1781,13 @@ function takeAdminScopeReturn() {
   return null;
 }
 
+function isScopedAdminSection(section) {
+  return retireableAdminSections.includes(section) || section === 'npep-devices';
+}
+
 function readPageScope({section, school, term}) {
-  if (!retireableAdminSections.includes(section) || school === undefined && term === undefined) return null;
+  section = normalizeAdminSection(section);
+  if (!isScopedAdminSection(section) || school === undefined && term === undefined) return null;
   // An explicitly empty or repeated value is ambiguous and must not select another target.
   const id = value => value === undefined ? null : typeof value === 'string' ? value : '';
   return {section, schoolId: id(school), termId: id(term)};
@@ -1782,7 +1801,7 @@ async function replacePageScope(school, term) {
 async function openAdminOAuth(provider) {
   try {
     sessionStorage.removeItem(ADMIN_AUDIT_RETURN_KEY);
-    if (retireableAdminSections.includes(tab.value))
+    if (isScopedAdminSection(tab.value))
       sessionStorage.setItem(ADMIN_AUDIT_RETURN_KEY, JSON.stringify({
         section: tab.value, schoolId: activeExplicitScope.value ? activeExplicitScope.value.schoolId : requestedSchoolId || null,
         termId: activeExplicitScope.value?.termId ?? null, expiresAt: Date.now() + 15 * 60_000,
@@ -2641,22 +2660,26 @@ watch([tab, selectedSchoolId, selectedTermId], ([section, schoolId, termId]) => 
   if (!unchanged) void router.replace({query: nextQuery});
 });
 function scopeMatchesSelection(scope) {
-  return scope.section === tab.value && scope.schoolId === selectedSchoolId.value &&
+  return scope.schoolId === selectedSchoolId.value &&
     (scope.termId === null ? activeExplicitScope.value?.termId == null : scope.termId === selectedTermId.value);
 }
 onBeforeRouteUpdate(to => {
   const target = readPageScope(to.query);
-  if (target && !scopeMatchesSelection(target) && currentSectionHasUnsavedChanges.value)
-    return confirmDiscardCurrentSection();
+  if (!target || !currentSectionHasUnsavedChanges.value) return;
+  if (scopeMatchesSelection(target) && (target.section === tab.value || sharesNpepManager(target.section))) return;
+  return confirmDiscardCurrentSection();
 });
 watch([() => route.query.section, () => route.query.school, () => route.query.term], ([section, school, term]) => {
   const target = readPageScope({section, school, term});
   if (target) {
     const previous = explicitPageScope.value;
     if (previous?.section === target.section && previous.schoolId === target.schoolId && previous.termId === target.termId) return;
-    const alreadySelected = scopeMatchesSelection(target);
+    const alreadySelected = scopeMatchesSelection(target) && (target.section === tab.value || sharesNpepManager(target.section));
     explicitPageScope.value = target;
-    if (alreadySelected) return;
+    if (alreadySelected) {
+      tab.value = target.section;
+      return;
+    }
     // Drop the old business scope before resolving browser history, including same-school term changes.
     if (!signedIn.value && target.schoolId !== previous?.schoolId) loginSchoolCode.value = loginPassword.value = '';
     adminMembershipsStatus.value = 'loading';
@@ -2667,7 +2690,7 @@ watch([() => route.query.section, () => route.query.school, () => route.query.te
     return;
   }
   const value = normalizeAdminSection(section);
-  if (value === 'audit' || value === 'students') explicitPageScope.value = null;
+  if (isScopedAdminSection(value)) explicitPageScope.value = null;
   if (!ADMIN_TABS.has(value) || value === tab.value) return;
   void navigateAdminTab(value).then((changed) => {
     if (!changed) void router.replace({query: {...route.query, section: tab.value}});

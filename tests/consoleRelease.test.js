@@ -51,7 +51,7 @@ test('only a version-one same-site declaration with a Boolean opt-in moves the a
   assert.deepEqual(await getAdminSectionPolicy(addresses, controller.signal), {retired: [], auditNavigationPilot: false});
 });
 
-test('section retirement accepts only the two named sections and the exact deployed API', async t => {
+test('section retirement accepts only supported sections and the exact deployed API', async t => {
   const {signal} = new AbortController();
   const same = setupAddresses('https://school.test', 'https://school.test');
   const split = setupAddresses('https://school.test', 'https://api.test/kv');
@@ -64,6 +64,27 @@ test('section retirement accepts only the two named sections and the exact deplo
   assert.deepEqual((await getAdminSectionPolicy(split, signal)).retired, ['students']);
   config.adminRetiredSections = 'students';
   await assert.rejects(getAdminSectionPolicy(split, signal));
+});
+
+test('study retirement requires a stable release with the mode picker and leaves seating independent', async t => {
+  const {signal} = new AbortController();
+  const addresses = setupAddresses('https://school.test', 'https://api.test/kv');
+  const config = {schemaVersion: 1, apiBaseUrl: 'https://api.test/kv', adminRetiredSections: ['npep-study', 'npep-seating']};
+  let version = '0.1.6', available = true;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.startsWith('/.well-known/')) return globalThis.Response.json(config);
+    if (url.endsWith('/console-release.json')) return globalThis.Response.json({...record, version, fileName: `NPEduConsole-${version}-win-x64.zip`});
+    return available ? zip(null) : new globalThis.Response(null, {status: 404});
+  });
+  assert.deepEqual((await getAdminSectionPolicy(addresses, signal)).retired, ['npep-seating']);
+  version = '0.1.7-rc.1';
+  assert.deepEqual((await getAdminSectionPolicy(addresses, signal)).retired, ['npep-seating']);
+  version = '0.1.7';
+  const enabled = await getAdminSectionPolicy(addresses, signal);
+  assert.deepEqual(enabled.retired, ['npep-seating', 'npep-study']);
+  assert.equal(enabled.studyRelease.version, '0.1.7');
+  available = false;
+  assert.deepEqual((await getAdminSectionPolicy(addresses, signal)).retired, ['npep-seating']);
 });
 
 test('the management handoff requires its own opt-in and verifies the actual API in either topology', async t => {

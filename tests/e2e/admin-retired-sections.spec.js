@@ -4,6 +4,7 @@ import {readFile, writeFile} from 'node:fs/promises';
 import {test, expect} from '@playwright/test';
 import {openAdmin} from './admin-fixture.js';
 import {api, origin} from './environment.js';
+import {defaultStudySettings} from '../../src/utils/npepStudySettings.js';
 
 test.use({channel: 'msedge', headless: true});
 const declarationPath = '/.well-known/npclassworks-deployment.json';
@@ -18,7 +19,7 @@ const noTerm = {id: 'school-empty', name: '无学期学校', code: 'EMPTY', term
 const record = {id: 'audit-exact', summary: '测试审计记录', actorType: 'ACCOUNT', action: 'ADMIN_CLASS_UPDATED',
   entityType: 'WORKSPACE', entityId: 'room-archive', success: true, createdAt: '2026-11-24T03:00:00Z', statusCode: 200};
 const adminPath = '/classworks-admin';
-const title = {audit: '审计记录', students: '学生名单'};
+const title = {audit: '审计记录', students: '学生名单', 'npep-seating': '自习座位表', 'npep-study': '自习监测'};
 
 function deferred() {
   let release;
@@ -32,7 +33,7 @@ async function visit(page, section, school, term) {
 }
 
 async function openSections(browser, width, section, policy) {
-  const trace = {declarations: 0, admin: [], business: [], packages: [], logins: []};
+  const trace = {declarations: 0, admin: [], business: [], packages: [], logins: [], npep: []};
   let schools = [first, second, noTerm];
   const session = await openAdmin(browser, width, 'ADMIN', {}, section, async context => {
     const reply = (route, data) => route.fulfill({json: {data}});
@@ -45,7 +46,10 @@ async function openSections(browser, width, section, policy) {
     await context.route(origin + releases + '**', async route => {
       const request = route.request();
       trace.packages.push([request.method(), new URL(request.url()).pathname, await request.headerValue('cookie')]);
-      if (request.url().endsWith('console-release.json')) return route.fulfill({json: release});
+      if (request.url().endsWith('console-release.json')) {
+        const version = policy.releaseVersion ?? release.version;
+        return route.fulfill({json: {...release, version, fileName: `NPEduConsole-${version}-win-x64.zip`}});
+      }
       const body = policy.badZip ? Buffer.from(zip).fill(255, zip.length - 1) : zip;
       return route.fulfill({contentType: 'application/zip', headers: {'Content-Length': String(zip.length)},
         ...(request.method() === 'GET' && {body})});
@@ -57,6 +61,23 @@ async function openSections(browser, width, section, policy) {
     await context.route(`${api}/accounts/local/login`, route => {
       trace.logins.push(route.request().postDataJSON().schoolCode);
       return reply(route, {access_token: 'test-admin', refresh_token: 'test-refresh'});
+    });
+    if (policy.npep) await context.route(`${api}/api/v2/npep/**`, route => {
+      const req = route.request(), url = new URL(req.url());
+      const path = url.pathname;
+      trace.npep.push([req.method(), path, url.search]);
+      const replyNpep = data => route.fulfill({json: {requestId: req.headers()['x-request-id'],
+        protocolVersion: req.headers()['x-npep-version'], serverTime: new Date().toISOString(), data}});
+      if (path.endsWith('/info')) return replyNpep({supportedCapabilities: ['device.status']});
+      if (path.endsWith('/devices')) return replyNpep({items: [], nextCursor: null});
+      if (path.endsWith('/study-settings')) return replyNpep({termId: 'term', terms, grades: [{id: 'g2', name: '高二'}],
+        classes: [{id: 'class-a', name: '一班', gradeId: 'g2'}],
+        settings: [{targetType: 'GRADE', targetId: 'g2', revision: 1, policy: {mode: 'Override', settings: defaultStudySettings()}}]});
+      if (path.endsWith('/seating/catalog')) return replyNpep({termId: 'term', classes: [{id: 'class-a', name: '一班'}]});
+      if (path.endsWith('/seating')) return replyNpep({current: {revision: 0, hash: null}, versions: [], receipts: []});
+      if (path.endsWith('/study-sessions') || path.endsWith('/study-photos') || path.endsWith('/study-exit-events'))
+        return replyNpep({items: [], cursor: null});
+      return route.fulfill({status: 404, json: {error: {code: 'NOT_FOUND'}}});
     });
     await context.route(url => url.origin === api && url.pathname.startsWith('/api/v2/admin/'), route => {
       const url = new URL(route.request().url());
@@ -106,11 +127,11 @@ for (const [width, section, other] of [[1440, 'audit', 'students'], [390, 'stude
       await expect(guide(page)).toContainText('原学期：当前春季（编号 term）');
       await expect(page.getByText('网页版兼容', {exact: true})).toHaveCount(0);
       if (width === 1440) {
-        for (const label of Object.values(title)) await expect(page.locator('.admin-navigation .v-list').getByText(label, {exact: true})).toHaveCount(0);
+        for (const name of ['audit', 'students']) await expect(page.locator('.admin-navigation .v-list').getByText(title[name], {exact: true})).toHaveCount(0);
       } else {
         await page.locator('.admin-mobile-page-switcher .v-field').click();
         await expect(page.getByRole('option', {name: /学期运维/})).toBeVisible();
-        for (const label of Object.values(title)) await expect(page.getByRole('option', {name: new RegExp(` · ${label}$`)})).toHaveCount(0);
+        for (const name of ['audit', 'students']) await expect(page.getByRole('option', {name: new RegExp(` · ${title[name]}$`)})).toHaveCount(0);
         await page.keyboard.press('Escape');
       }
       const download = guide(page).getByRole('button', {name: '获取 Windows 管理端', exact: true});
@@ -280,5 +301,130 @@ test('a rolled-back student page preserves an unsaved roster when the operator d
     expect(trace.business.slice(reads)).toEqual([
       '/api/v2/admin/schools/school/academic-structure?termId=old-term', '/api/v2/admin/schools/school/administrative-classes/room-archive/students',
     ]);
+  } finally { await context.close(); }
+});
+
+const studySections = ['npep-seating', 'npep-study'];
+
+for (const [width, section, other] of [[1440, ...studySections], [390, ...studySections.toReversed()]]) {
+  test(`NPEP waits for policy and rolls back only ${section} at ${width}px`, async ({browser}, testInfo) => {
+    const policy = {npep: true, releaseVersion: '0.1.7', wait: deferred(),
+      declaration: {adminRetiredSections: ['audit', 'students', ...studySections]}};
+    const entry = section === 'npep-study' ? 'npep-noise' : section;
+    const {page, trace, context, setSchools, errors} = await openSections(browser, width, entry, policy);
+    try {
+      await expect(guide(page)).toContainText('正在核对本站的学校管理配置');
+      await expect.poll(() => trace.declarations).toBe(1);
+      expect(trace.npep).toEqual([]);
+      policy.wait.release();
+      await expect(heading(page, section)).toBeVisible();
+      await expect(guide(page)).toContainText('原学校：甲校（编号 school）');
+      await expect(guide(page)).toContainText('原学期：当前春季（编号 term）');
+      await expect(guide(page).getByRole('button', {name: '获取 Windows 管理端'})).toBeVisible();
+      if (width >= 960) {
+        const navigation = page.locator('.admin-navigation');
+        await expect(navigation.getByText('大屏互联', {exact: true})).toBeVisible();
+        for (const name of studySections) await expect(navigation.getByText(title[name], {exact: true})).toHaveCount(0);
+      } else {
+        await page.locator('.admin-mobile-page-switcher .v-select').click();
+        await expect(page.getByRole('option', {name: 'NPEP · 大屏互联'})).toBeVisible();
+        for (const name of studySections) await expect(page.getByRole('option', {name: `NPEP · ${title[name]}`})).toHaveCount(0);
+        await page.keyboard.press('Escape');
+      }
+      await expect(page.locator('.npep-device-manager')).toHaveCount(0);
+      expect(trace.npep).toEqual([]);
+      await page.screenshot({path: testInfo.outputPath(`${section}-${width}.png`), animations: 'disabled'});
+
+      policy.declaration.adminRetiredSections = ['audit', 'students', other];
+      await page.reload();
+      if (section === 'npep-seating') {
+        const seating = page.locator('.seating-settings');
+        await expect(seating).toBeVisible();
+        await expect.poll(() => trace.npep.some(([, path]) => path.endsWith('/seating/catalog'))).toBe(true);
+        await seating.locator('.v-select').click();
+        await page.getByRole('option', {name: '一班', exact: true}).click();
+        const image = await page.evaluate(() => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 1000;
+          canvas.height = 600;
+          canvas.getContext('2d').fillRect(50, 50, 300, 200);
+          return canvas.toDataURL('image/png').split(',')[1];
+        });
+        await seating.locator('input[type=file]').setInputFiles({name: '座位图.png', mimeType: 'image/png', buffer: Buffer.from(image, 'base64')});
+        await expect(seating.getByText(/待发布 ·/)).toBeVisible();
+        const leave = visit(page, other, 'school', 'term');
+        await page.getByRole('dialog').getByRole('button', {name: '取消', exact: true}).click();
+        await leave;
+        await expect(seating.getByText(/待发布 ·/)).toBeVisible();
+        await seating.getByRole('button', {name: '取消新图'}).click();
+      } else {
+        await expect(page.locator('.study-settings')).toBeVisible();
+        await expect.poll(() => trace.npep.some(([, path]) => path.endsWith('/study-settings'))).toBe(true);
+        await page.getByRole('button', {name: '报告与照片'}).click();
+        await expect(page.locator('.study-photos')).toBeVisible();
+        await expect.poll(() => trace.npep.some(([, path]) => path.endsWith('/seating/catalog'))).toBe(true);
+        await expect(page.locator('.seating-settings')).toHaveCount(0);
+      }
+      const liveRequests = trace.npep.length;
+      await visit(page, other, 'school', 'old-term');
+      await expect(heading(page, other)).toBeVisible();
+      await expect(guide(page)).toContainText('原学期：归档秋季（编号 old-term）');
+      await expect(guide(page)).toContainText('原学期未启用');
+      await visit(page, other, 'school-b', 'term-b');
+      await expect(guide(page)).toContainText('原学期：乙校启用学期（编号 term-b）');
+      await page.goBack();
+      await expect(guide(page)).toContainText('归档秋季');
+      await page.goForward();
+      await expect(guide(page)).toContainText('乙校启用学期');
+      setSchools([first]);
+      await page.getByRole('button', {name: '刷新', exact: true}).click();
+      await expect(guide(page)).toContainText('原学校不可访问');
+      await expect(guide(page)).not.toContainText('甲校');
+      expect(trace.npep).toHaveLength(liveRequests);
+      expect(errors).toEqual([]);
+      await writeFile(testInfo.outputPath('requests.json'), JSON.stringify({rolledBackOnly: section, liveRequests, ...trace}, null, 2));
+    } finally { policy.wait.release(); await context.close(); }
+  });
+}
+
+test('0.1.6 can retire seating only, and a declined seating bookmark leaves the live study draft intact', async ({browser}, testInfo) => {
+  const policy = {npep: true, declaration: {adminRetiredSections: studySections}};
+  const {page, trace, context, errors} = await openSections(browser, 1440, 'npep-noise', policy);
+  try {
+    const settings = page.locator('.study-settings');
+    await expect(settings).toBeVisible();
+    const object = settings.locator('.v-select').filter({hasText: '自习配置对象'});
+    await expect(object).toContainText('高二');
+    await settings.locator('.v-select').filter({hasText: '自习启用规则'}).click();
+    await page.getByRole('option', {name: '关闭自习展示与拍照', exact: true}).click();
+    const draft = settings.getByText('关闭本范围的自习展示与拍照策略', {exact: false});
+    await expect(draft).toBeVisible();
+    const permissions = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v2/me/schools');
+    await page.getByRole('button', {name: '刷新', exact: true}).click();
+    await permissions;
+    await expect(draft).toBeVisible();
+
+    await visit(page, 'npep', 'school', 'term');
+    await expect(page.getByRole('heading', {name: '大屏互联', exact: true})).toBeVisible();
+    await expect(page.getByRole('button', {name: '刷新互联设备'})).toBeVisible();
+    await page.goBack();
+    await expect(draft).toBeVisible();
+    const before = trace.npep.length;
+    const pending = visit(page, 'npep-seating', 'school', 'term');
+    await expect(page.getByText('放弃未保存的修改？', {exact: true})).toBeVisible();
+    await page.getByRole('button', {name: '取消', exact: true}).click();
+    await pending;
+    await expect(draft).toBeVisible();
+    await expect(page).toHaveURL(/section=npep-noise/);
+    expect(trace.npep).toHaveLength(before);
+    const confirm = visit(page, 'npep-seating', 'school', 'term');
+    await page.getByRole('button', {name: '放弃并离开', exact: true}).click();
+    await confirm;
+    await expect(heading(page, 'npep-seating')).toBeVisible();
+    await expect(guide(page)).toContainText('Windows x64 · 0.1.6');
+    await expect(settings).toHaveCount(0);
+    expect(trace.npep).toHaveLength(before);
+    expect(errors).toEqual([]);
+    await writeFile(testInfo.outputPath('requests.json'), JSON.stringify(trace, null, 2));
   } finally { await context.close(); }
 });
