@@ -129,7 +129,7 @@ function fetchPublicDeployment(signal) {
   });
 }
 
-export const retireableAdminSections = ['audit', 'students', 'npep-seating', 'npep-study', 'organization', 'migration', 'terms', 'accounts', 'structure'];
+export const retireableAdminSections = ['audit', 'students', 'npep-seating', 'npep-study', 'organization', 'migration', 'terms', 'accounts', 'structure', 'teachers'];
 
 function supportsRelease(release, minimumPatch) {
   const version = /^(\d+)\.(\d+)\.(\d+)$/.exec(release?.version);
@@ -150,7 +150,7 @@ export async function getAdminSectionPolicy(addresses, signal, readSetupStatus) 
     if (!declared || declared !== addresses.api) throw Error();
   }
   const auditNavigationPilot = declaration?.adminAuditNavigationPilot === true;
-  const needsSetupStatus = retired.some(section => ['organization', 'migration', 'terms', 'accounts', 'structure'].includes(section));
+  const needsSetupStatus = retired.some(section => ['organization', 'migration', 'terms', 'accounts', 'structure', 'teachers'].includes(section));
   if (!retired.includes('npep-study') && !needsSetupStatus) return {retired, auditNavigationPilot};
   const release = await getConsoleRelease(signal);
   const studyRelease = retired.includes('npep-study') && supportsRelease(release, 7) ? release : null;
@@ -159,6 +159,7 @@ export async function getAdminSectionPolicy(addresses, signal, readSetupStatus) 
   let termsRelease = null;
   let accountsRelease = null;
   let structureRelease = null;
+  let teachersRelease = null;
   if (needsSetupStatus && supportsRelease(release, 8) && readSetupStatus) {
     try {
       const status = await readSetupStatus({signal, timeout: 3500});
@@ -168,15 +169,17 @@ export async function getAdminSectionPolicy(addresses, signal, readSetupStatus) 
         if (retired.includes('terms') && status.supportsDesktopTermManagement === true) termsRelease = release;
         if (retired.includes('accounts') && supportsRelease(release, 9) && status.supportsDesktopManagementAccounts === true) accountsRelease = release;
         if (retired.includes('structure') && supportsRelease(release, 10) && status.supportsDesktopStructure === true) structureRelease = release;
+        if (retired.includes('teachers') && supportsRelease(release, 11) && status.supportsDesktopTeacherAllocation === true) teachersRelease = release;
       }
     } catch { /* Keep the compatibility entry if the target cannot confirm support. */ }
   }
   return {retired: retired.filter(section => (section !== 'npep-study' || studyRelease) &&
     (section !== 'organization' || organizationRelease) && (section !== 'migration' || migrationRelease) &&
     (section !== 'terms' || termsRelease) && (section !== 'accounts' || accountsRelease) &&
-    (section !== 'structure' || structureRelease)), auditNavigationPilot,
+    (section !== 'structure' || structureRelease) && (section !== 'teachers' || teachersRelease)), auditNavigationPilot,
   ...(studyRelease && {studyRelease}), ...(organizationRelease && {organizationRelease}), ...(migrationRelease && {migrationRelease}),
-  ...(termsRelease && {termsRelease}), ...(accountsRelease && {accountsRelease}), ...(structureRelease && {structureRelease})};
+  ...(termsRelease && {termsRelease}), ...(accountsRelease && {accountsRelease}), ...(structureRelease && {structureRelease}),
+  ...(teachersRelease && {teachersRelease})};
 }
 
 export async function getSchoolManagementHandoffPolicy(addresses, signal) {

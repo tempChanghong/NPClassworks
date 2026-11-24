@@ -591,13 +591,32 @@
 
         <v-window-item value="teachers">
           <v-alert
-            v-if="adminMembershipsStatus === 'loaded' && !managerMemberships.length"
+            v-if="tab === 'teachers' && pageScopeIssue"
             type="warning"
             variant="tonal"
+            role="status"
           >
-            请先完成实例首次配置或联系现有 OWNER/ADMIN 授权；教师分配不要求再次导入学校 JSON。
+            {{ pageScopeIssue }} {{ pageScope.schoolId }} {{ pageScope.termId }}
           </v-alert>
-          <template v-else>
+          <v-alert
+            v-else-if="tab === 'teachers' && legacySectionReady && pageScope.teachingTarget"
+            type="info"
+            variant="tonal"
+          >
+            <p>{{ pageScopeSchool.name }} · {{ pageScopeTerm.name }}</p>
+            <p class="text-break">
+              原空间编号 {{ pageScope.teachingTarget.space }} · 原教师编号 {{ pageScope.teachingTarget.teacher }}
+              · 原科目编号 {{ pageScope.teachingTarget.subject }}
+            </p>
+            <p>旧服务请在原学校及学期核对该空间的教师名册，再明确选择办理对象。</p>
+            <v-btn
+              variant="text"
+              @click="replacePageScope(selectedSchoolId, selectedTermId)"
+            >
+              查看本学期教师分配
+            </v-btn>
+          </v-alert>
+          <template v-else-if="tab === 'teachers' && legacySectionReady">
             <v-card class="mb-5 rounded-xl">
               <v-card-text class="pa-5">
                 <v-row>
@@ -1595,7 +1614,7 @@ let rosterRead = 0;
 const recentCredentials = ref([]);
 
 const homeworkSettingsManager = useSchoolHomeworkSettings({selectedSchoolId, errorMessage, successMessage});
-const {loadSchoolHomeworkSettings, homeworkSettingsSnapshot, homeworkSettingsValue} = homeworkSettingsManager;
+const {loadSchoolHomeworkSettings, homeworkSettingsSnapshot, homeworkSettingsValue, hasHomeworkSettingChanges} = homeworkSettingsManager;
 const {undoOffer, undoBusy, remainingSeconds, offerUndo, executeUndo, clearUndo} = useTimedUndo();
 const screenManager = useScreenAccountManager({selectedSchoolId, errorMessage, successMessage, offerUndo});
 const {loadScreenAccounts, hasUnsavedChanges: screenHasUnsavedChanges, startDutyPolling, stopDutyPolling} = screenManager;
@@ -1652,7 +1671,7 @@ const hiddenNavigationSections = computed(() => sectionPolicy.value
 const retiredGuideRelease = computed(() => ({'npep-study': sectionPolicy.value?.studyRelease,
   organization: sectionPolicy.value?.organizationRelease, migration: sectionPolicy.value?.migrationRelease,
   terms: sectionPolicy.value?.termsRelease, accounts: sectionPolicy.value?.accountsRelease,
-  structure: sectionPolicy.value?.structureRelease})[tab.value] ?? null);
+  structure: sectionPolicy.value?.structureRelease, teachers: sectionPolicy.value?.teachersRelease})[tab.value] ?? null);
 
 async function loadSectionPolicy() {
   sectionPolicyError.value = false;
@@ -1746,7 +1765,7 @@ const selectedTermName = computed(() => selectedSchoolTerms.value
   .find((term) => term.id === selectedTermId.value)?.name || "未选择学期");
 const activeExplicitScope = computed(() => explicitPageScope.value?.section === tab.value ? explicitPageScope.value : null);
 const sectionNeedsTerm = section => section === 'students' || section === 'npep-seating' || section === 'npep-study';
-const sectionTracksTerm = section => sectionNeedsTerm(section) || ['organization', 'terms', 'structure'].includes(section);
+const sectionTracksTerm = section => sectionNeedsTerm(section) || ['organization', 'terms', 'structure', 'teachers'].includes(section);
 const pageScope = computed(() => {
   const explicit = activeExplicitScope.value;
   if (explicit) return explicit;
@@ -1764,10 +1783,11 @@ const pageScopeIssue = computed(() => {
   if (tab.value === 'terms' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未指明学校。请选择需要办理学期的学校。';
   if (tab.value === 'accounts' && activeExplicitScope.value?.schoolId === '') return '这条旧链接未明确指定学校，请选择有权限的学校。';
   if (tab.value === 'accounts' && activeExplicitScope.value?.accountId === '') return '原账号编号无效，请核对书签。';
-  if (tab.value === 'structure' && activeExplicitScope.value?.schoolId === '') return '原学校未明确指定，请选择有权限的学校。';
-  if (tab.value === 'structure' && pageScope.value.teachingTarget &&
+  if (['structure', 'teachers'].includes(tab.value) && activeExplicitScope.value?.schoolId === '') return '原学校未明确指定，请选择有权限的学校。';
+  if (['structure', 'teachers'].includes(tab.value) && pageScope.value.teachingTarget &&
     (!pageScope.value.termId || !pageScope.value.teachingTarget.space || !pageScope.value.teachingTarget.subject ||
-      pageScope.value.teachingTarget.teacher === '')) return '原教学空间、科目、教师或学期编号不完整，请核对书签。';
+      pageScope.value.teachingTarget.teacher === '' || tab.value === 'teachers' && !pageScope.value.teachingTarget.teacher))
+    return '原教学空间、科目、教师或学期编号不完整，请核对书签。';
   if (!pageScopeSchool.value) return activeExplicitScope.value ? '原学校不可访问，或书签未明确指定原学校。' : '请选择有权限的学校。';
   if (pageScope.value.termId !== null && !pageScopeTerm.value) return '原学期不存在或不可访问，请核对书签中的学期。';
   if (tab.value === 'students' && !pageScopeTerm.value) return '请选择原学校中要办理名单的学期。';
@@ -1852,7 +1872,7 @@ const currentSectionHasUnsavedChanges = computed(() => {
   if (tab.value === "organization") return archivedOrganizationDirty.value || organizationText.value !== organizationTextSnapshot.value ||
     `${organizationAuthMode.value}:${organizationAllowOAuth.value}` !== organizationAuthSnapshot || Boolean(organizationSharedPassword.value);
   if (tab.value === "teachers") {
-    return Boolean(
+    return hasHomeworkSettingChanges("quickInputs") || Boolean(
       teacherEmail.value || teacherUsername.value || teacherName.value || teacherPin.value ||
       selectedWorkspaceCodes.value.length || assignmentBatchText.value.trim()
     );
@@ -1860,7 +1880,7 @@ const currentSectionHasUnsavedChanges = computed(() => {
   if (tab.value === "accounts") {
     return Boolean(newAdminUsername.value || newAdminName.value || newAdminPin.value);
   }
-  if (tab.value === "screens") return screenHasUnsavedChanges.value;
+  if (tab.value === "screens") return screenHasUnsavedChanges.value || hasHomeworkSettingChanges("quickDeadlines");
   return false;
 });
 
@@ -1898,7 +1918,8 @@ async function navigateAdminTab(value, discardConfirmed = false) {
 }
 
 async function navigateOverviewTask(section, item) {
-  if (section === 'structure' && item?.subjectId && (item.workspaceId || item.administrativeClassId) && selectedSchoolId.value && selectedTermId.value) {
+  const exact = section === 'structure' || section === 'teachers' && item?.code === 'TEACHER_ACCESS_MISSING' && item.accountId;
+  if (exact && item?.subjectId && (item.workspaceId || item.administrativeClassId) && selectedSchoolId.value && selectedTermId.value) {
     await router.push({query: {section, school: selectedSchoolId.value, term: selectedTermId.value,
       space: item.workspaceId ?? item.administrativeClassId, subject: item.subjectId, teacher: item.accountId ?? undefined}});
     return;
@@ -1975,7 +1996,7 @@ function readPageScope({section, school, term, account, space, subject, teacher}
   const id = value => value === undefined ? null : typeof value === 'string' ? value : '';
   const objectId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,191}$/.test(value) ? value : '';
   const targetedTeaching = space !== undefined || subject !== undefined || teacher !== undefined;
-  if (section === 'structure' && (school !== undefined || term !== undefined || targetedTeaching)) {
+  if (['structure', 'teachers'].includes(section) && (school !== undefined || term !== undefined || targetedTeaching)) {
     const teachingTarget = targetedTeaching ? {space: objectId(space), subject: objectId(subject),
       teacher: teacher === undefined ? null : objectId(teacher)} : null;
     return {section, schoolId: id(school) ?? '', termId: id(term), teachingTarget};
@@ -2419,7 +2440,8 @@ function downloadCredentials(filename, credentials) {
 
 async function loadRoster() {
   const read = ++rosterRead;
-  if (!signedIn.value || interceptSection.value || !selectedSchool.value || !selectedTermId.value) {
+  const teacherScope = tab.value === "teachers" && legacySectionReady.value && !pageScopeIssue.value && !pageScope.value.teachingTarget;
+  if (!signedIn.value || interceptSection.value || !selectedSchool.value || !selectedTermId.value || !(teacherScope || tab.value === "screens")) {
     roster.value = null;
     return;
   }
@@ -2951,8 +2973,10 @@ watch(tab, (_, previous) => {
   if (previous === "teachers") invalidateTeacherAssignment();
 }, {flush: "sync"});
 function loadAdminSummaries() {
-  loadScreenAccounts();
-  loadSchoolHomeworkSettings();
+  if (interceptSection.value) return;
+  if (tab.value === "screens") loadScreenAccounts();
+  if (tab.value === "screens" || tab.value === "teachers" && legacySectionReady.value && !pageScopeIssue.value && !pageScope.value.teachingTarget)
+    loadSchoolHomeworkSettings();
 }
 watch(selectedSchoolId, () => {
   if (selectedSchoolId.value) auditScopeUnavailable.value = false;
@@ -2994,7 +3018,11 @@ watch(selectedTermId, () => {
   assignmentReport.value = null;
 });
 watch([selectedTermId, selectedSchoolId, () => selectedSchool.value?.role, selectedTeacherAuthMode], loadRoster);
-watch(tab, (value) => {
+watch([tab, legacySectionReady, pageScopeIssue, () => pageScope.value.teachingTarget], ([value]) => {
+  if (value === "teachers") {
+    loadRoster();
+    loadAdminSummaries();
+  }
   if (value === "screens") {
     loadRoster();
     loadScreenAccounts();
@@ -3017,7 +3045,7 @@ watch([tab, selectedSchoolId, selectedTermId], ([section, schoolId, termId]) => 
   if (urlTermId) nextQuery.term = urlTermId;
   else delete nextQuery.term;
   if (section !== 'accounts') delete nextQuery.account;
-  if (section !== 'structure') {
+  if (!['structure', 'teachers'].includes(section)) {
     delete nextQuery.space;
     delete nextQuery.subject;
     delete nextQuery.teacher;
@@ -3034,14 +3062,14 @@ watch([tab, selectedSchoolId, selectedTermId], ([section, schoolId, termId]) => 
 function scopeMatchesSelection(scope) {
   return scope.schoolId === selectedSchoolId.value &&
     (scope.section !== 'accounts' || scope.accountId === (activeExplicitScope.value?.accountId ?? null)) &&
-    (scope.section !== 'structure' || JSON.stringify(scope.teachingTarget) === JSON.stringify(activeExplicitScope.value?.teachingTarget ?? null)) &&
+    (!['structure', 'teachers'].includes(scope.section) || JSON.stringify(scope.teachingTarget) === JSON.stringify(activeExplicitScope.value?.teachingTarget ?? null)) &&
     (scope.termId === null ? activeExplicitScope.value?.termId == null : scope.termId === selectedTermId.value);
 }
 let confirmedDiscardRoute = '';
 onBeforeRouteUpdate(async to => {
   confirmedDiscardRoute = '';
   const target = readPageScope(to.query);
-  if (!target && ['terms', 'structure'].includes(tab.value) && currentSectionHasUnsavedChanges.value &&
+  if (!target && ['terms', 'structure', 'teachers', 'screens'].includes(tab.value) && currentSectionHasUnsavedChanges.value &&
       ADMIN_TABS.has(normalizeAdminSection(to.query.section)) && normalizeAdminSection(to.query.section) !== tab.value) {
     const approved = await confirmDiscardCurrentSection();
     if (approved) confirmedDiscardRoute = to.fullPath;

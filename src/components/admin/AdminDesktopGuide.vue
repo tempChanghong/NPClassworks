@@ -111,6 +111,8 @@ const guides = {
     instructions: '在 NPEduConsole 0.1.9 或更新版本登录，选择原学校，打开左栏「账号与权限」。如有原账号编号，在「全部账号」按编号查找。忘记本地所有者 PIN 可用登录页的「忘记所有者 PIN」。'},
   structure: {title: '组织与班级', emptyTerm: '尚未指定学期。请在原学校的学期管理中选择要办理的学期。',
     instructions: '在 NPEduConsole 0.1.10 或更新版本登录，选择原学校。维护年级或班级请从「班级与教务 → 学期管理 → 选中原学期 → 班级与名单」进入。办理科目与任课请打开该学期的「教学安排与师资」，总览待办可直接打开原对象。校名与教师登录方式从「账号与权限 → 教师登录设置」办理。'},
+  teachers: {title: '教师分配', emptyTerm: '只建教师账号及全校快捷词可以不选学期。',
+    instructions: '使用 NPEduConsole 0.1.11 或更新版本。打开「班级与教务 → 教师账号 → 批量导入与分配」核对成员、邀请及本批新账号的初始 PIN。已有账号需要改 PIN 或恢复时，从教师账号页单独办理。岗位从原学期的「教学安排与师资」进入，快捷词从「作业录入设置」维护。'},
 };
 const guide = computed(() => guides[props.retiredSection]);
 const release = ref(null);

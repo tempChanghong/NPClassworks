@@ -88,6 +88,11 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
     });
   }
 
+  function hasHomeworkSettingChanges(section) {
+    return saving.value || pending.value?.section === section ||
+      Boolean(baseline[section] && !same(sections[section].value, baseline[section], section));
+  }
+
   function applyRead(settings, submitted = null, confirmed = null) {
     const previous = baseline;
     const current = {};
@@ -329,6 +334,7 @@ export function useSchoolHomeworkSettings({selectedSchoolId, errorMessage, succe
     quickDeadlineDayOptions,
     quickInputModeOptions,
     homeworkSettingsValue,
+    hasHomeworkSettingChanges,
     loadSchoolHomeworkSettings,
     addHomeworkQuickDeadline,
     quickDeadlineDateValue,
