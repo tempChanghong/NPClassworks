@@ -34,7 +34,7 @@
         {{ guide.instructions }}
       </p>
       <p
-        v-if="retiredSection.startsWith('npep-') && term?.status !== 'ACTIVE'"
+        v-if="['npep-study', 'npep-seating'].includes(retiredSection) && term?.status !== 'ACTIVE'"
         class="mt-1 text-body-2"
       >
         原学期未启用。学校自习仅办理启用学期，请先向学校核对原学期。
@@ -106,6 +106,8 @@ const guides = {
   students: {title: '学生名单', instructions: '在 Windows 上打开 NPEduConsole，登录并选择原学校，进入「班级与教务 → 学期管理」，选中原学期后打开「班级与名单」。'},
   'npep-seating': {title: '自习座位表', instructions: '在 Windows 上打开 NPEduConsole，登录并选择原学校，进入「班级与教务 → 学校自习」，选中行政班后打开「座位图与逐屏状态」。'},
   'npep-study': {title: '自习监测', instructions: '在 Windows 上打开 NPEduConsole（0.1.7 或更新），登录并选择原学校。从「班级与教务 → 学校自习」办理策略、场次和照片，或从班级详情的「本班自习」查询近期报告。'},
+  'npep-devices': {title: '大屏互联', emptyTerm: '互联设备历史按学校核对，预授权与接入审批使用当前启用学期。',
+    instructions: '使用 NPEduConsole 0.1.12 或更新版本，登录并选择原学校，打开「教室设备 → 大屏互联」。核对原班和绑定后办理预授权、现场短码审批或采集设备策略。原生运行历史和设备摘要从「教室设备」查询，教室现场仍用 NPEduTools 确认接入。'},
   organization: {title: '高级组织批量导入', emptyTerm: '请在 Console 明确选择目标学期，或新建空白草稿。',
     instructions: '使用 NPEduConsole 0.1.8 或更新版本。到「班级与教务 → 开学组织导入」办理。归档学期请从「学期管理 → 选中原学期 → 批量更正」进入。首次建校仍可使用本站首次配置。'},
   migration: {title: '服务器迁移', emptyTerm: '迁移包按学校导出，包含该校各学期的数据。',

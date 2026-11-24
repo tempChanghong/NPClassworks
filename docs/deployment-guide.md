@@ -217,8 +217,11 @@ https://cs.example.com/setup
 | `structure` | 组织与班级。实际 KV 须已完成初始化、返回 `supportsDesktopStructure: true`，本站须提供 0.1.10 或更新的稳定版 ZIP 与同批清单。此次无新增数据库迁移，能力检查依赖既有 `20261122050000_grade_teaching_plan_receipts` 和 `20261122133000_class_subject_rule_receipts`。旧 KV、旧包或发行件不可用时保留网页。 |
 | `teachers` | 教师分配、岗位联动规则及作业快捷词。实际 KV 须已完成初始化、返回 `supportsDesktopTeacherAllocation: true`，本站须提供 0.1.11 或更新的稳定版 ZIP 与同批清单。此次无新增数据库迁移，依赖既有 `20261122070000_school_teacher_allocation_receipts`、`20261122090000_school_homework_settings_receipt` 和 `20261122130000_school_staff_policy_receipts`。 |
 | `screens` | 大屏设备及快捷截止时间。实际 KV 须已完成初始化、返回 `supportsDesktopScreenDutyHistory: true`，本站须提供 0.1.11 或更新的稳定版 ZIP 与同批清单。此次无新增数据库迁移，依赖既有 `20261122080000_classroom_screen_management`、`20261122090000_school_homework_settings_receipt` 与 `20261122123000_term_activation_rounds` 及其前置迁移。 |
+| `npep-devices` | 大屏互联。先部署新版 KV，核对 NPEP 部署已启用、数据库已应用既有学校设备策略与现场处置迁移，确认已开通 KV 返回 `supportsDesktopDeviceConnections: true`。部署新版网页及同站 0.1.12 或更新稳定 ZIP 与同批清单，通过实包验收后才加入名单。本次无新增数据库迁移。 |
 
-名单中符合条件的栏目从宽窄菜单移除，审计停办时也从「网页版兼容」移除。原书签、网页登录和固定 OAuth 回跳继续使用同一路径。`npep-noise` 仍指向自习监测，`npep` 仍指向可用的「大屏互联」。已登录的原学校 OWNER 或 ADMIN 能看到按书签核对的学校和学期，以及 Console 办理路径。本站提供可校验的 Windows x64 发行件时，页面也会提供下载。原学校失权或显式指定的学期不存在时显示原编号和原因；归档自习书签会提示桌面办理范围。适用栏目在声明确认前不加载旧业务。仅停办座位表时，开放的监测报告和照片仍使用共用班级目录。旧站点返回 404、410 或旧 SPA 的 HTML 时沿用原网页；声明无效、超时或 KV 地址不一致时可重新核对，也可明确选择本次按兼容方式打开网页版。
+名单中符合条件的栏目从宽窄菜单移除，审计停办时也从「网页版兼容」移除。原书签、网页登录和固定 OAuth 回跳继续使用同一路径。`npep-noise` 解析为自习监测，旧 `npep` 书签按 `npep-devices` 的结果打开办理页或指引。已登录的原学校 OWNER 或 ADMIN 能看到按书签核对的学校和学期，以及 Console 办理路径。本站提供可校验的 Windows x64 发行件时，页面也会提供下载。原学校失权或显式指定的学期不存在时显示原编号和原因；归档自习书签会提示桌面办理范围。适用栏目在声明确认前不加载旧业务。仅停办座位表时，开放的监测报告和照片仍使用共用班级目录。旧站点返回 404、410 或旧 SPA 的 HTML 时沿用原网页；声明无效、超时或 KV 地址不一致时可重新核对，也可明确选择本次按兼容方式打开网页版。
+
+`npep-devices` 停办后，从 Console「教室设备 → 大屏互联」办单屏与批量预授权、短码审批和采集设备策略。教室现场继续用 NPEduTools 确认与上报。若网页自习监测仍开放，其「报告与照片」可独立搜索和翻页选择设备。移除 `npep-devices` 并刷新可单独恢复大屏互联，旧 KV、未启用 NPEP 和旧发行件可沿现有兼容入口。保留网页大屏签发配对码、原生配对和设备 API。
 
 回退一个栏目只从数组删掉对应项；全部回退可填 `[]` 或删除字段。让正在编辑名单、座位表、自习策略或组织文件的管理员先保存或取消更改，再重新打开页面，检查站点声明已经更新。回退 `audit` 时原有 `adminAuditNavigationPilot` 仍按自身开关生效。保留 `/classworks-admin`、首次配置 `/setup` 的快速和完整流程、原管理 API、设备互联及现场配对。自习报告和座位表沿用与现有配套 KV 的接口。
 

@@ -972,12 +972,13 @@
 
         <v-window-item :value="tab.startsWith('npep-') ? tab : 'npep-devices'">
           <NpepDeviceManager
-            v-if="tab.startsWith('npep-') && npepSectionReady"
+            v-if="tab.startsWith('npep-') && npepSectionReady && !pageScopeIssue"
             :key="selectedSchoolId"
             :section="tab.slice(5)"
             :school-id="selectedSchoolId"
             :school-name="selectedSchool.school.name"
             :term-id="selectedTermId"
+            :device-section-retired="sectionPolicy?.retired.includes('npep-devices') === true"
             @navigate="value => navigateAdminTab(`npep-${value}`)"
             @dirty="npepDirty = $event"
           />
@@ -1674,7 +1675,7 @@ const retiredGuideRelease = computed(() => ({'npep-study': sectionPolicy.value?.
   organization: sectionPolicy.value?.organizationRelease, migration: sectionPolicy.value?.migrationRelease,
   terms: sectionPolicy.value?.termsRelease, accounts: sectionPolicy.value?.accountsRelease,
   structure: sectionPolicy.value?.structureRelease, teachers: sectionPolicy.value?.teachersRelease,
-  screens: sectionPolicy.value?.screensRelease})[tab.value] ?? null);
+  screens: sectionPolicy.value?.screensRelease, 'npep-devices': sectionPolicy.value?.deviceConnectionsRelease})[tab.value] ?? null);
 
 async function loadSectionPolicy() {
   sectionPolicyError.value = false;
@@ -2028,7 +2029,7 @@ function readPageScope({section, school, term, account, space, subject, teacher,
     // A term-only bookmark carries intent but does not identify a source school.
     return {section, schoolId: typeof school === 'string' ? school : '', termId: null};
   }
-  if (section === 'terms' && school === undefined && term !== undefined)
+  if (['terms', 'npep-devices'].includes(section) && school === undefined && term !== undefined)
     return {section, schoolId: '', termId: typeof term === 'string' ? term : ''};
   if (!isScopedAdminSection(section) || school === undefined && term === undefined) return null;
   // An explicitly empty or repeated value is ambiguous and must not select another target.
