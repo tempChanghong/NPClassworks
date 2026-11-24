@@ -1551,7 +1551,7 @@ async function saveTeachers() {
     assignments.forEach(item => {
       const secret = setupContext.value.school.teacherAuthMode === "LOCAL_PIN" ? item.pin : sharedSecret;
       if (!secret) {
-        deliveryWarning.value = "教师账号已经创建，但本次恢复的安装会话中没有学校通用教师口令明文，因此无法重新导出该口令。请使用部署时保存的口令，遗忘时在管理后台重置。";
+        deliveryWarning.value = "教师账号已经创建，但本次恢复的安装会话中没有学校通用教师口令明文，因此无法重新导出该口令。请使用部署时保存的口令，遗忘时在 NPEduConsole 的「账号与权限 → 教师登录设置」中更换。";
         return;
       }
       rememberCredential({

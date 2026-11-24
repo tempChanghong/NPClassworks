@@ -12,7 +12,7 @@
         type="success"
         variant="tonal"
       >
-        核心数据已经可用。完成后将锁定安装入口，未配置的班级、教师和大屏仍可在学校管理后台继续添加。
+        核心数据已经可用。完成后将锁定安装入口。要继续配置班级、教师和大屏，请在 NPEduConsole 打开「学校总览 → 开学配置」。
       </v-alert>
       <div class="setup-section mb-5">
         <div class="d-flex flex-wrap align-center justify-space-between ga-3 mb-3">
@@ -49,7 +49,7 @@
           type="warning"
           variant="tonal"
         >
-          当前没有待交付的账号凭据。请完成登录测试；忘记 PIN 时可在管理后台重置。
+          当前没有待交付的账号凭据。请完成登录测试。忘记本地所有者 PIN 时，可从 NPEduConsole 登录页恢复。
         </v-alert>
         <v-alert
           v-if="deliveryWarning"
@@ -215,7 +215,7 @@
         type="warning"
         variant="tonal"
       >
-        尚未设置班级。完成后请优先进入“组织与教学关系”配置。
+        尚未设置班级。完成后请在 NPEduConsole 的「开学配置」中建立首个班级。
       </v-alert>
       <v-alert
         v-if="!status?.counts?.screens"
@@ -223,7 +223,7 @@
         type="info"
         variant="tonal"
       >
-        大屏账号可以稍后在学校管理后台创建。
+        稍后可在 NPEduConsole 为对应班级配置大屏账号。
       </v-alert>
       <div class="d-flex flex-wrap ga-3">
         <v-btn
