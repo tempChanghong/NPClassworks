@@ -144,9 +144,12 @@ for (const width of [1440, 540]) for (const outcome of ['success', 'failure']) {
       await save.click(); await started.promise;
       expect(writes).toEqual([{requestId: expect.any(String), expectedVersions: {quickDeadlines: 1},
         quickDeadlines: [{label: '新截止时间', dayOffset: 1, time: '07:30'}]}]);
+      const confirmLeave = s.page.getByRole('dialog').getByRole('button', {name: '放弃并离开', exact: true});
       await navigate(s.page, '教师分配');
+      await confirmLeave.click();
       await expect(s.page.locator('.v-card-title', {hasText: '作业快捷输入'})).toBeVisible();
       await navigate(s.page, '大屏设备');
+      await confirmLeave.click();
       await expect(save).toHaveClass(/v-btn--loading/);
       expect(reads).toBe(originalReads);
       release.resolve();

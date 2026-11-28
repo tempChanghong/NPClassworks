@@ -2017,7 +2017,7 @@ const filteredRosterWorkspaces = computed(() => {
   ].filter(Boolean).some((value) => String(value).toLowerCase().includes(keyword)));
 });
 const structureDraftDirty = ref(false), structureTeachingDirty = ref(false);
-function sectionHasUnsavedChanges(keepHomeworkSettings = false) {
+const currentSectionHasUnsavedChanges = computed(() => {
   if (tab.value === "students") return studentRosterDirty.value;
   if (tab.value === "migration") return migrationDirty.value;
   if (tab.value === 'structure') return structureDraftDirty.value || structureTeachingDirty.value;
@@ -2025,11 +2025,11 @@ function sectionHasUnsavedChanges(keepHomeworkSettings = false) {
     Boolean(termDraftBaseline.value && termDraftBaseline.value !== termDraftSignature());
   if (tab.value.startsWith("npep-") && npepDirty.value) return true;
   // Quick settings are shared by the screen and teacher panels, and stay editable during saving.
-  if (!keepHomeworkSettings && homeworkSettingsSnapshot.value && homeworkSettingsValue() !== homeworkSettingsSnapshot.value) return true;
+  if (homeworkSettingsSnapshot.value && homeworkSettingsValue() !== homeworkSettingsSnapshot.value) return true;
   if (tab.value === "organization") return archivedOrganizationDirty.value || organizationText.value !== organizationTextSnapshot.value ||
     `${organizationAuthMode.value}:${organizationAllowOAuth.value}` !== organizationAuthSnapshot || Boolean(organizationSharedPassword.value);
   if (tab.value === "teachers") {
-    return (!keepHomeworkSettings && hasHomeworkSettingChanges("quickInputs")) || Boolean(
+    return hasHomeworkSettingChanges("quickInputs") || Boolean(
       teacherEmail.value || teacherUsername.value || teacherName.value || teacherPin.value ||
       selectedWorkspaceCodes.value.length || assignmentBatchText.value.trim()
     );
@@ -2037,17 +2037,16 @@ function sectionHasUnsavedChanges(keepHomeworkSettings = false) {
   if (tab.value === "accounts") {
     return Boolean(newAdminUsername.value || newAdminName.value || newAdminPin.value);
   }
-  if (tab.value === "screens") return screenHasUnsavedChanges.value || (!keepHomeworkSettings && hasHomeworkSettingChanges("quickDeadlines"));
+  if (tab.value === "screens") return screenHasUnsavedChanges.value || hasHomeworkSettingChanges("quickDeadlines");
   return false;
-}
-const currentSectionHasUnsavedChanges = computed(() => sectionHasUnsavedChanges());
+});
 
-async function confirmDiscardCurrentSection(keepHomeworkSettings = false) {
+async function confirmDiscardCurrentSection() {
   if (tab.value === 'terms' && termWriting.value) {
     errorMessage.value = '正在提交学期操作，请等结果返回后再切换。';
     return false;
   }
-  return !sectionHasUnsavedChanges(keepHomeworkSettings) || await confirmAction({
+  return !currentSectionHasUnsavedChanges.value || await confirmAction({
     title: "放弃未保存的修改？",
     message: tab.value === 'migration'
       ? '离开会清除此页输入的口令和 PIN。正在进行的验证或下载将关闭，源服务器可能已生成迁移包。'
@@ -2068,10 +2067,8 @@ function sharesNpepManager(section) {
 async function navigateAdminTab(value, discardConfirmed = false) {
   value = normalizeAdminSection(value);
   if (!ADMIN_TABS.has(String(value)) || value === tab.value) return true;
-  const keepHomeworkSettings = ['screens', 'teachers'].includes(tab.value) && ['screens', 'teachers'].includes(value) &&
-    !interceptSection.value && !shouldInterceptSection(value);
-  // Both live panels keep the same school-wide homework draft and pending write.
-  if (!discardConfirmed && !sharesNpepManager(value) && !await confirmDiscardCurrentSection(keepHomeworkSettings)) return false;
+  // The shared manager keeps drafts only when both sections are live in the same scope.
+  if (!discardConfirmed && !sharesNpepManager(value) && !await confirmDiscardCurrentSection()) return false;
   if (explicitPageScope.value?.section !== value) explicitPageScope.value = null;
   tab.value = value;
   return true;
