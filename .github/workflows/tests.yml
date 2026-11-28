@@ -22,7 +22,7 @@ jobs:
   contracts:
     uses: ./.github/workflows/contracts.yml
     with:
-      backend_ref: ${{ inputs.backend_ref || (github.event_name == 'pull_request' && '26efb6623958aa01fc80fd131e4635960ec5b080') || 'main' }}
+      backend_ref: ${{ inputs.backend_ref || (github.event_name == 'pull_request' && '6952310d59601689a7ff2851b18457fc66eb84e6') || 'main' }}
 
   test:
     runs-on: ubuntu-latest
@@ -80,7 +80,7 @@ jobs:
         with:
           repository: tempChanghong/NPClassworksKV
           # Verify the immutable backend candidate used in cross-repository acceptance.
-          ref: ${{ inputs.backend_ref || '26efb6623958aa01fc80fd131e4635960ec5b080' }}
+          ref: ${{ inputs.backend_ref || '6952310d59601689a7ff2851b18457fc66eb84e6' }}
           path: .contract-backend
           persist-credentials: false
       - uses: pnpm/action-setup@v4
