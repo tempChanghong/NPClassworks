@@ -2,6 +2,7 @@ import {Buffer} from 'node:buffer';
 import {test, expect} from "@playwright/test";
 import {readFile, writeFile} from "node:fs/promises";
 import {origin, api} from "./environment.js";
+import {openAdmin} from "./admin-fixture.js";
 import {randomUUID} from "node:crypto";
 import {defaultStudySettings} from '../../src/utils/npepStudySettings.js';
 
@@ -47,8 +48,6 @@ for (const width of [1440,390]) {
   });
 }
 
-// Production Vue page and real buttons, with explicit admin API fixtures.
-// Backend authorization remains covered by the separate backend integration tests.
 async function navigateAdmin(page, title) {
   if (title === "NPEP") title = "大屏互联";
   const report = title === "噪音监测";
@@ -60,59 +59,6 @@ async function navigateAdmin(page, title) {
     await page.getByRole('option', {name: `${["大屏互联", "自习监测", "自习座位表"].includes(title) ? "NPEP" : "日常管理"} · ${title}`, exact: true}).click();
   }
   if (title === '自习监测') await page.locator('.npep-study-navigation').getByRole('button', {name: report ? '报告与照片' : '自习设置', exact: true}).click();
-}
-
-async function openAdmin(browser, width, role = "ADMIN", settings = {}, section = "screens", prepare = async () => {}) {
-  const context = await browser.newContext({viewport: {width, height: 1000}, serviceWorkers: "block",
-    storageState: {cookies: [], origins: [{origin, localStorage: [
-      {name: "classworks-v2-access-token", value: "admin-token"},
-      {name: "classworks-v2-refresh-token", value: "admin-refresh"},
-      {name: "classworks-v2-oobe", value: JSON.stringify({version: 1, completed: true, roleHint: "teacher"})},
-    ]}]}});
-  const writes = [], errors = [];
-  const school = {id: "school", name: "测试学校", code: "E2E", terms: [{id: "term", name: "当前学期", status: "ACTIVE"}]};
-  const classroom = {id: "class-a", name: "一班", code: "C1", type: "ADMIN_CLASS", members: [], pendingInvitations: []};
-  let devices = [{id: "screen-a", name: "一班大屏", loginCode: "class-a", administrativeClassId: "class-a",
-    administrativeClass: classroom, isActive: true, dutyState: "ONLINE"}];
-  const accounts = section === "accounts" ? [
-    {id: "teacher", name: "本人", username: "self", schoolRole: role, disabled: false, workspaces: []},
-    {id: "other", name: "教师甲", username: "teacher-a", disabled: false, workspaces: []},
-  ] : [];
-  const reply = (route, data) => route.fulfill({json: {data}});
-  await context.route(`${api}/accounts/local/status`, r => reply(r, {bootstrapRequired: false}));
-  await context.route(url => url.origin === api && url.pathname === "/api/v2/me/schools", r => reply(r, [{role, school}]));
-  await context.route(`${api}/api/v2/admin/**`, async route => {
-    const req = route.request(), path = new URL(req.url()).pathname;
-    if (req.method() !== "GET") {
-      const body = req.postDataJSON(); writes.push({path, method: req.method(), body});
-      if (path.endsWith("/homework-settings")) { settings = body; return reply(route, settings); }
-      if (path.endsWith("/local-admins")) {
-        accounts.push({id: "new-admin", ...body, schoolRole: body.role, disabled: false, workspaces: []});
-        return reply(route, accounts.at(-1));
-      }
-      if (path.includes("/local-accounts/") && req.method() === "PATCH") {
-        Object.assign(accounts.find(account => path.endsWith(`/${account.id}`)), body);
-        return reply(route, {});
-      }
-      if (path.endsWith("classroom-screen-accounts")) {
-        devices.push({id: "new-screen", ...body, administrativeClass: classroom, isActive: true, dutyState: "NOT_ACTIVATED"});
-        return reply(route, devices.at(-1));
-      }
-      if (req.method() === "PATCH") devices = devices.map(d => path.endsWith(d.id) ? {...d, ...body} : d);
-      return reply(route, {});
-    }
-    if (path.endsWith("/classroom-screens")) return reply(route, devices);
-    if (path.endsWith("/workspace-memberships")) return reply(route, {workspaces: [classroom]});
-    if (path.endsWith("/local-accounts")) return reply(route, accounts);
-    if (path.endsWith("/homework-settings")) return reply(route, settings);
-    if (path.endsWith("/staff-responsibilities")) return reply(route, {policy: {}, people: [], grades: [], administrativeClasses: []});
-    return route.fulfill({status: 404, json: {message: `Unconfigured admin fixture: ${path}`}});
-  });
-  await prepare(context);
-  const page = await context.newPage();
-  page.on("pageerror", error => errors.push(error.message));
-  await page.goto(`${origin}/classworks-admin?section=${section}&school=school&term=term`);
-  return {context, page, writes, errors};
 }
 
 test("student roster preserves IDs, previews imports, retains conflict drafts and guards navigation", async ({browser}) => {
@@ -783,7 +729,7 @@ test('NPEP direct navigation requires an OWNER or ADMIN school membership', asyn
     await context.route(`${api}/api/v2/npep/**`, route => { requests.push(route.request().url()); return route.fulfill({status: 403, json: {}}); });
   });
   try {
-    await expect(page.getByText('请选择具有 OWNER/ADMIN 权限的学校后管理 NPEP。')).toBeVisible();
+    await expect(page.getByRole('alert').filter({hasText: '原学校不可访问'})).toBeVisible();
     await expect(page.locator('.npep-device-manager')).toHaveCount(0);
     expect(requests).toEqual([]);
     expect(errors).toEqual([]);
@@ -915,7 +861,7 @@ for (const [width, role] of [[1440, "OWNER"], [540, "ADMIN"]]) {
 test("account management retains the non-manager UI boundary", async ({browser}) => {
   const {context, page, writes, errors} = await openAdmin(browser, 1440, "TEACHER", {}, "accounts");
   try {
-    await expect(page.getByText("请先完成学校初始化或取得 OWNER/ADMIN 权限。", {exact: true})).toBeVisible();
+    await expect(page.getByRole('status')).toContainText('原学校不可访问');
     await expect(page.getByRole("button", {name: "创建管理员", exact: true})).toHaveCount(0);
     expect(writes).toEqual([]); expect(errors).toEqual([]);
   } finally { await context.close(); }
