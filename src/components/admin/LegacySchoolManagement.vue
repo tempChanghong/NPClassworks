@@ -1057,7 +1057,8 @@
 
         <v-window-item :value="tab.startsWith('npep-') ? tab : 'npep-devices'">
           <NpepDeviceManager
-            v-if="tab.startsWith('npep-') && npepSectionReady && !pageScopeIssue"
+            v-if="tab.startsWith('npep-') && npepSectionReady && (!pageScopeIssue || adminMembershipsStatus === 'loading')"
+            v-show="!pageScopeIssue"
             :key="selectedSchoolId"
             :section="tab.slice(5)"
             :school-id="selectedSchoolId"
@@ -1068,7 +1069,7 @@
             @dirty="npepDirty = $event"
           />
           <v-alert
-            v-else
+            v-if="!npepSectionReady || pageScopeIssue"
             type="info"
             variant="tonal"
           >
@@ -2016,7 +2017,7 @@ const filteredRosterWorkspaces = computed(() => {
   ].filter(Boolean).some((value) => String(value).toLowerCase().includes(keyword)));
 });
 const structureDraftDirty = ref(false), structureTeachingDirty = ref(false);
-const currentSectionHasUnsavedChanges = computed(() => {
+function sectionHasUnsavedChanges(keepHomeworkSettings = false) {
   if (tab.value === "students") return studentRosterDirty.value;
   if (tab.value === "migration") return migrationDirty.value;
   if (tab.value === 'structure') return structureDraftDirty.value || structureTeachingDirty.value;
@@ -2024,11 +2025,11 @@ const currentSectionHasUnsavedChanges = computed(() => {
     Boolean(termDraftBaseline.value && termDraftBaseline.value !== termDraftSignature());
   if (tab.value.startsWith("npep-") && npepDirty.value) return true;
   // Quick settings are shared by the screen and teacher panels, and stay editable during saving.
-  if (homeworkSettingsSnapshot.value && homeworkSettingsValue() !== homeworkSettingsSnapshot.value) return true;
+  if (!keepHomeworkSettings && homeworkSettingsSnapshot.value && homeworkSettingsValue() !== homeworkSettingsSnapshot.value) return true;
   if (tab.value === "organization") return archivedOrganizationDirty.value || organizationText.value !== organizationTextSnapshot.value ||
     `${organizationAuthMode.value}:${organizationAllowOAuth.value}` !== organizationAuthSnapshot || Boolean(organizationSharedPassword.value);
   if (tab.value === "teachers") {
-    return hasHomeworkSettingChanges("quickInputs") || Boolean(
+    return (!keepHomeworkSettings && hasHomeworkSettingChanges("quickInputs")) || Boolean(
       teacherEmail.value || teacherUsername.value || teacherName.value || teacherPin.value ||
       selectedWorkspaceCodes.value.length || assignmentBatchText.value.trim()
     );
@@ -2036,16 +2037,17 @@ const currentSectionHasUnsavedChanges = computed(() => {
   if (tab.value === "accounts") {
     return Boolean(newAdminUsername.value || newAdminName.value || newAdminPin.value);
   }
-  if (tab.value === "screens") return screenHasUnsavedChanges.value || hasHomeworkSettingChanges("quickDeadlines");
+  if (tab.value === "screens") return screenHasUnsavedChanges.value || (!keepHomeworkSettings && hasHomeworkSettingChanges("quickDeadlines"));
   return false;
-});
+}
+const currentSectionHasUnsavedChanges = computed(() => sectionHasUnsavedChanges());
 
-async function confirmDiscardCurrentSection() {
+async function confirmDiscardCurrentSection(keepHomeworkSettings = false) {
   if (tab.value === 'terms' && termWriting.value) {
     errorMessage.value = '正在提交学期操作，请等结果返回后再切换。';
     return false;
   }
-  return !currentSectionHasUnsavedChanges.value || await confirmAction({
+  return !sectionHasUnsavedChanges(keepHomeworkSettings) || await confirmAction({
     title: "放弃未保存的修改？",
     message: tab.value === 'migration'
       ? '离开会清除此页输入的口令和 PIN。正在进行的验证或下载将关闭，源服务器可能已生成迁移包。'
@@ -2066,8 +2068,10 @@ function sharesNpepManager(section) {
 async function navigateAdminTab(value, discardConfirmed = false) {
   value = normalizeAdminSection(value);
   if (!ADMIN_TABS.has(String(value)) || value === tab.value) return true;
-  // The shared manager keeps drafts only when both sections are live in the same scope.
-  if (!discardConfirmed && !sharesNpepManager(value) && !await confirmDiscardCurrentSection()) return false;
+  const keepHomeworkSettings = ['screens', 'teachers'].includes(tab.value) && ['screens', 'teachers'].includes(value) &&
+    !interceptSection.value && !shouldInterceptSection(value);
+  // Both live panels keep the same school-wide homework draft and pending write.
+  if (!discardConfirmed && !sharesNpepManager(value) && !await confirmDiscardCurrentSection(keepHomeworkSettings)) return false;
   if (explicitPageScope.value?.section !== value) explicitPageScope.value = null;
   tab.value = value;
   return true;

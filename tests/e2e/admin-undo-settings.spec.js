@@ -114,7 +114,9 @@ for (const width of [1440, 540]) for (const outcome of ['success', 'failure']) {
   test(`quick settings navigation preserves the pending save's ${outcome} at ${width}px`, async ({browser}) => {
     const started = deferred(), release = deferred();
     let reads = 0;
+    const writes = [];
     const settings = {
+      schoolId: 'school', versions: {quickDeadlines: 1, quickInputs: 4}, subjects: [],
       quickDeadlines: [{label: '明早', dayOffset: 1, time: '07:30'}],
       quickInputs: [{label: '练习', text: '完成练习', group: '常用', subjectIds: [], insertMode: 'INLINE'}],
     };
@@ -124,24 +126,34 @@ for (const width of [1440, 540]) for (const outcome of ['success', 'failure']) {
           reads++;
           return route.fulfill({json: {data: settings}});
         }
+        const body = route.request().postDataJSON();
+        writes.push(body);
         started.resolve(); await release.promise;
-        if (outcome === 'failure') return route.fulfill({status: 503, json: {message: '本次保存失败'}});
-        return route.fulfill({json: {data: route.request().postDataJSON()}});
+        if (outcome === 'failure') return route.fulfill({status: 422, json: {message: '本次保存失败'}});
+        return route.fulfill({json: {data: {requestId: body.requestId, settings: {...settings,
+          quickDeadlines: body.quickDeadlines, versions: {...settings.versions, quickDeadlines: 2}}}}});
       });
     });
     try {
       const card = s.page.locator('.v-card').filter({has: s.page.locator('.v-card-title', {hasText: '作业快捷截止时间'})});
-      await expect(card.getByLabel('按钮名称', {exact: true})).toHaveValue('明早');
+      const label = card.getByLabel('按钮名称', {exact: true});
+      const save = card.getByRole('button', {name: '保存截止时间', exact: true});
+      await expect(label).toHaveValue('明早');
+      await label.fill('新截止时间');
       const originalReads = reads;
-      await card.getByRole('button', {name: '保存全校配置', exact: true}).click(); await started.promise;
+      await save.click(); await started.promise;
+      expect(writes).toEqual([{requestId: expect.any(String), expectedVersions: {quickDeadlines: 1},
+        quickDeadlines: [{label: '新截止时间', dayOffset: 1, time: '07:30'}]}]);
       await navigate(s.page, '教师分配');
       await expect(s.page.locator('.v-card-title', {hasText: '作业快捷输入'})).toBeVisible();
       await navigate(s.page, '大屏设备');
-      await expect(card.getByRole('button', {name: '保存全校配置', exact: true})).toHaveClass(/v-btn--loading/);
+      await expect(save).toHaveClass(/v-btn--loading/);
       expect(reads).toBe(originalReads);
       release.resolve();
-      await expect(s.page.locator('.v-alert').filter({hasText: outcome === 'success' ? '全校作业快捷时间和快捷词已保存' : '本次保存失败'})).toBeVisible();
-      await expect(card.getByRole('button', {name: '保存全校配置', exact: true})).not.toHaveClass(/v-btn--loading/);
+      await expect(s.page.locator('.v-alert').filter({hasText: outcome === 'success' ? '截止时间已保存' : '本次保存失败'})).toBeVisible();
+      await expect(save).not.toHaveClass(/v-btn--loading/);
+      await expect(label).toHaveValue('新截止时间');
+      expect(writes).toHaveLength(1);
       expect(s.errors).toEqual([]);
     } finally { release.resolve(); await s.context.close(); }
   });

@@ -57,8 +57,10 @@ async function openSections(browser, width, section, policy) {
         ...(request.method() === 'GET' && {body})});
     });
     await context.addCookies([{name: 'test-download-cookie', value: 'excluded', url: origin}]);
-    await context.route(url => url.origin === api && url.pathname === '/api/v2/me/schools', route =>
-      reply(route, schools.map(school => ({role: 'ADMIN', school}))));
+    await context.route(url => url.origin === api && url.pathname === '/api/v2/me/schools', async route => {
+      await policy.permissionWait?.wait;
+      return reply(route, schools.map(school => ({role: 'ADMIN', school})));
+    });
     await context.route(`${api}/api/v2/catalog/schools`, route => reply(route, policy.publicSchools ?? [second, first, noTerm]));
     await context.route(`${api}/accounts/local/login`, route => {
       trace.logins.push(route.request().postDataJSON().schoolCode);
@@ -660,6 +662,7 @@ for (const [width, section, other] of [[1440, ...studySections], [390, ...studyS
 test('0.1.6 can retire seating only, and a declined seating bookmark leaves the live study draft intact', async ({browser}, testInfo) => {
   const policy = {npep: true, declaration: {adminRetiredSections: studySections}};
   const {page, trace, context, errors} = await openSections(browser, 1440, 'npep-noise', policy);
+  const permissionWait = deferred();
   try {
     const settings = page.locator('.study-settings');
     await expect(settings).toBeVisible();
@@ -669,8 +672,13 @@ test('0.1.6 can retire seating only, and a declined seating bookmark leaves the 
     await page.getByRole('option', {name: '关闭自习展示与拍照', exact: true}).click();
     const draft = settings.getByText('关闭本范围的自习展示与拍照策略', {exact: false});
     await expect(draft).toBeVisible();
+    const initialSettingsReads = trace.npep.filter(([, path]) => path.endsWith('/study-settings')).length;
+    policy.permissionWait = permissionWait;
     const permissions = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v2/me/schools');
     await page.getByRole('button', {name: '刷新', exact: true}).click();
+    await expect(page.getByText('正在核验原学校和学期…', {exact: true})).toBeVisible();
+    await expect(settings).toBeHidden();
+    permissionWait.release();
     await permissions;
     await expect(draft).toBeVisible();
 
@@ -685,7 +693,8 @@ test('0.1.6 can retire seating only, and a declined seating bookmark leaves the 
     await page.getByRole('button', {name: '取消', exact: true}).click();
     await pending;
     await expect(draft).toBeVisible();
-    await expect(page).toHaveURL(/section=npep-noise/);
+    await expect(page).toHaveURL(/section=npep-(?:noise|study)(?:&|$)/);
+    expect(trace.npep.filter(([, path]) => path.endsWith('/study-settings'))).toHaveLength(initialSettingsReads);
     expect(trace.npep).toHaveLength(before);
     const confirm = visit(page, 'npep-seating', 'school', 'term');
     await page.getByRole('button', {name: '放弃并离开', exact: true}).click();
@@ -696,5 +705,5 @@ test('0.1.6 can retire seating only, and a declined seating bookmark leaves the 
     expect(trace.npep).toHaveLength(before);
     expect(errors).toEqual([]);
     await writeFile(testInfo.outputPath('requests.json'), JSON.stringify(trace, null, 2));
-  } finally { await context.close(); }
+  } finally { permissionWait.release(); await context.close(); }
 });
