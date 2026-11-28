@@ -26,8 +26,8 @@ permissions:
 jobs:
   current:
     # Merge the desktop provider workflow before enabling this caller.
-    uses: tempChanghong/NPEduTools/.github/workflows/npep-current.yml@aa2cc5e716790395d9c65524895c1f0fb74f2546
+    uses: tempChanghong/NPEduTools/.github/workflows/npep-current.yml@df3df18d139a041d12c71af5437f48ebde687c22
     with:
-      desktop_sha: ${{ inputs.desktop_sha || (github.event_name == 'pull_request' && 'aa2cc5e716790395d9c65524895c1f0fb74f2546') || '' }}
+      desktop_sha: ${{ inputs.desktop_sha || (github.event_name == 'pull_request' && 'df3df18d139a041d12c71af5437f48ebde687c22') || '' }}
       web_sha: ${{ inputs.web_sha || '' }}
-      backend_sha: ${{ inputs.backend_sha || (github.event_name == 'pull_request' && '6c4f31c1e6e03492d27a8a664d3f46b0e9370a8a') || '' }}
+      backend_sha: ${{ inputs.backend_sha || (github.event_name == 'pull_request' && '26efb6623958aa01fc80fd131e4635960ec5b080') || '' }}
