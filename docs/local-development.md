@@ -89,4 +89,4 @@ NPEduTools 的学校服务地址填写 **`http://localhost:3000`**（不加 `/ap
 
 在 NPEduTools 执行 `./scripts/test-npep-n4.ps1 -CheckOnly -Browser -Database` 只核对三仓依赖和契约，不连接当前开发库。完整自动验收用 `./scripts/test-npep-n4.ps1 -Browser -Database`，兼容 PowerShell 5.1；模拟音频、隔离浏览器与临时原生 PostgreSQL，不使用 Docker 或真实麦克风。
 
-每次结果位于桌面仓 `.artifacts/npep-n4/<本次编号>/result.json`，未选择的阶段单列，自动通过不代表真实设备验收或可发布。详细操作见相邻 `NPEduTools/docs/npep/N4-UNIFIED-ACCEPTANCE-20261001.md`。
+每次结果位于桌面仓 `.artifacts/npep-n4/<本次编号>/result.json`，未选择的阶段单列，自动通过不代表真实设备验收或可发布。详细操作见相邻 `NPEduTools/docs/archive/npep/N4-UNIFIED-ACCEPTANCE-20261001.md`。

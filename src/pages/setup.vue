@@ -12,7 +12,7 @@
             variant="tonal"
           >
             <v-icon
-              icon="mdi-server-cog-outline"
+              icon="mdi-server-network"
               size="32"
             />
           </v-avatar>
@@ -53,16 +53,16 @@
         >
           <v-empty-state
             icon="mdi-check-decagram-outline"
-            text="初始化入口已经锁定。请使用学校管理员账号继续管理学校。"
+            text="学校已开通。请使用 Windows 管理端 NPEduConsole 管理学校。"
             title="实例已经完成初始化"
           >
             <template #actions>
               <v-btn
                 color="primary"
                 prepend-icon="mdi-view-dashboard-outline"
-                to="/classworks-admin"
+                :to="schoolManagementEntryPath"
               >
-                进入学校管理
+                查看管理入口
               </v-btn>
               <v-btn
                 prepend-icon="mdi-home-outline"
@@ -74,6 +74,47 @@
           </v-empty-state>
         </v-card>
 
+        <div
+          v-else-if="checkingEntry && !webSelected"
+          class="d-flex flex-wrap align-center ga-3"
+          aria-live="polite"
+        >
+          <span>正在检查可用的配置方式…</span>
+          <v-btn
+            variant="text"
+            @click="continueOnWeb"
+          >
+            继续使用网页版
+          </v-btn>
+        </div>
+        <SetupDesktopHandoff
+          v-else-if="showDesktop"
+          :release="desktopRelease"
+          :addresses="desktopAddresses"
+          :resuming="status.state === 'CONFIGURING'"
+          @continue-web="continueOnWeb"
+        />
+        <v-card
+          v-else-if="progressRead"
+          class="rounded-xl pa-6"
+          elevation="2"
+          aria-live="polite"
+        >
+          <h2 class="text-h6">
+            {{ progressRead.label }}
+          </h2>
+          <p class="my-3">
+            {{ progressError || '正在读取开通进度…' }}
+          </p>
+          <v-btn
+            v-if="progressError"
+            color="primary"
+            :loading="readingProgress"
+            @click="retryProgress"
+          >
+            {{ needsSetupKey ? '重新验证部署密钥' : '重新读取开通进度' }}
+          </v-btn>
+        </v-card>
         <template v-else>
           <v-card
             class="rounded-xl mb-5"
@@ -86,9 +127,9 @@
                   :key="item.value"
                   class="stage-item"
                   :class="{active: stage === item.value, done: stage > item.value}"
-                  :disabled="item.value > unlockedStage"
+                  :disabled="saving || item.value > unlockedStage || (item.value === 2 && coreSaved)"
                   type="button"
-                  @click="stage = item.value"
+                  @click="openSetupStage(item.value)"
                 >
                   <span>{{ stage > item.value ? '✓' : index + 1 }}</span><div>{{ item.title }}</div>
                 </button>
@@ -96,6 +137,20 @@
             </v-card-text>
           </v-card>
 
+          <v-alert
+            v-if="templateErrors[stage]"
+            class="mb-4"
+            type="warning"
+            variant="tonal"
+          >
+            {{ templateErrors[stage] }}。可以使用自己的配置或暂时跳过本步。
+            <v-btn
+              variant="text"
+              @click="openSetupStage(stage)"
+            >
+              重新读取示例
+            </v-btn>
+          </v-alert>
           <v-window v-model="stage">
             <v-window-item :value="1">
               <v-card
@@ -154,7 +209,7 @@
                       prepend-icon="mdi-refresh"
                       size="small"
                       variant="tonal"
-                      @click="loadStatus"
+                      @click="retryEntry"
                     >
                       重新检查
                     </v-btn>
@@ -595,7 +650,7 @@
                     </v-btn>
                     <v-btn
                       variant="text"
-                      @click="goToStage(4)"
+                      @click="openSetupStage(4)"
                     >
                       暂不配置
                     </v-btn>
@@ -959,7 +1014,7 @@
                 @copy-credential="copyCredential"
                 @download-credentials="downloadCredentials"
                 @finish="finishSetup"
-                @return-to-configuration="stage = 3"
+                @return-to-configuration="openSetupStage(3)"
                 @run-login-test="runLoginTest"
                 @test-credential="testCredential"
               />
@@ -974,9 +1029,13 @@
 <script setup>
 import {computed, defineComponent, h, onBeforeUnmount, onMounted, reactive, ref} from "vue";
 import {useRouter} from "vue-router";
-import {completeInstanceSetup, createInstanceSetupScreen, createInstanceSetupSession, describeApiError, getInstanceSetupContext, getInstanceSetupOrganizationTemplate, getInstanceSetupStaffConfigurationTemplate, getInstanceSetupStatus, importInstanceMigration, importInstanceSetupOrganization, importInstanceSetupStaffConfiguration, importInstanceSetupTeachers, initializeInstanceCore, previewInstanceMigration, verifyInstanceSetupLogin} from "@/utils/classworksV2Client";
+import {clearSetupToken, completeInstanceSetup, createInstanceSetupScreen, createInstanceSetupSession, describeApiError, getInstanceSetupContext, getInstanceSetupOrganizationTemplate, getInstanceSetupStaffConfigurationTemplate, getInstanceSetupStatus, importInstanceMigration, importInstanceSetupOrganization, importInstanceSetupStaffConfiguration, importInstanceSetupTeachers, initializeInstanceCore, loginWithSchoolAccount, previewInstanceMigration, readInstanceMigrationReceipt, verifyInstanceSetupLogin} from "@/utils/classworksV2Client";
+import {readLegacyOrganizationFile} from "@/utils/legacyOrganizationFile.js";
 import {getServerUrl} from "@/utils/socketClient";
 import SetupCompletionPanel from "@/components/setup/SetupCompletionPanel.vue";
+import SetupDesktopHandoff from "@/components/setup/SetupDesktopHandoff.vue";
+import {checkSetupDeployment, getConsoleRelease, setupAddresses} from "@/utils/consoleRelease.js";
+import {schoolManagementEntryPath} from "@/utils/schoolManagementEntry.js";
 
 const ValidationSummary = defineComponent({
   props: {report: {type: Object, required: true}},
@@ -996,7 +1055,22 @@ const errorMessage = ref("");
 const status = ref(null);
 const statusLoadError = ref("");
 const apiServerUrl = getServerUrl();
+const desktopAddresses = setupAddresses(window.location.origin, apiServerUrl);
+const desktopRelease = ref(null);
+const checkingEntry = ref(true);
+const webSelected = ref(false);
+const entryRequest = new window.AbortController();
+const setupLifetime = new window.AbortController();
+const desktopEligible = computed(() => desktopAddresses && status.value?.canStart === true &&
+  status.value.supportsDesktopSetup === true && ["NEW", "CONFIGURING"].includes(status.value.state));
+const showDesktop = computed(() => !webSelected.value && desktopEligible.value && desktopRelease.value);
 const setupContext = ref(null);
+const progressRead = ref(null);
+const progressError = ref("");
+const readingProgress = ref(false);
+const needsSetupKey = ref(false);
+const coreSaved = ref(false);
+let resumeAfterAuthorization = null;
 const setupMode = ref("QUICK");
 const stage = ref(1);
 const unlockedStage = ref(1);
@@ -1008,6 +1082,8 @@ const showMigrationPassphrase = ref(false);
 const migrationPreview = ref(null);
 const migrationResult = ref(null);
 const organizationText = ref("");
+const templateErrors = reactive({});
+let suggestedStaffText = "";
 const organizationReport = ref(null);
 const teacherReport = ref(null);
 const teacherImportMode = ref("FORM");
@@ -1126,12 +1202,14 @@ async function readJsonFile(value, onText, onError) {
   }
 }
 async function loadOrganizationFile(value) {
-  await readJsonFile(value, text => {
-    organizationText.value = text;
+  const file = selectedFile(value);
+  if (!file) return;
+  try {
+    organizationText.value = JSON.stringify(await readLegacyOrganizationFile(file), null, 2);
     organizationReport.value = null;
-  }, message => {
-    organizationReport.value = {valid: false, errors: [{message}], warnings: []};
-  });
+  } catch (error) {
+    organizationReport.value = {valid: false, errors: [{message: error.message}], warnings: []};
+  }
 }
 async function loadStaffConfigurationFile(value) {
   await readJsonFile(value, text => {
@@ -1177,7 +1255,28 @@ function rememberCredential(entry) {
   else credentialEntries.push(entry);
   credentialsAcknowledged.value = false;
 }
+let ownerAwaitingVerification = null;
+async function verifyOwnerForDelivery() {
+  const candidate = ownerAwaitingVerification;
+  if (!candidate) return;
+  let result;
+  try {
+    result = await verifyInstanceSetupLogin({kind: "OWNER", schoolCode: candidate.schoolCode, username: candidate.username, password: candidate.secret});
+  } catch (error) {
+    if (candidate !== ownerAwaitingVerification) return;
+    if (error.response?.data?.code !== "SETUP_LOGIN_TEST_FAILED") throw error;
+    ownerAwaitingVerification = null;
+    deliveryWarning.value = "学校已创建。请用现有管理员的原 PIN 验证，本次填写的 PIN 无法用于交付。";
+    return;
+  }
+  if (candidate !== ownerAwaitingVerification) return;
+  if (result?.kind !== "OWNER" || result.account !== candidate.username) throw Error("服务器尚未确认原管理员账号，请重新读取。");
+  ownerAwaitingVerification = null;
+  rememberCredential(candidate);
+  useCredentialForTest(candidate);
+}
 function clearCredentialMemory() {
+  ownerAwaitingVerification = null;
   credentialEntries.splice(0);
   loginTest.password = "";
 }
@@ -1209,11 +1308,22 @@ async function testCredential(item) {
   useCredentialForTest(item);
   await runLoginTest();
 }
+let declarationSeen = false;
+async function verifySetupAddress() {
+  const matches = await checkSetupDeployment(desktopAddresses, setupLifetime.signal);
+  if (declarationSeen && !matches) throw Error("先前可读的网页部署声明已不可用，请联系部署人员核对后重试。");
+  if (matches) declarationSeen = true;
+}
 async function loadStatus() {
   loading.value = true;
   statusLoadError.value = "";
   try {
-    status.value = await getInstanceSetupStatus();
+    const latest = await getInstanceSetupStatus();
+    if (latest.supportsDesktopSetup && desktopAddresses) {
+      await verifySetupAddress();
+    }
+    status.value = latest;
+    return latest;
   } catch (error) {
     status.value = null;
     statusLoadError.value = describeApiError(error, "请检查 API 域名、HTTPS 反向代理和 CORS 配置");
@@ -1221,24 +1331,116 @@ async function loadStatus() {
     loading.value = false;
   }
 }
-async function loadSetupResources(forceOrganizationTemplate = false, forceStaffTemplate = false) {
-  const [context, template, staffTemplate] = await Promise.all([getInstanceSetupContext(), getInstanceSetupOrganizationTemplate(), getInstanceSetupStaffConfigurationTemplate()]);
+async function loadSetupResources(target, refreshStaff) {
+  const context = await getInstanceSetupContext();
   setupContext.value = context;
-  if (!organizationText.value || forceOrganizationTemplate) organizationText.value = JSON.stringify(adaptOrganizationTemplate(template, context), null, 2);
-  if (!staffConfigurationText.value || forceStaffTemplate) staffConfigurationText.value = JSON.stringify(adaptStaffConfigurationTemplate(staffTemplate, context), null, 2);
   if (!teachers.length) addTeacher();
+  delete templateErrors[target];
+  try {
+    if (target === 3 && !organizationText.value) {
+      const template = await getInstanceSetupOrganizationTemplate();
+      organizationText.value = JSON.stringify(adaptOrganizationTemplate(template, context), null, 2);
+    }
+    if (target === 4 && (!staffConfigurationText.value || (refreshStaff && staffConfigurationText.value === suggestedStaffText))) {
+      // Discard only an automatically generated sample that belongs to the old organization.
+      if (refreshStaff && staffConfigurationText.value === suggestedStaffText) staffConfigurationText.value = "";
+      const template = await getInstanceSetupStaffConfigurationTemplate();
+      suggestedStaffText = JSON.stringify(adaptStaffConfigurationTemplate(template, context), null, 2);
+      staffConfigurationText.value = suggestedStaffText;
+    }
+  } catch (error) {
+    if (error.response?.status === 401 || error.response?.status === 403) throw error;
+    templateErrors[target] = target === 3 ? "班级组织示例暂时无法读取" : "师资示例暂时无法读取";
+  }
+}
+
+// The write has already succeeded. Keep its credentials in this page while retrying only the reads.
+async function continueSetup(label, target = null, refreshStaff = false) {
+  progressRead.value = {label, target, refreshStaff};
+  await readProgress();
+}
+async function readProgress() {
+  if (readingProgress.value || !progressRead.value) return;
+  readingProgress.value = true;
+  progressError.value = "";
+  try {
+    const status = await loadStatus();
+    if (!status) throw Error(statusLoadError.value);
+    if (status.state === "COMPLETED") {
+      progressRead.value = null;
+      clearSetupToken();
+      clearCredentialMemory();
+      return;
+    }
+    const counts = status.counts ?? {};
+    const target = progressRead.value.target;
+    const resumeStage = !counts.owners || !counts.activeTerms ? 2 : !counts.workspaces ? 3 : !counts.teacherAccounts ? 4 : 5;
+    let next = target ?? resumeStage;
+    if (target === "check-creation") {
+      next = status.state === "NEW" ? 2 : 6;
+      if (next === 2) errorMessage.value = "尚未读到已创建的学校。草稿已保留，请核对后再决定是否提交。";
+    } else if (target === "check-completion") {
+      next = 6;
+      errorMessage.value = "服务器仍显示尚未完成初始化，请核对后再次确认。";
+    }
+    if (next !== 2) {
+      coreSaved.value = true;
+      await loadSetupResources(next, progressRead.value.refreshStaff);
+      await verifyOwnerForDelivery();
+      if (target === "check-creation") {
+        const {school, term} = setupContext.value;
+        deliveryWarning.value = `服务器已有学校 ${school.name}（${school.code}），学期为${term.name}。请用该校所有者账号验证；此次填写的 PIN 未列入交付清单。`;
+        form.pin = form.pinConfirm = form.sharedPassword = form.sharedPasswordConfirm = "";
+        loginTest.kind = "OWNER";
+        loginTest.username = loginTest.password = "";
+        verifiedKinds.OWNER = false;
+      }
+    }
+    goToStage(next);
+    progressRead.value = null;
+  } catch (error) {
+    needsSetupKey.value = ["SETUP_TOKEN_INVALID", "SETUP_TOKEN_EXPIRED"].includes(error.response?.data?.code);
+    progressError.value = needsSetupKey.value ? "安装授权已过期，请重新验证部署密钥以继续读取。" :
+      describeApiError(error, "暂时无法读取开通进度。请恢复连接后重试。");
+  } finally {
+    readingProgress.value = false;
+  }
+}
+function retryProgress() {
+  if (!needsSetupKey.value) return readProgress();
+  resumeAfterAuthorization = progressRead.value;
+  progressRead.value = null;
+  needsSetupKey.value = false;
+  stage.value = unlockedStage.value = 1;
+}
+function openSetupStage(value) {
+  if (value === 2 && coreSaved.value) return;
+  if (templateErrors[value] || (value === 3 && !organizationText.value) || (value === 4 && !staffConfigurationText.value))
+    return continueSetup("读取开通资料", value, Boolean(templateErrors[value]));
+  goToStage(value);
 }
 async function authorizeSetup() {
   saving.value = true;
   errorMessage.value = "";
   try {
+    if (status.value?.supportsDesktopSetup && desktopAddresses) {
+      try {
+        await verifySetupAddress();
+      } catch (error) {
+        setupKey.value = "";
+        status.value = null;
+        statusLoadError.value = describeApiError(error, "暂时无法核对网页与 KV 地址。");
+        return;
+      }
+    }
     await createInstanceSetupSession(setupKey.value);
     setupKey.value = "";
-    if (status.value?.counts?.owners && status.value?.counts?.activeTerms) {
-      await loadSetupResources(true);
-      stage.value = status.value?.counts?.workspaces ? (status.value?.counts?.teacherAccounts ? 5 : 4) : 3;
-      unlockedStage.value = Math.max(3, stage.value);
-    } else { stage.value = 2; unlockedStage.value = 2; }
+    webSelected.value = true;
+    if (resumeAfterAuthorization) {
+      progressRead.value = resumeAfterAuthorization;
+      resumeAfterAuthorization = null;
+      await readProgress();
+    } else await continueSetup("部署密钥已验证");
   } catch (error) { errorMessage.value = describeApiError(error, "初始化密钥验证失败"); } finally { saving.value = false; }
 }
 async function previewMigration() {
@@ -1259,21 +1461,31 @@ async function importMigration() {
   saving.value = true;
   errorMessage.value = "";
   try {
-    migrationResult.value = await importInstanceMigration(selectedMigrationFile.value, migrationPassphrase.value);
+    const preview = migrationPreview.value;
+    try {
+      migrationResult.value = await importInstanceMigration(selectedMigrationFile.value, migrationPassphrase.value, preview.previewToken);
+    } catch (error) {
+      const status = error.response?.status;
+      if (!preview.previewToken || (status && status !== 408 && status < 500)) throw error;
+      migrationResult.value = await readInstanceMigrationReceipt(preview.manifest.migrationId);
+    }
     migrationPassphrase.value = "";
     migrationFile.value = null;
     migrationPreview.value = null;
     deliveryWarning.value = `已导入 ${migrationResult.value.school.name}。原账号 PIN 保持不变；所有用户需要重新登录，${migrationResult.value.screensRequireRebind} 台大屏需要重新绑定。`;
-    await Promise.all([loadStatus(), loadSetupResources()]);
     loginTest.kind = "OWNER";
     loginTest.username = "";
     loginTest.password = "";
-    goToStage(6);
+    await continueSetup("学校迁入已完成", 6);
   } catch (error) {
     errorMessage.value = describeApiError(error, "学校数据导入失败");
   } finally {
     saving.value = false;
   }
+}
+function uncertainWrite(error) {
+  const status = error.response?.status;
+  return !status || status === 408 || status >= 500;
 }
 async function initializeCore() {
   if (!coreInputValid.value) {
@@ -1283,19 +1495,27 @@ async function initializeCore() {
   saving.value = true;
   errorMessage.value = "";
   try {
-    const administratorPin = form.pin;
-    const sharedPassword = form.sharedPassword;
-    const result = await initializeInstanceCore({...form});
-    rememberCredential({id: `owner:${result.account.username}`, kind: "OWNER", name: result.account.name, schoolCode: result.school.code, username: result.account.username, secretLabel: "管理员 PIN", secret: administratorPin, detail: "学校首位所有者"});
-    if (form.teacherAuthMode === "SHARED_PASSWORD") {
-      rememberCredential({id: "shared-password", kind: "SHARED_PASSWORD", name: "全校教师通用口令", schoolCode: result.school.code, username: "（配合各教师短账号使用）", secretLabel: "通用教师口令", secret: sharedPassword, detail: "请仅交给教师，不要张贴在班级大屏旁"});
+    const input = {...form};
+    const hadLocalAccount = Boolean(status.value?.counts?.localAccounts);
+    const result = await initializeInstanceCore(input);
+    if (setupLifetime.signal.aborted) return;
+    loginTest.kind = "OWNER";
+    loginTest.username = result.account.username;
+    loginTest.password = "";
+    if (!hadLocalAccount && input.pin && input.username.trim().toLowerCase() === result.account.username) {
+      // A legacy bootstrap can create this same username between the status read and this submission.
+      ownerAwaitingVerification = {id: `owner:${result.account.username}`, kind: "OWNER", name: result.account.name, schoolCode: result.school.code, username: result.account.username, secretLabel: "管理员 PIN", secret: input.pin, detail: "学校首位所有者"};
+    } else deliveryWarning.value = "已沿用现有管理员账号，请使用原 PIN 验证登录。";
+    if (result.school.teacherAuthMode === "SHARED_PASSWORD") {
+      rememberCredential({id: "shared-password", kind: "SHARED_PASSWORD", name: "全校教师通用口令", schoolCode: result.school.code, username: "（配合各教师短账号使用）", secretLabel: "通用教师口令", secret: input.sharedPassword, detail: "请仅交给教师，不要张贴在班级大屏旁"});
     }
-    useCredentialForTest(credentialEntries.find(item => item.kind === "OWNER"));
     form.pin = ""; form.pinConfirm = ""; form.sharedPassword = ""; form.sharedPasswordConfirm = "";
-    await Promise.all([loadStatus(), loadSetupResources(true)]);
-    if (setupMode.value === "QUICK") goToStage(6);
-    else goToStage(3);
-  } catch (error) { errorMessage.value = describeApiError(error, "核心初始化失败"); } finally { saving.value = false; }
+    await continueSetup("学校与首位管理员已创建", setupMode.value === "QUICK" ? 6 : 3);
+  } catch (error) {
+    if (uncertainWrite(error) || ["SETUP_SCHOOL_EXISTS", "SETUP_ALREADY_COMPLETED"].includes(error.response?.data?.code))
+      await continueSetup("核对服务器上的建校结果", "check-creation");
+    else errorMessage.value = describeApiError(error, "核心初始化失败");
+  } finally { saving.value = false; }
 }
 function parsedOrganization() {
   try { return JSON.parse(organizationText.value); } catch (error) { organizationReport.value = {valid: false, errors: [{message: `JSON 格式错误：${error.message}`}], warnings: []}; return null; }
@@ -1310,7 +1530,11 @@ async function saveOrganization() {
   const document = parsedOrganization();
   if (!document) return;
   saving.value = true; errorMessage.value = "";
-  try { await importInstanceSetupOrganization(document, false); await Promise.all([loadStatus(), loadSetupResources(false, true)]); goToStage(4); } catch (error) { organizationReport.value = reportFromError(error); errorMessage.value = describeApiError(error, "组织配置导入失败"); } finally { saving.value = false; }
+  try {
+    await importInstanceSetupOrganization(document, false);
+    await continueSetup("班级组织已导入", 4, true);
+  } catch (error) { organizationReport.value = reportFromError(error); errorMessage.value = describeApiError(error, "组织配置导入失败"); }
+  finally { saving.value = false; }
 }
 async function saveTeachers() {
   if (!teacherRowsValid.value) {
@@ -1327,7 +1551,7 @@ async function saveTeachers() {
     assignments.forEach(item => {
       const secret = setupContext.value.school.teacherAuthMode === "LOCAL_PIN" ? item.pin : sharedSecret;
       if (!secret) {
-        deliveryWarning.value = "教师账号已经创建，但本次恢复的安装会话中没有学校通用教师口令明文，因此无法重新导出该口令。请使用部署时保存的口令，遗忘时在管理后台重置。";
+        deliveryWarning.value = "教师账号已经创建，但本次恢复的安装会话中没有学校通用教师口令明文，因此无法重新导出该口令。请使用部署时保存的口令，遗忘时在 NPEduConsole 的「账号与权限 → 教师登录设置」中更换。";
         return;
       }
       rememberCredential({
@@ -1342,7 +1566,7 @@ async function saveTeachers() {
       });
     });
     teachers.forEach(item => { item.pin = ""; item.pinConfirm = ""; });
-    await Promise.all([loadStatus(), loadSetupResources()]); goToStage(5);
+    await continueSetup("教师分配已保存", 5);
   } catch (error) { teacherReport.value = reportFromError(error); } finally { saving.value = false; }
 }
 function parsedStaffConfiguration() {
@@ -1408,8 +1632,7 @@ async function saveStaffConfiguration() {
     } else if ((result.credentials || []).length < (document.teachers || []).length) {
       deliveryWarning.value = "部分教师账号已经存在且使用 GENERATE_PIN，系统保留了原 PIN；原始 PIN 无法再次导出，需要时可在学校后台重置。";
     }
-    await Promise.all([loadStatus(), loadSetupResources()]);
-    goToStage(5);
+    await continueSetup("师资方案已导入", 5);
   } catch (error) {
     staffConfigurationReport.value = reportFromError(error);
     errorMessage.value = describeApiError(error, "教师配置导入失败");
@@ -1428,7 +1651,7 @@ async function saveScreen() {
     const created = await createInstanceSetupScreen(submitted);
     rememberCredential({id: `screen:${created.loginCode}`, kind: "SCREEN", name: created.name, schoolCode: setupContext.value.school.code, username: created.loginCode, secretLabel: "大屏 PIN", secret: submitted.pin, detail: created.administrativeClass?.name || "班级大屏"});
     screenForm.pin = ""; screenForm.pinConfirm = ""; screenForm.name = ""; screenForm.loginCode = ""; screenForm.administrativeClassId = ""; screenCreated.value = true;
-    await Promise.all([loadStatus(), loadSetupResources()]);
+    await continueSetup("大屏账号已创建", 5);
   } catch (error) { errorMessage.value = describeApiError(error, "大屏账号创建失败"); } finally { saving.value = false; }
 }
 function goToStage(value) { stage.value = value; unlockedStage.value = Math.max(unlockedStage.value, value); }
@@ -1437,14 +1660,21 @@ async function runLoginTest() {
   loginTest.message = "";
   loginTest.error = "";
   try {
-    const result = await verifyInstanceSetupLogin({
+    const credentials = {
       kind: loginTest.kind,
       schoolCode: setupContext.value?.school?.code || form.schoolCode,
       username: loginTest.username,
       password: loginTest.password,
-    });
+    };
+    const result = await verifyInstanceSetupLogin(credentials);
+    if (credentials.kind === "OWNER" && setupContext.value?.migrationId) {
+      await loginWithSchoolAccount(credentials);
+      loginTest.password = "";
+      loginTest.message = `${result.name || result.account} 已在目标服务器以学校所有者身份登录。`;
+    } else {
+      loginTest.message = `${result.name || result.account} 的${credentialTypes[loginTest.kind]}登录凭据验证通过；未签发登录令牌，也未绑定设备。`;
+    }
     verifiedKinds[loginTest.kind] = true;
-    loginTest.message = `${result.name || result.account} 的${credentialTypes[loginTest.kind]}登录凭据验证通过；未签发登录令牌，也未绑定设备。`;
   } catch (error) {
     verifiedKinds[loginTest.kind] = false;
     loginTest.error = describeApiError(error, "登录凭据验证失败");
@@ -1454,10 +1684,53 @@ async function runLoginTest() {
 }
 async function finishSetup() {
   saving.value = true; errorMessage.value = "";
-  try { status.value = await completeInstanceSetup(); clearCredentialMemory(); await router.replace("/classworks-admin"); } catch (error) { errorMessage.value = describeApiError(error, "无法完成初始化"); } finally { saving.value = false; }
+  try {
+    const restoredSchool = setupContext.value?.migrationId ? setupContext.value.school.id : undefined;
+    status.value = await completeInstanceSetup(restoredSchool);
+    clearCredentialMemory();
+    await router.replace("/classworks-admin");
+  } catch (error) {
+    if (uncertainWrite(error) || error.response?.data?.code === "SETUP_ALREADY_COMPLETED")
+      await continueSetup("核对初始化是否完成", "check-completion");
+    else errorMessage.value = describeApiError(error, "无法完成初始化");
+  } finally { saving.value = false; }
 }
-onMounted(loadStatus);
-onBeforeUnmount(clearCredentialMemory);
+function retryEntry() {
+  if (webSelected.value) return loadStatus();
+  checkingEntry.value = true;
+  return checkEntry();
+}
+async function checkEntry() {
+  try {
+    await loadStatus();
+    if (!entryRequest.signal.aborted && desktopEligible.value && window.crypto?.subtle) {
+      desktopRelease.value = await getConsoleRelease(entryRequest.signal);
+    }
+  } finally {
+    checkingEntry.value = false;
+  }
+}
+
+function continueOnWeb() {
+  webSelected.value = true;
+  entryRequest.abort();
+  if (!loading.value) void loadStatus();
+}
+
+function refreshDesktopStatus() {
+  if (document.visibilityState === "visible" && showDesktop.value && !loading.value) void loadStatus();
+}
+
+onMounted(() => {
+  void checkEntry();
+  document.addEventListener("visibilitychange", refreshDesktopStatus);
+});
+onBeforeUnmount(() => {
+  entryRequest.abort();
+  setupLifetime.abort();
+  document.removeEventListener("visibilitychange", refreshDesktopStatus);
+  clearCredentialMemory();
+});
 </script>
 
 <style scoped>

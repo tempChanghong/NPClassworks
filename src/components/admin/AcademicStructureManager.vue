@@ -113,17 +113,51 @@
                   type="warning"
                   variant="tonal"
                 >
-                  切换教师登录方式前，请确认现有教师已经具备对应凭据。学校 OWNER/ADMIN 仍使用自己的管理员 PIN。
+                  登录策略用于普通教师。已有会话保留，本校班级和作业访问按新方式重新核对。已有管理员可继续使用个人 PIN 或已授权的 OAuth。
                 </v-alert>
+                <v-alert
+                  v-if="currentSchoolReview"
+                  class="mb-4"
+                  type="info"
+                  variant="tonal"
+                  title="教师登录影响"
+                >
+                  {{ currentSchoolReview.impact.accountCount }} 个启用账号和 {{ currentSchoolReview.impact.invitationCount }} 条待认领邀请，
+                  {{ currentSchoolReview.impact.needsAttentionCount }} 项需要核对。
+                  <details
+                    v-if="currentSchoolReview.impact.rows.length"
+                    class="mt-2"
+                  >
+                    <summary>查看账号与邀请</summary>
+                    <div
+                      v-for="row in currentSchoolReview.impact.rows"
+                      :key="`${row.kind}:${row.id}`"
+                      class="mt-2"
+                    >
+                      <strong>{{ row.name }}</strong><span v-if="row.identity && row.identity !== row.name">（{{ row.identity }}）</span>
+                      <span v-if="row.workspaceName"> · {{ row.workspaceName }}</span>
+                      <div>{{ row.evidence }} · {{ row.nextLogin }}</div>
+                      <div>{{ row.currentAccess }}</div>
+                    </div>
+                  </details>
+                </v-alert>
+                <v-btn
+                  v-if="schoolReceiptPending"
+                  class="mb-3"
+                  variant="outlined"
+                  @click="readSchoolProfileReceipt"
+                >
+                  读取本次回执
+                </v-btn>
                 <v-btn
                   block
                   color="primary"
-                  :disabled="!schoolForm.name"
+                  :disabled="!schoolForm.name || !!schoolReceiptPending"
                   :loading="loading"
                   prepend-icon="mdi-content-save-outline"
                   @click="saveSchoolProfile"
                 >
-                  保存学校设置
+                  {{ reviewNeededForSchool ? (currentSchoolReview ? '确认保存学校设置' : '预览教师登录影响') : '保存学校设置' }}
                 </v-btn>
               </v-card-text>
             </v-card>
@@ -293,149 +327,28 @@
         </v-card>
       </v-window-item>
 
-      <v-window-item value="classes">
-        <v-row>
-          <v-col
-            cols="12"
-            lg="4"
-          >
-            <v-card class="rounded-xl">
-              <v-card-title class="pa-5 pb-2">
-                选择行政班
-              </v-card-title>
-              <v-card-text class="px-5 pb-5">
-                <v-select
-                  v-model="selectedClassId"
-                  :items="administrativeClassOptions"
-                  item-title="title"
-                  item-value="value"
-                  label="行政班"
-                  variant="outlined"
-                />
-                <v-select
-                  v-model="preset"
-                  :items="presetOptions"
-                  item-title="title"
-                  item-value="value"
-                  label="快速预设"
-                  variant="outlined"
-                />
-                <v-select
-                  v-if="['single-fixed', 'triple-fixed'].includes(preset)"
-                  v-model="presetFixedSubjectIds"
-                  :items="electiveSubjectOptions"
-                  chips
-                  closable-chips
-                  item-title="title"
-                  item-value="value"
-                  label="定班选科"
-                  multiple
-                  variant="outlined"
-                />
-                <v-btn
-                  block
-                  :disabled="preset === 'custom'"
-                  prepend-icon="mdi-auto-fix"
-                  variant="tonal"
-                  @click="applyPreset"
-                >
-                  应用预设
-                </v-btn>
-                <v-alert
-                  class="mt-4"
-                  type="info"
-                  variant="tonal"
-                >
-                  预设用于快速填充，应用后仍可逐科调整。
-                </v-alert>
-              </v-card-text>
-            </v-card>
-          </v-col>
-
-          <v-col
-            cols="12"
-            lg="8"
-          >
-            <v-card class="rounded-xl">
-              <v-card-title class="d-flex align-center flex-wrap ga-2 pa-5 pb-2">
-                {{ selectedAdministrativeClass?.name || "行政班授课规则" }}
-                <v-spacer />
-                <v-btn
-                  :loading="loading"
-                  prepend-icon="mdi-content-save-outline"
-                  color="primary"
-                  @click="saveSubjectRules(false)"
-                >
-                  保存规则
-                </v-btn>
-              </v-card-title>
-              <v-card-text class="px-5 pb-5">
-                <v-alert
-                  v-if="conflictingCourseGroups.length"
-                  class="mb-4"
-                  type="warning"
-                  variant="tonal"
-                >
-                  <div class="font-weight-bold mb-1">
-                    新规则与现有走班来源冲突
-                  </div>
-                  <div class="mb-3">
-                    {{ conflictingCourseGroups.map((item) => item.name).join("、") }} 仍将本班列为来源。
-                  </div>
-                  <v-btn
-                    color="warning"
-                    prepend-icon="mdi-link-off"
-                    size="small"
-                    variant="flat"
-                    @click="saveSubjectRules(true)"
-                  >
-                    解除这些来源关系并保存
-                  </v-btn>
-                </v-alert>
-
-                <div class="subject-rule-grid">
-                  <v-card
-                    v-for="subject in structure?.subjects || []"
-                    :key="subject.id"
-                    class="subject-rule-card"
-                    variant="outlined"
-                  >
-                    <v-card-text class="pa-4">
-                      <div class="d-flex align-center ga-2 mb-3">
-                        <v-avatar
-                          color="primary"
-                          size="32"
-                          variant="tonal"
-                        >
-                          {{ subject.name.slice(0, 1) }}
-                        </v-avatar>
-                        <div>
-                          <div class="font-weight-bold">
-                            {{ subject.name }}
-                          </div>
-                          <div class="text-caption text-medium-emphasis">
-                            {{ subjectCategoryLabel(subject.category) }}
-                          </div>
-                        </div>
-                      </div>
-                      <v-select
-                        v-model="ruleModes[subject.id]"
-                        :items="deliveryModeOptions"
-                        density="compact"
-                        hide-details
-                        item-title="title"
-                        item-value="value"
-                        label="授课方式"
-                        variant="outlined"
-                        @update:model-value="preset = 'custom'"
-                      />
-                    </v-card-text>
-                  </v-card>
-                </div>
-              </v-card-text>
-            </v-card>
-          </v-col>
-        </v-row>
+      <v-window-item
+        value="classes"
+        eager
+      >
+        <v-select
+          v-model="selectedClassId"
+          :items="administrativeClassOptions"
+          item-title="title"
+          item-value="value"
+          label="行政班"
+          variant="outlined"
+        />
+        <ClassSubjectRulesEditor
+          v-if="selectedClassId"
+          :school-id="props.schoolId"
+          :term-id="props.termId"
+          :class-id="selectedClassId"
+          :active="section === 'classes'"
+          @groups="section = 'groups'"
+          @saved="loadStructure"
+          @dirty="rulesDirty = $event"
+        />
       </v-window-item>
 
       <v-window-item value="groups">
@@ -1075,6 +988,8 @@
 </template>
 
 <script setup>
+import {onScopeDispose, ref, watch} from "vue";
+import ClassSubjectRulesEditor from "@/components/admin/ClassSubjectRulesEditor.vue";
 import AdminUndoSnackbar from "@/components/admin/AdminUndoSnackbar.vue";
 import {useAcademicStructureManager} from "@/composables/admin/useAcademicStructureManager";
 
@@ -1082,7 +997,10 @@ const props = defineProps({
   schoolId: {type: String, required: true},
   termId: {type: String, required: true},
 });
+const emit = defineEmits(['dirty']);
+const rulesDirty = ref(false);
 const {
+  hasDraft,
   undoOffer,
   undoBusy,
   remainingSeconds,
@@ -1092,14 +1010,14 @@ const {
   structure,
   schoolProfile,
   schoolForm,
+  currentSchoolReview,
+  reviewNeededForSchool,
+  schoolReceiptPending,
   loading,
   errorMessage,
   successMessage,
   selectedClassId,
-  ruleModes,
-  preset,
-  presetFixedSubjectIds,
-  conflictingCourseGroups,
+  loadStructure,
   courseGroupDialog,
   editingCourseGroupId,
   courseGroupForm,
@@ -1121,11 +1039,7 @@ const {
   organizationConflictRows,
   teacherAuthModeOptions,
   subjectCategoryOptions,
-  deliveryModeOptions,
-  presetOptions,
   administrativeClassOptions,
-  selectedAdministrativeClass,
-  electiveSubjectOptions,
   subjectOptions,
   gradeOptions,
   courseGroupSourceOptions,
@@ -1136,10 +1050,9 @@ const {
   acceptOrganizationServerVersion,
   keepOrganizationLocalDraft,
   saveSchoolProfile,
+  readSchoolProfileReceipt,
   openSubjectDialog,
   saveSubject,
-  applyPreset,
-  saveSubjectRules,
   openCourseGroupDialog,
   cancelImpactChange,
   confirmImpactChange,
@@ -1153,19 +1066,13 @@ const {
   openBatchClassDialog,
   saveBatchClasses,
 } = useAcademicStructureManager(props);
+watch(() => hasDraft.value || rulesDirty.value, dirty => emit('dirty', dirty));
+onScopeDispose(() => emit('dirty', false));
 </script>
 
 <style scoped>
-.subject-rule-grid {
-  display: grid;
-  gap: 12px;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-}
 .section-tabs--mobile { display: none; }
 
-.subject-rule-card {
-  min-width: 0;
-}
 
 .grade-grid {
   display: grid;

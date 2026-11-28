@@ -42,12 +42,18 @@ export async function createFlowHarness() {
   const root = fileURLToPath(new URL("../../", import.meta.url));
   const originals = new Map();
   const storage = memoryStorage();
+  const fetch = globalThis.fetch;
   const browser = Object.assign(new globalThis.EventTarget(), {
-    localStorage: storage, CustomEvent: globalThis.CustomEvent, setInterval, clearInterval, setTimeout, clearTimeout,
+    localStorage: storage, CustomEvent: globalThis.CustomEvent, AbortController: globalThis.AbortController,
+    setInterval, clearInterval, setTimeout, clearTimeout,
     location: {origin: "http://127.0.0.1", pathname: "/", hash: ""},
   });
   for (const [key, value] of Object.entries({
     window: browser, localStorage: storage, sessionStorage: memoryStorage(),
+    // The old account workflows run on a site with an explicit compatibility opt-in.
+    fetch: (url, options) => url === '/.well-known/npclassworks-deployment.json'
+      ? Promise.resolve(globalThis.Response.json({schemaVersion: 1, apiBaseUrl: serverUrl, adminLegacyManagementEnabled: true}))
+      : fetch(url, options),
     document: Object.assign(new globalThis.EventTarget(), {visibilityState: "visible"}),
     navigator: {onLine: true, locks: createBrowserLocks()},
   })) {
@@ -176,19 +182,19 @@ export async function createFlowHarness() {
       screenExit.beginScreenTemporaryExit(state.token, state.server, state.epoch);
     },
     async openAdminAccounts() {
-      const {default: page} = await vite.ssrLoadModule("/src/pages/classworks-admin.vue");
+      const {default: page} = await vite.ssrLoadModule("/src/components/admin/LegacySchoolManagement.vue");
       const router = createRouter({history: createMemoryHistory(), routes: [{path: "/classworks-admin", component: {}}]});
       await router.push("/classworks-admin?section=accounts&school=school&term=term");
       let state;
       const app = renderer.createApp({setup() {
-        state = page.setup({}, {expose() {}});
+        state = page.setup({legacyEnabled: true}, {expose() {}});
         return () => null;
       }});
       app.use(router);
       app.provide(matchedRouteKey, ref(router.currentRoute.value.matched[0]));
       app.provide(ssrContextKey, {});
       app.mount({}); mounted.push(app);
-      return {state, unmount() { mounted.splice(mounted.indexOf(app), 1); app.unmount(); }};
+      return {state, router, unmount() { mounted.splice(mounted.indexOf(app), 1); app.unmount(); }};
     },
     async openNpepManager() {
       const {useNpepManager} = await vite.ssrLoadModule('/src/composables/admin/useNpepManager.js');
@@ -288,7 +294,9 @@ export async function createFlowHarness() {
       }});
       app.use(currentPinia); app.provide(ssrContextKey, {});
       app.mount({}); mounted.push(app);
-      return {state, props, events};
+      return {state, props, events, unmount() {
+        mounted.splice(mounted.indexOf(app), 1); app.unmount();
+      }};
     },
     async openNotificationDelivery(publication) {
       const {default: component} = await vite.ssrLoadModule("/src/components/v2/NotificationDeliveryDialog.vue");
@@ -322,8 +330,8 @@ export async function createFlowHarness() {
       const {default: manager} = await vite.ssrLoadModule("/src/components/admin/AcademicStructureManager.vue");
       const props = reactive({...initialProps});
       let state;
-      const app = renderer.createApp({setup() {
-        state = manager.setup(props, {expose() {}});
+      const app = renderer.createApp({setup(_, context) {
+        state = manager.setup(props, context);
         return () => null;
       }});
       app.provide(ssrContextKey, {});

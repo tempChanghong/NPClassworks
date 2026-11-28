@@ -1,7 +1,9 @@
 export function buildSubjectRulePreset(subjects, preset, fixedSubjectIds = []) {
+  if (preset === "custom") return {};
   const fixedIds = new Set(fixedSubjectIds);
+  const electiveIds = new Set(subjects.filter(subject => subject.category !== "CORE").map(subject => subject.id));
   const requiredCount = preset === "single-fixed" ? 1 : preset === "triple-fixed" ? 3 : null;
-  if (requiredCount !== null && fixedIds.size !== requiredCount) {
+  if (requiredCount !== null && (fixedIds.size !== requiredCount || [...fixedIds].some(id => !electiveIds.has(id)))) {
     throw new Error(`${preset === "single-fixed" ? "单科" : "三科"}定班需要选择${requiredCount}门选科`);
   }
   return Object.fromEntries(subjects.map((subject) => {

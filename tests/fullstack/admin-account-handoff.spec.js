@@ -21,7 +21,7 @@ test('creating an administrator exports its submitted credentials while keeping 
     expect(submitted).toMatchObject({username: submittedUsername, name: '实际提交的管理员', pin: '1357'});
     await username.fill('later-admin'); await name.fill('后续未提交的草稿'); await pin.fill('2468');
     release();
-    await expect(page.getByText('第二管理员已创建；可用账号管理工具栏的下载按钮导出本次凭据。', {exact: true})).toBeVisible();
+    await expect(page.getByText('管理账号已创建。请交付本次凭据，由接任者重新登录。', {exact: true})).toBeVisible();
     await expect(username).toHaveValue('later-admin'); await expect(name).toHaveValue('后续未提交的草稿'); await expect(pin).toHaveValue('2468');
     const downloading = page.waitForEvent('download');
     await page.getByRole('button', {name: '下载本次初始凭据', exact: true}).click();

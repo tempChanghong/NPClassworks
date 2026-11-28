@@ -26,6 +26,14 @@ test("single-fixed presets keep every other elective available for walking class
   assert.equal(rules.chemistry, "COURSE_GROUP");
 });
 
+test("walking and custom presets ignore a fixed selection from a different preset", () => {
+  const rules = buildSubjectRulePreset(subjects, "all-walking", ["physics"]);
+  assert.equal(rules.chinese, "ADMIN_CLASS");
+  assert.equal(rules.physics, "COURSE_GROUP");
+  assert.equal(rules.chemistry, "COURSE_GROUP");
+  assert.deepEqual(buildSubjectRulePreset(subjects, "custom", ["physics"]), {});
+});
+
 test("fixed-count presets reject incomplete selections", () => {
   assert.throws(() => buildSubjectRulePreset(subjects, "triple-fixed", ["physics"]), /3门选科/);
 });

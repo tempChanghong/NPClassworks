@@ -14,6 +14,7 @@ const OAUTH_SCREEN_CONTEXT_KEY = "classworks-v2-oauth-screen-context";
 const OAUTH_VERIFIER_KEY = "classworks-v2-oauth-verifier";
 const SCREEN_TOKEN_KEY = "classworks-v2-screen-token";
 const SETUP_TOKEN_KEY = "classworks-v2-setup-token";
+const accountSessionListeners = new Set();
 
 const client = axios.create({
   timeout: 15000,
@@ -61,6 +62,32 @@ export function getAccountTokens() {
   return rawAccountTokens();
 }
 
+// Refreshing an access token leaves the refresh token (and the operator) unchanged.
+export function watchAccountSessionChange(callback) {
+  const identity = () => {
+    const {refreshToken, accessToken} = rawAccountTokens();
+    return refreshToken || accessToken;
+  };
+  let previous = identity();
+  function changed(external) {
+    const next = identity();
+    if (next === previous) return;
+    const wasSignedIn = Boolean(previous);
+    previous = next;
+    callback({wasSignedIn, external});
+  }
+  function onStorage(event) {
+    if (event.storageArea === window.localStorage &&
+      (event.key === null || event.key === ACCESS_TOKEN_KEY || event.key === REFRESH_TOKEN_KEY)) changed(true);
+  }
+  accountSessionListeners.add(changed);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    accountSessionListeners.delete(changed);
+  };
+}
+
 function assertScreenAccountContext(context = screenAccountContext()) {
   if (!screenAccountAccessAllowed() || context !== screenAccountContext()) {
     throw new axios.CanceledError("大屏临时退出已结束，请重新验证 PIN 后登录");
@@ -84,6 +111,7 @@ export function saveAccountTokens({accessToken, refreshToken}) {
   if (refreshToken) accountSessionVersion += 1;
   if (accessToken) localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
   if (refreshToken) localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
+  for (const changed of accountSessionListeners) changed(false);
   refreshSocketCredentials();
 }
 
@@ -91,6 +119,7 @@ export function clearAccountTokens() {
   accountSessionVersion += 1;
   localStorage.removeItem(ACCESS_TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
+  for (const changed of accountSessionListeners) changed(false);
   refreshSocketCredentials();
 }
 
@@ -120,10 +149,15 @@ function setupHeaders() {
   return {"X-Classworks-Setup-Token": sessionStorage.getItem(SETUP_TOKEN_KEY) || ""};
 }
 
-export async function getInstanceSetupStatus({timeout} = {}) {
-  return unwrap(await client.get("/api/v2/setup/status", {
+export async function getInstanceSetupStatus({timeout, signal} = {}) {
+  const status = unwrap(await client.get("/api/v2/setup/status", {
+    signal,
     ...(Number.isFinite(timeout) && timeout > 0 ? {timeout} : {}),
   }));
+  if (!["NEW", "CONFIGURING", "COMPLETED"].includes(status?.state)) {
+    throw new Error("该地址没有返回 KV 安装状态，请检查网页版本和 /api 网关转发。");
+  }
+  return status;
 }
 
 export async function createInstanceSetupSession(setupKey) {
@@ -183,8 +217,9 @@ export async function verifyInstanceSetupLogin(input) {
   return unwrap(await client.post("/api/v2/setup/verify-login", input, {headers: setupHeaders()}));
 }
 
-export async function completeInstanceSetup() {
-  const result = unwrap(await client.post("/api/v2/setup/complete", {}, {headers: setupHeaders()}));
+export async function completeInstanceSetup(schoolId) {
+  const path = schoolId ? "/api/v2/setup/desktop-complete" : "/api/v2/setup/complete";
+  const result = unwrap(await client.post(path, schoolId ? {schoolId} : {}, {headers: setupHeaders()}));
   clearSetupToken();
   return result;
 }
@@ -194,21 +229,32 @@ export async function previewInstanceMigration(file, passphrase) {
     headers: {
       ...setupHeaders(),
       "Content-Type": "application/vnd.npclassworks.transfer+json",
-      "X-NPClassworks-Migration-Passphrase": passphrase,
+      ...migrationPassphraseHeaders(passphrase),
     },
     timeout: 180000,
   }));
 }
 
-export async function importInstanceMigration(file, passphrase) {
+export async function importInstanceMigration(file, passphrase, previewToken) {
   return unwrap(await client.post("/api/v2/setup/migration/import", file, {
     headers: {
       ...setupHeaders(),
       "Content-Type": "application/vnd.npclassworks.transfer+json",
-      "X-NPClassworks-Migration-Passphrase": passphrase,
+      ...migrationPassphraseHeaders(passphrase),
+      ...(previewToken ? {"X-NPClassworks-Migration-Preview": previewToken} : {}),
     },
     timeout: 180000,
   }));
+}
+
+function migrationPassphraseHeaders(passphrase) {
+  if (/^[\x20-\x7E]+$/.test(passphrase)) return {"X-NPClassworks-Migration-Passphrase": passphrase};
+  const bytes = new globalThis.TextEncoder().encode(passphrase);
+  return {"X-NPClassworks-Migration-Passphrase-B64": btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "")};
+}
+
+export async function readInstanceMigrationReceipt(migrationId) {
+  return unwrap(await client.get(`/api/v2/setup/migration/receipts/${encodeURIComponent(migrationId)}`, {headers: setupHeaders()}));
 }
 
 function screenHeaders(extra = {}) {
@@ -370,11 +416,17 @@ export function describeApiError(error, fallback = "请求失败") {
 // Web uses administrator or screen credentials, never native device secrets.
 // Short pairing codes are displayed transiently, never persisted here.
 async function npepAdminRequest(method, path, {body, signal, params, version = "0.1", requestId = globalThis.crypto.randomUUID()} = {}) {
-  const session = version === "0.14" || version === "0.15" ? accountSession() : null;
-  const response = await client.request({method, url: `/api/v2/npep${path}`, signal, params, timeout: 10000,
-    headers: {"X-NPEP-Version": version, ...(method === "get" || version === "0.14" || version === "0.15" ? {"X-Request-Id": requestId} : {})},
-    ...(body ? {data: {...body, requestId}} : {}),
-  });
+  const session = ["0.14", "0.15", "0.17"].includes(version) ? accountSession() : null;
+  let response;
+  try {
+    response = await client.request({method, url: `/api/v2/npep${path}`, signal, params, timeout: 10000,
+      headers: {"X-NPEP-Version": version, ...(method === "get" || version === "0.14" || version === "0.15" ? {"X-Request-Id": requestId} : {})},
+      ...(body ? {data: {...body, requestId}} : {}),
+    });
+  } catch (error) {
+    if (session && !isCurrentAccountSession(session)) throw staleAccountRequest();
+    throw error;
+  }
   if (session && !isCurrentAccountSession(session)) throw staleAccountRequest();
   const value = response.data;
   if (value?.protocolVersion !== version || value.requestId !== requestId || !Number.isFinite(Date.parse(value.serverTime)) || !value.data) {
@@ -590,8 +642,8 @@ export async function startOAuthLogin(provider, returnPath = "/") {
 }
 
 export const classworksV2Api = {
-  async schools() {
-    return unwrap(await client.get("/api/v2/catalog/schools"));
+  async schools({signal} = {}) {
+    return unwrap(await client.get("/api/v2/catalog/schools", {signal}));
   },
   async currentTerm(schoolId) {
     return unwrap(await client.get("/api/v2/catalog/terms/current", {params: {schoolId}}));
@@ -638,8 +690,8 @@ export const classworksV2Api = {
       ...(screen ? {headers: screenHeaders()} : {}), signal,
     }));
   },
-  async profile() {
-    return unwrap(await client.get("/accounts/profile"));
+  async profile({signal} = {}) {
+    return unwrap(await client.get("/accounts/profile", {signal}));
   },
   async logout() {
     return unwrap(await client.post("/accounts/logout"));
@@ -668,10 +720,11 @@ export const classworksV2Api = {
   async myWorkspaces() {
     return unwrap(await client.get("/api/v2/me/workspaces"));
   },
-  async mySchools() {
+  async mySchools({signal} = {}) {
     // 权限上下文不能复用浏览器、代理或旧版 Service Worker 的缓存。
     // 时间戳也保证首次升级到新缓存策略前，旧 SW 不会命中历史响应。
     return unwrap(await client.get("/api/v2/me/schools", {
+      signal,
       params: {_permissionsAt: Date.now()},
     }));
   },
@@ -800,6 +853,22 @@ export const classworksV2Api = {
       params: {dryRun},
     }));
   },
+  async archivedOrganizationCatalog(schoolId, termId) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${encodeURIComponent(schoolId)}/organization-import`, {
+      params: {termId, archivedCorrection: true},
+    }));
+  },
+  async previewArchivedOrganization(schoolId, draft) {
+    return unwrap(await client.post(`/api/v2/admin/schools/${encodeURIComponent(schoolId)}/organization-import/preview`, draft));
+  },
+  async commitArchivedOrganization(schoolId, draft) {
+    return unwrap(await client.post(`/api/v2/admin/schools/${encodeURIComponent(schoolId)}/organization-import`, draft));
+  },
+  async archivedOrganizationReceipt(schoolId, requestId) {
+    return unwrap(await client.get(
+      `/api/v2/admin/schools/${encodeURIComponent(schoolId)}/organization-import/receipts/${encodeURIComponent(requestId)}`,
+    ));
+  },
   async workspaceMemberships(schoolId, termId) {
     return unwrap(await client.get(
       `/api/v2/admin/schools/${schoolId}/workspace-memberships`,
@@ -817,6 +886,12 @@ export const classworksV2Api = {
   },
   async updateManagedSchoolProfile(schoolId, input) {
     return unwrap(await client.patch(`/api/v2/admin/schools/${schoolId}/profile`, input));
+  },
+  async previewManagedSchoolProfile(schoolId, input) {
+    return unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/profile/preview`, input));
+  },
+  async managedSchoolProfileReceipt(schoolId, requestId) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/profile/requests/${encodeURIComponent(requestId)}`));
   },
   async createManagedSubject(schoolId, input) {
     return unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/subjects`, input));
@@ -878,6 +953,15 @@ export const classworksV2Api = {
       `/api/v2/admin/schools/${schoolId}/class-leaderships/${leadershipId}`,
     ));
   },
+  async staffResponsibilityPolicy(schoolId, termId) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/staff-responsibility-policy`, {params: {termId}}));
+  },
+  async previewStaffResponsibilityPolicy(schoolId, input) {
+    return unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/staff-responsibility-policy/preview`, input));
+  },
+  async staffResponsibilityPolicyReceipt(schoolId, requestId) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/staff-responsibility-policy/receipts/${requestId}`));
+  },
   async updateStaffResponsibilityPolicy(schoolId, input) {
     return unwrap(await client.put(
       `/api/v2/admin/schools/${schoolId}/staff-responsibility-policy`,
@@ -905,6 +989,21 @@ export const classworksV2Api = {
     return unwrap(await client.put(
       `/api/v2/admin/schools/${schoolId}/administrative-classes/${administrativeClassId}/subject-rules`,
       input,
+    ));
+  },
+  async classSubjectRules(schoolId, administrativeClassId, termId) {
+    return unwrap(await client.get(
+      `/api/v2/admin/schools/${schoolId}/administrative-classes/${administrativeClassId}/subject-rules`, {params: {termId}},
+    ));
+  },
+  async previewClassSubjectRules(schoolId, administrativeClassId, input) {
+    return unwrap(await client.post(
+      `/api/v2/admin/schools/${schoolId}/administrative-classes/${administrativeClassId}/subject-rules/preview`, input,
+    ));
+  },
+  async classSubjectRuleReceipt(schoolId, administrativeClassId, requestId) {
+    return unwrap(await client.get(
+      `/api/v2/admin/schools/${schoolId}/administrative-classes/${administrativeClassId}/subject-rules/receipts/${requestId}`,
     ));
   },
   async createManagedCourseGroup(schoolId, input) {
@@ -952,18 +1051,27 @@ export const classworksV2Api = {
       {type, payload},
     ));
   },
-  async auditLogs(schoolId, params = {}) {
-    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/audit-logs`, {params}));
+  async auditLogs(schoolId, params = {}, signal) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/audit-logs`, {params, signal}));
   },
-  async schoolMigrationReadiness(schoolId) {
+  async schoolMigrationReadiness(schoolId, {signal} = {}) {
     return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/migration/readiness`, {
-      timeout: 120000,
+      signal, timeout: 120000,
     }));
   },
-  async exportSchoolMigration(schoolId, input) {
+  async beginSchoolMigrationReauthentication(schoolId, requestId, {signal} = {}) {
+    const started = unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/migration/reauth`, {requestId}, {signal}));
+    if (!/^[A-Za-z0-9_-]{43}$/.test(started?.reauthId) || started.browserPath !== `accounts/oauth/migration/${started.reauthId}`)
+      throw new Error("服务器返回的迁移认证地址无效");
+    return {...started, uri: new URL(started.browserPath, `${baseUrl()}/`).href};
+  },
+  async schoolMigrationReauthenticationState(schoolId, reauthId, {signal} = {}) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/migration/reauth/${encodeURIComponent(reauthId)}`, {signal}));
+  },
+  async exportSchoolMigration(schoolId, input, {signal} = {}) {
     try {
       const response = await client.post(`/api/v2/admin/schools/${schoolId}/migration/export`, input, {
-        responseType: "blob",
+        signal, responseType: "blob",
         timeout: 180000,
       });
       const disposition = response.headers["content-disposition"] || "";
@@ -989,6 +1097,9 @@ export const classworksV2Api = {
   async updateSchoolHomeworkSettings(schoolId, input) {
     return unwrap(await client.put(`/api/v2/admin/schools/${schoolId}/homework-settings`, input));
   },
+  async schoolHomeworkSettingsReceipt(schoolId, requestId) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/homework-settings/receipts/${requestId}`));
+  },
   async createClassroomScreenAccount(schoolId, input) {
     return unwrap(await client.post(
       `/api/v2/admin/schools/${schoolId}/classroom-screen-accounts`,
@@ -1009,13 +1120,27 @@ export const classworksV2Api = {
   async schoolMembers(schoolId) {
     return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/members`));
   },
-  async managementOverview(schoolId, termId) {
-    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/management-overview`, {
-      params: {termId},
+  async managementOverview(schoolId, termId, {signal} = {}) {
+    const session = accountSession();
+    const result = unwrap(await client.get(`/api/v2/admin/schools/${encodeURIComponent(schoolId)}/management-overview`, {
+      signal, params: {termId, _permissionsAt: Date.now()},
     }));
+    if (!isCurrentAccountSession(session)) throw staleAccountRequest();
+    if (result?.school?.id !== schoolId || result?.term?.id !== termId || !result.summary || !Array.isArray(result.diagnostics))
+      throw new Error("服务器未返回原学校和学期的总览，请重新核对。");
+    return result;
   },
   async setTermStatus(termId, status) {
     return unwrap(await client.post(`/api/v2/admin/terms/${termId}/status`, {status}));
+  },
+  async previewTermStatus(schoolId, termId, input) {
+    return unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/term-preparation/terms/${termId}/status-preview`, input));
+  },
+  async commitTermStatus(schoolId, termId, input) {
+    return unwrap(await client.post(`/api/v2/admin/schools/${schoolId}/term-preparation/terms/${termId}/status`, input));
+  },
+  async termStatusReceipt(schoolId, requestId) {
+    return unwrap(await client.get(`/api/v2/admin/schools/${schoolId}/term-preparation/status-receipts/${requestId}`));
   },
   async cloneTerm(termId, input) {
     return unwrap(await client.post(`/api/v2/admin/terms/${termId}/clone`, input));

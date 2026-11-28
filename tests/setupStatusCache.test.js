@@ -18,12 +18,15 @@ function memoryStorage() {
 
 test("completed setup is remembered only for a completed instance", () => {
   const storage = memoryStorage();
-  assert.equal(rememberCompletedSetup({state: "NEW"}, storage), false);
-  assert.equal(hasCompletedSetup(storage), false);
-  assert.equal(rememberCompletedSetup({state: "COMPLETED"}, storage), true);
-  assert.equal(hasCompletedSetup(storage), true);
-  clearCompletedSetup(storage);
-  assert.equal(hasCompletedSetup(storage), false);
+  const api = "https://school.example.com";
+  storage.setItem("npclassworks:setup-completed", "true");
+  assert.equal(rememberCompletedSetup({state: "NEW"}, api, storage), false);
+  assert.equal(hasCompletedSetup(api, storage), false);
+  assert.equal(rememberCompletedSetup({state: "COMPLETED"}, api, storage), true);
+  assert.equal(hasCompletedSetup(api + "/", storage), true);
+  assert.equal(hasCompletedSetup("https://api.example.com", storage), false);
+  clearCompletedSetup(api, storage);
+  assert.equal(hasCompletedSetup(api, storage), false);
 });
 
 test("the route setup probe has a short bounded timeout", () => {

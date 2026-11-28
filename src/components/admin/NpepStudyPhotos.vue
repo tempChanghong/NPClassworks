@@ -1,7 +1,7 @@
 <template>
   <section class="study-photos">
     <h3>自习照片</h3>
-    <p>仅 OWNER 与第二管理员可查看。照片按拍摄时的班级保存，不在学生展示页显示。</p>
+    <p>仅本校所有者及管理员可查看。照片按拍摄时的班级保存。</p>
     <v-alert
       type="warning"
       variant="tonal"
@@ -164,7 +164,15 @@ function reset() {
 }
 const time = value => new Date(value).toLocaleString('zh-CN', {timeZone: 'Asia/Shanghai'});
 const description = p => p.isExitRecord ? `${p.reason === 'ProcessRecovery' ? '定时自习异常恢复' : '退出验证未通过'}记录关联的画面；此处时间为服务器收到记录的时间。` : `${p.sessionKind === 'Manual' ? '手动自习 · ' : ''}${p.reason === 'Noise' ? '连续超限' : p.reason === 'ProcessRecovery' ? '异常恢复后捕获' : '点击退出后台'} · ${p.level == null ? '无电平读数' : p.level.toFixed(1) + (p.unit === 'EstimatedDbA' ? ' 估算 dB(A)' : ' dBFS')} · 到期 ${time(p.expiresAt)}`;
-function problem(e) { if (e.code !== 'ERR_CANCELED') error.value = '照片请求未完成；请核对权限、服务器照片功能及当前班级后重试。'; }
+function problem(e) {
+  if (e.code === 'ERR_CANCELED') return;
+  if ([401, 403].includes(e.response?.status)) {
+    reset();
+    error.value = '当前登录已失效或已无本校照片查看权限。请重新核对账号和学校。';
+    return;
+  }
+  error.value = '照片请求未完成；请核对权限、服务器照片功能及当前班级后重试。';
+}
 watch(() => [props.schoolId, props.termId], async () => {
   reset(); classes.value = []; classId.value = null; term.value = null;
   const n = generation; controller = new AbortController(); busy.value = true;
@@ -173,7 +181,7 @@ watch(() => [props.schoolId, props.termId], async () => {
     if (n === generation) { classes.value = result.data.classes; term.value = result.data.termId; }
   } catch (e) { if (n === generation) problem(e); }
   finally { if (n === generation) busy.value = false; }
-}, {immediate: true});
+}, {immediate: true, flush: 'sync'});
 watch(classId, reset, {flush: 'sync'});
 async function load(next = null) {
   if (!classId.value || busy.value) return;
@@ -213,7 +221,9 @@ async function loadExits(next = null) {
 async function remove(photo) {
   if (busy.value) return;
   const n = generation;
-  if (!await confirmAction({title: '删除这张自习照片？', message: '在线照片将删除，设备重试不能恢复此照片。备份删除边界尚未确认。', confirmText: '删除', color: 'error'}) || n !== generation) return;
+  if (!await confirmAction({title: '删除这张自习照片？',
+    message: `${classes.value.find(row => row.id === classId.value)?.name || classId.value} · 拍摄于 ${time(photo.capturedAt)}。\n${description(photo)}。\n在线照片将删除，设备重试不能恢复此照片。备份副本的保留另由部署决定。`,
+    confirmText: '删除', color: 'error'}) || n !== generation || busy.value) return;
   busy.value = true; error.value = ''; controller?.abort(); controller = new AbortController();
   try { await npepStudyPhotosApi.remove(props.schoolId, photo.eventId, {signal: controller.signal}); if (n === generation) closePreview(); }
   catch (e) { if (n === generation) problem(e); return; }

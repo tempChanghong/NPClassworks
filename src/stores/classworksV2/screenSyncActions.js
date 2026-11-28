@@ -189,7 +189,7 @@ export const screenSyncActions = {
       });
       for (const command of result.commands || []) {
         if (!isCurrent()) return;
-        await this.executeScreenCommand(command, isCurrent);
+        await this.executeScreenCommand(command, isCurrent, result.receivedAt);
       }
     } catch (error) {
       if (!isCurrent()) return;
@@ -205,19 +205,29 @@ export const screenSyncActions = {
     }
   },
 
-  async executeScreenCommand(command, isCurrent = screenCommandGuard(this)) {
+  async executeScreenCommand(command, isCurrent = screenCommandGuard(this), serverTime) {
     if (!isCurrent()) return;
     const context = screenSyncContexts.get(this);
+    const scoped = Number.isSafeInteger(command.bindingRevision) && Number.isSafeInteger(command.credentialVersion);
+    const expires = Date.parse(command.expiresAt);
+    const clockDelta = (Date.parse(serverTime) || Date.now()) - Date.now();
+    const expired = () => Number.isFinite(expires) && Date.now() + clockDelta >= expires;
+    const matches = binding => binding?.id === this.screenSession?.binding?.id && binding?.npepBindingRevision === command.bindingRevision
+      && binding?.credentialVersion === command.credentialVersion;
     try {
+      if (expired()) return;
       if (command.type === "REFRESH_DATA") {
         // Configuration may change the workspace scope used by the feed request.
-        await this.bootstrapClassroomScreen({isCurrent});
+        const updated = await this.bootstrapClassroomScreen({isCurrent});
         if (!isCurrent()) return;
-        await this.loadScreenFeed({isCurrent});
+        if (!updated) throw new Error("未能重新读取大屏配置");
+        if (scoped && !matches(this.screenSession?.binding)) return;
+        const refreshed = await this.loadScreenFeed({isCurrent});
         if (!isCurrent()) return;
+        if (!refreshed) throw new Error("未能从学校服务重新读取作业数据");
         await classworksV2Api.acknowledgeClassroomScreenCommand(command.id, {
           success: true,
-          result: {message: "数据已刷新"},
+          result: {message: "数据已刷新", serverDataRead: true},
         });
         return;
       }
@@ -230,12 +240,22 @@ export const screenSyncActions = {
         });
         if (!isCurrent()) return;
         const schedule = delay => {
-          const timer = window.setTimeout(() => {
+          const timer = window.setTimeout(async () => {
             context.reloadTimers.delete(timer);
-            if (!isCurrent()) return;
+            if (!isCurrent() || expired()) return;
             // Editing or submitting may start while the acknowledgement is in flight.
-            if (isScreenReloadBlocked(this)) schedule(1000);
-            else window.location.reload();
+            if (isScreenReloadBlocked(this)) { schedule(1000); return; }
+            if (scoped) {
+              try {
+                const session = await classworksV2Api.classroomScreenSession();
+                if (!isCurrent() || expired() || !matches(session.binding)) return;
+              } catch (error) {
+                if (isCurrent() && !expired() && isTransientScreenRequestError(error)) schedule(1000);
+                return;
+              }
+              if (isScreenReloadBlocked(this)) { schedule(1000); return; }
+            }
+            window.location.reload();
           }, delay);
           context.reloadTimers.add(timer);
         };

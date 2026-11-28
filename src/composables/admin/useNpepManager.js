@@ -3,7 +3,7 @@ import {classworksV2Api, npepAdminApi} from "@/utils/classworksV2Client";
 import {npepErrorMessage} from "@/utils/npepPresentation";
 import {readDeviceOverview} from '@/utils/npepDeviceOverview';
 
-export function useNpepManager(schoolId) {
+export function useNpepManager(schoolId, readMode = ref('MANAGEMENT')) {
   const devices = ref([]), bindings = ref([]), candidate = ref(null), approved = ref(null);
   const code = ref(""), bindingId = ref(""), busy = ref(false), error = ref(""), message = ref("");
   const managementSecret=ref('');
@@ -72,9 +72,11 @@ export function useNpepManager(schoolId) {
     nextCursor.value = result.data.nextCursor; loaded.value = true; stale.value = false; clock(result);
   }
   const refresh = () => run(async (school, options, current) => {
-    const [screens] = await Promise.all([classworksV2Api.classroomScreens(school, options), npepAdminApi.info(options)]);
-    if (!current()) return;
-    bindings.value = screens;
+    if (readMode.value === 'MANAGEMENT') {
+      const [screens] = await Promise.all([classworksV2Api.classroomScreens(school, options), npepAdminApi.info(options)]);
+      if (!current()) return;
+      bindings.value = screens;
+    }
     await fetchList(school, options, current);
   });
   const more = () => nextCursor.value && run((school, options, current) => fetchList(school, options, current, true));
@@ -130,7 +132,10 @@ export function useNpepManager(schoolId) {
     message.value = "已撤销互联设备授权。原本机凭据不能继续上报；网页大屏账号不受此次操作影响。";
     await fetchList(school, options, current);
   });
-  watch(schoolId, () => { clear(); void refresh(); }, {immediate: true, flush: "sync"});
+  watch([schoolId, readMode], ([, mode]) => {
+    clear();
+    if (mode !== 'NONE') void refresh();
+  }, {immediate: true, flush: "sync"});
   onUnmounted(() => { disposed = true; clear(); clearInterval(timer); });
   return {devices, bindings, candidate, approved, code, bindingId, managementSecret,busy, error, message, loaded, stale, nextCursor, now,
     overview, overviewUnavailable, filter, search, applyOverview,

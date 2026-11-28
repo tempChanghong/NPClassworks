@@ -19,6 +19,8 @@ export async function openAdmin(browser, width, role = "ADMIN", settings = {}, s
     {id: "other", name: "教师甲", username: "teacher-a", disabled: false, workspaces: []},
   ] : [];
   const reply = (route, data) => route.fulfill({json: {data}});
+  await context.route(origin + '/.well-known/npclassworks-deployment.json', route =>
+    route.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true}}));
   await context.route(`${api}/accounts/local/status`, r => reply(r, {bootstrapRequired: false}));
   await context.route(url => url.origin === api && url.pathname === "/api/v2/me/schools", r => reply(r, [{role, school}]));
   await context.route(`${api}/api/v2/admin/**`, async route => {

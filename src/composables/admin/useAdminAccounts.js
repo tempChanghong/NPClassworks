@@ -3,22 +3,26 @@ import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client";
 import {confirmAction, promptAction} from "@/utils/actionDialog";
 
 // The page owns shared credentials, notifications, undo and cross-section refreshes.
-export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage, successMessage,
+export function useAdminAccounts({selectedSchoolId, selectedSchool, active, errorMessage, successMessage,
   recentCredentials, roleName, offerUndo, bootstrap, loadRoster}) {
   const localAccounts = ref([]);
+  const accountsLoaded = ref(false);
   const accountLoading = ref(false), accountCreating = ref(false);
   const accountBusy = computed(() => accountLoading.value || accountCreating.value);
   let loadGeneration = 0, scopeGeneration = 0, disposed = false;
-  watch(selectedSchoolId, () => {
+  watch([selectedSchoolId, active], () => {
     loadGeneration++; scopeGeneration++;
     localAccounts.value = [];
+    accountsLoaded.value = false;
     accountLoading.value = false;
+    accountCreating.value = false;
   }, {flush: "sync"});
   onScopeDispose(() => { disposed = true; loadGeneration++; scopeGeneration++; });
   function operationScope() {
     const schoolId = selectedSchoolId.value, generation = scopeGeneration;
-    return {schoolId, schoolName: selectedSchool.value?.school.name || "",
-      current: () => !disposed && Boolean(schoolId) && generation === scopeGeneration && schoolId === selectedSchoolId.value};
+    const school = selectedSchool.value?.school;
+    return {schoolId, schoolName: school?.name || "", schoolCode: school?.code,
+      current: () => !disposed && active.value && Boolean(schoolId) && generation === scopeGeneration && schoolId === selectedSchoolId.value};
   }
   const accountSearch = ref("");
   const accountStatusFilter = ref("ALL");
@@ -26,6 +30,11 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
   const newAdminName = ref("");
   const newAdminPin = ref("");
   const newAdminRole = ref("ADMIN");
+  watch([selectedSchoolId, active], () => {
+    newAdminUsername.value = newAdminName.value = newAdminPin.value = "";
+    recentCredentials.value = [];
+  }, {flush: "sync"});
+  watch([selectedSchoolId, active], () => { if (active.value) void loadLocalAccounts(); }, {flush: "post"});
   const accountStatusOptions = [
     {title: "全部状态", value: "ALL"},
     {title: "正常使用", value: "ACTIVE"},
@@ -47,16 +56,16 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
       const matchesStatus = accountStatusFilter.value === "ALL" ||
         (accountStatusFilter.value === "ACTIVE" && !account.disabled) ||
         (accountStatusFilter.value === "DISABLED" && account.disabled) ||
-        (accountStatusFilter.value === "ADMIN" && Boolean(account.schoolRole)) ||
-        (accountStatusFilter.value === "TEACHER" && !account.schoolRole);
+        (accountStatusFilter.value === "ADMIN" && ["OWNER", "ADMIN"].includes(account.schoolRole)) ||
+        (accountStatusFilter.value === "TEACHER" && !["OWNER", "ADMIN"].includes(account.schoolRole));
       return matchesText && matchesStatus;
     });
   });
 
   async function loadLocalAccounts() {
-    if (disposed) return;
+    if (disposed || !active.value) return;
     const schoolId = selectedSchoolId.value, generation = ++loadGeneration;
-    const current = () => !disposed && generation === loadGeneration && schoolId === selectedSchoolId.value;
+    const current = () => !disposed && active.value && generation === loadGeneration && schoolId === selectedSchoolId.value;
     if (!schoolId) {
       localAccounts.value = [];
       accountLoading.value = false;
@@ -65,10 +74,20 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
     accountLoading.value = true;
     try {
       const accounts = await classworksV2Api.localAccounts(schoolId);
-      if (current()) localAccounts.value = accounts;
+      if (current()) {
+        localAccounts.value = accounts;
+        accountsLoaded.value = true;
+      }
     } catch (error) {
       if (!current()) return;
       localAccounts.value = [];
+      accountsLoaded.value = false;
+      if (error.response?.status === 403) {
+        recentCredentials.value = [];
+        newAdminPin.value = "";
+        await bootstrap();
+        if (!current()) return;
+      }
       errorMessage.value = describeApiError(error, "加载本地账号失败");
     } finally {
       if (current()) accountLoading.value = false;
@@ -97,12 +116,19 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
         newAdminName.value = "";
         newAdminPin.value = "";
       }
-      successMessage.value = "第二管理员已创建；可用账号管理工具栏的下载按钮导出本次凭据。";
-      await Promise.all([bootstrap(), loadLocalAccounts()]);
+      successMessage.value = "管理账号已创建。请交付本次凭据，由接任者重新登录。";
+      await loadLocalAccounts();
     } catch (error) {
-      if (scope.current()) errorMessage.value = describeApiError(error, "创建管理员失败");
+      if (scope.current()) {
+        errorMessage.value = describeApiError(error, "创建管理员失败");
+        if (error.response?.data?.code === "LOCAL_USERNAME_EXISTS") {
+          accountSearch.value = input.username.trim().toLowerCase();
+          accountStatusFilter.value = "ALL";
+          await loadLocalAccounts();
+        }
+      }
     } finally {
-      accountCreating.value = false;
+      if (scope.current()) accountCreating.value = false;
     }
   }
 
@@ -153,8 +179,11 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
       if (!scope.current()) return;
       successMessage.value = `账号已${action}，可在下方短时撤销。`;
       await loadLocalAccounts();
+      if (!scope.current()) return;
+      const schoolLabel = `${scope.schoolName || "学校"}（${scope.schoolCode ? `学校代码 ${scope.schoolCode}` : `编号 ${schoolId}`}）`;
+      const accountLabel = `${account.name || "账号"}（${account.username ? `短账号 ${account.username}` : `编号 ${account.id}`}）`;
       offerUndo({
-        message: `已${action}账号“${account.name || account.username}”`,
+        message: `${schoolLabel} · 已${action}账号“${accountLabel}”`,
         undo: async () => {
           await classworksV2Api.updateLocalAccount(schoolId, account.id, {disabled: !disabled});
           if (!scope.current()) return;
@@ -171,16 +200,16 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
     const scope = operationScope();
     if (!scope.current()) return;
     if (!await confirmAction({
-      title: "注销账号全部权限？",
-      message: `将移除“${account.name || account.username}”在本校的管理和教学权限。`,
-      details: ["账号将停用", "发布历史会保留", "此操作无法从页面撤销"],
+      title: "注销本校权限？",
+      message: `将移除“${account.name || account.username}”的本校角色和直接教学空间关系。`,
+      details: ["本校本地登录将停用，结束现有会话", "任课、岗位职责、发布历史和审计记录保留"],
       confirmText: "注销权限",
       color: "error",
     }) || !scope.current()) return;
     try {
       await classworksV2Api.deactivateLocalAccount(scope.schoolId, account.id);
       if (!scope.current()) return;
-      successMessage.value = "账号已停用，学校与教学空间权限已移除。";
+      successMessage.value = "本地登录已停用，本校角色和直接教学空间关系已移除。";
       await Promise.all([bootstrap(), loadLocalAccounts(), loadRoster()]);
     } catch (error) {
       if (scope.current()) errorMessage.value = describeApiError(error, "注销账号权限失败");
@@ -208,6 +237,7 @@ export function useAdminAccounts({selectedSchoolId, selectedSchool, errorMessage
 
   return {
     localAccounts,
+    accountsLoaded,
     accountBusy,
     accountSearch,
     accountStatusFilter,

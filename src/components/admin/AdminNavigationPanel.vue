@@ -14,6 +14,7 @@
         @update:model-value="$emit('update:schoolId', $event)"
       />
       <v-select
+        v-if="showTerm"
         :disabled="!schoolId"
         hide-details
         :items="termOptions"
@@ -26,9 +27,13 @@
       />
     </v-card-text>
 
-    <v-divider class="admin-navigation__desktop" />
+    <v-divider
+      v-if="groups.length || auditNavigationPilot"
+      class="admin-navigation__desktop"
+    />
 
     <v-list
+      v-if="groups.length"
       class="admin-navigation__desktop pa-2"
       density="comfortable"
       nav
@@ -49,17 +54,27 @@
         />
       </template>
     </v-list>
+    <AdminAuditCompatibility
+      v-if="auditNavigationPilot"
+      :active="modelValue === 'audit'"
+      class="admin-navigation__desktop mx-2 mb-2"
+      @open-audit="$emit('update:modelValue', 'audit')"
+    />
   </v-card>
 </template>
 
 <script setup>
+import AdminAuditCompatibility from './AdminAuditCompatibility.vue';
+
 defineProps({
   modelValue: {type: String, required: true},
   schoolId: {type: String, default: ""},
   termId: {type: String, default: ""},
   schoolOptions: {type: Array, default: () => []},
   termOptions: {type: Array, default: () => []},
+  showTerm: {type: Boolean, default: true},
   groups: {type: Array, default: () => []},
+  auditNavigationPilot: Boolean,
 });
 defineEmits(["update:modelValue", "update:schoolId", "update:termId"]);
 </script>

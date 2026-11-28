@@ -106,12 +106,13 @@ test("rejected cross-school choices refresh only the draft and retain the active
   assert.equal(s.selectionComplete.value, false);
 });
 
-const settings = label => ({quickDeadlines: [{label, dayOffset: 1, time: "07:30"}], quickInputs: []});
+const settings = (label, schoolId = "school") => ({schoolId, subjects: [], versions: {quickInputs: 0, quickDeadlines: 0},
+  quickDeadlines: [{label, dayOffset: 1, time: "07:30"}], quickInputs: []});
 for (const first of ["a", "b"]) {
   test(`settings responses arriving ${first} first cannot cross schools or release another load`, async () => {
     const gates = {a: deferred(), b: deferred()};
     for (const id of ["a", "b"]) h.routes.set(`GET /api/v2/admin/schools/${id}/homework-settings`, async (_req, reply) => {
-      await gates[id].promise; reply(settings(id));
+      await gates[id].promise; reply(settings(id, id));
     });
     const m = await h.openSchoolHomeworkSettings(), s = m.state;
     m.selectedSchoolId.value = "a"; const a = s.loadSchoolHomeworkSettings();
@@ -122,9 +123,12 @@ for (const first of ["a", "b"]) {
     gates[first === "a" ? "b" : "a"].resolve(); await Promise.all([a, b]);
     assert.equal(s.homeworkQuickDeadlines.value[0].label, "b");
     let written;
-    h.routes.set("PUT /api/v2/admin/schools/b/homework-settings", (req, reply) => { written = req.body; reply(req.body); });
-    await s.saveSchoolHomeworkSettings();
-    assert.equal(written.quickDeadlines[0].label, "b");
+    h.routes.set("PUT /api/v2/admin/schools/b/homework-settings", (req, reply) => { written = req.body;
+      reply({requestId: written.requestId, settings: {...settings("b", "b"), versions: {quickInputs: 0, quickDeadlines: 1}, quickDeadlines: written.quickDeadlines}}); });
+    s.homeworkQuickDeadlines.value[0].label += "-已改";
+    await s.saveSchoolHomeworkSettings("quickDeadlines");
+    assert.equal(written.quickDeadlines[0].label, "b-已改");
+    assert.deepEqual(written.expectedVersions, {quickDeadlines: 0});
   });
 }
 
@@ -133,12 +137,12 @@ test("failed school load disables saving the previous school's data and a retry 
   h.routes.set("GET /api/v2/admin/schools/school/homework-settings", (_req, reply) => reply(settings("A")));
   await s.loadSchoolHomeworkSettings();
   m.selectedSchoolId.value = "b";
-  await s.saveSchoolHomeworkSettings();
+  await s.saveSchoolHomeworkSettings("quickDeadlines");
   h.routes.set("GET /api/v2/admin/schools/b/homework-settings", (_req, reply) => reply({message: "B failed"}, 503));
-  await s.loadSchoolHomeworkSettings(); await s.saveSchoolHomeworkSettings();
+  await s.loadSchoolHomeworkSettings(); await s.saveSchoolHomeworkSettings("quickDeadlines");
   assert.equal(s.homeworkSettingsReady.value, false);
   assert.equal(h.requests.filter(req => req.method === "PUT").length, 0);
-  h.routes.set("GET /api/v2/admin/schools/b/homework-settings", (_req, reply) => reply(settings("B")));
+  h.routes.set("GET /api/v2/admin/schools/b/homework-settings", (_req, reply) => reply(settings("B", "b")));
   await s.loadSchoolHomeworkSettings();
   assert.equal(s.homeworkSettingsReady.value, true);
   assert.equal(s.homeworkQuickDeadlines.value[0].label, "B");
@@ -152,7 +156,8 @@ test("a stale save through A to B to A cannot overwrite a reloaded form or its b
   h.routes.set("PUT /api/v2/admin/schools/school/homework-settings", async (req, reply) => {
     started.resolve(); await release.promise; reply(req.body);
   });
-  const saving = s.saveSchoolHomeworkSettings(); await started.promise;
+  s.homeworkQuickDeadlines.value[0].label = "A-草稿";
+  const saving = s.saveSchoolHomeworkSettings("quickDeadlines"); await started.promise;
   m.selectedSchoolId.value = "b"; m.selectedSchoolId.value = "school";
   h.routes.set("GET /api/v2/admin/schools/school/homework-settings", async (_req, reply) => {
     await loadGate.promise; reply(settings("A-new"));

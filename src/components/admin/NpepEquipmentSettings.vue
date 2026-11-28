@@ -86,12 +86,16 @@ import {computed,ref,watch,onUnmounted} from 'vue';
 import {npepAdminApi} from '@/utils/classworksV2Client';
 import {npepErrorMessage} from '@/utils/npepPresentation';
 const props=defineProps({schoolId:{type:String,required:true},deviceId:{type:String,required:true}});
-const snapshot=ref(null),microphone=ref(null),camera=ref(null),locked=ref(false),busy=ref(false),error=ref(''),message=ref(''),now=ref(Date.now());
-let generation=0,controller;
-const timer=setInterval(()=>{now.value=Date.now();},1000);
-const fresh=computed(()=>{const age=now.value-Date.parse(snapshot.value?.inventory?.receivedAt);return Number.isFinite(age)&&age>=-5000&&age<60000;});
+const snapshot=ref(null),microphone=ref(null),camera=ref(null),locked=ref(false),busy=ref(false),error=ref(''),message=ref('');
+const inventoryAge=ref(NaN),elapsed=ref(0);
+let generation=0,controller,queriedAt=0;
+const updateElapsed=()=>{elapsed.value=Math.max(0,globalThis.performance.now()-queriedAt);};
+const timer=setInterval(updateElapsed,1000);
+const fresh=computed(()=>!error.value&&Number.isFinite(inventoryAge.value)&&inventoryAge.value>=0&&inventoryAge.value+elapsed.value<60000);
 const microphones=computed(()=>snapshot.value?.inventory?.microphones||[]),cameras=computed(()=>snapshot.value?.inventory?.cameras||[]);
 async function run(save){
+  // A suspended tab's timer may not have ticked before the user's save click.
+  updateElapsed();
   if(busy.value||save&&!fresh.value)return;
   const token=generation,school=props.schoolId,device=props.deviceId;controller=new AbortController();busy.value=true;error.value='';message.value='';
   const current=()=>token===generation&&school===props.schoolId&&device===props.deviceId;
@@ -100,12 +104,17 @@ async function run(save){
       await npepAdminApi.setEquipment(school,device,{requestId:globalThis.crypto.randomUUID(),expectedRevision:snapshot.value.policy.revision,microphoneId:microphone.value,cameraId:camera.value,locked:locked.value},{signal:controller.signal});
       if(!current())return;message.value='学校配置已保存；以设备应用回执为准。';
     }
+    const startedAt=globalThis.performance.now();
     const result=await npepAdminApi.equipment(school,device,{signal:controller.signal});if(!current())return;
+    // Compare two server timestamps, then conservatively include the complete
+    // request duration. Browser wall-clock changes must not grant or deny freshness.
+    inventoryAge.value=Date.parse(result.serverTime)-Date.parse(result.data.inventory?.receivedAt);
+    queriedAt=startedAt;updateElapsed();
     snapshot.value=result.data;microphone.value=result.data.policy.microphoneId;camera.value=result.data.policy.cameraId;locked.value=result.data.policy.locked;
   }catch(failure){if(current())error.value=npepErrorMessage(failure);}
   finally{if(current())busy.value=false;}
 }
 const refresh=()=>run(false),save=()=>run(true);
-watch(()=>[props.schoolId,props.deviceId],()=>{generation++;controller?.abort();snapshot.value=null;busy.value=false;void refresh();},{immediate:true,flush:'sync'});
+watch(()=>[props.schoolId,props.deviceId],()=>{generation++;controller?.abort();snapshot.value=null;inventoryAge.value=NaN;busy.value=false;void refresh();},{immediate:true,flush:'sync'});
 onUnmounted(()=>{generation++;controller?.abort();clearInterval(timer);});
 </script>

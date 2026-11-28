@@ -1,7 +1,7 @@
 <template>
   <section class="study-reports">
     <h3>自习记录</h3>
-    <p>按班级、日期和运行模式查看统计、摄像头捕获与退出记录。中断恢复的片段归在同一次安排下，缺样不记作安静。</p>
+    <p>本校所有者及管理员可按班级、日期和运行模式查看统计、照片及退出记录。中断恢复的片段归在同一次安排下，缺样不记作安静。</p>
     <v-alert
       type="info"
       variant="tonal"
@@ -118,13 +118,13 @@
           <span>提醒 <strong>{{ fragment.study.statistics?.disciplineReminders ?? '未记录' }}</strong></span>
         </div>
         <p v-if="fragment.study.statistics">
-          dBFS 高线以上 {{ seconds(fragment.study.statistics.raw.highSeconds) }}；中线以上 {{ seconds(fragment.study.statistics.raw.mediumSeconds) }}；高线有效判定 {{ seconds(fragment.study.statistics.raw.thresholdSampledSeconds) }}。
+          dBFS 高线：{{ thresholdText(fragment.study.statistics.raw, 'high') }}；中线：{{ thresholdText(fragment.study.statistics.raw, 'medium') }}。
         </p>
         <p v-if="fragment.estimate">
           估算 dB(A) 均值 / 最大值 {{ value(fragment.estimate.summary.energyMeanDbA) }} / {{ value(fragment.estimate.summary.maximumDbA) }}；有效覆盖 {{ (fragment.estimate.summary.coverage * 100).toFixed(1) }}%。{{ fragment.estimate.reason ? '参考曾失效，仅统计有效参考期间。' : '' }}
         </p>
         <p v-if="fragment.study.statistics?.estimated">
-          估算 dB(A) 高线以上 {{ seconds(fragment.study.statistics.estimated.highSeconds) }}；中线以上 {{ seconds(fragment.study.statistics.estimated.mediumSeconds) }}。
+          估算 dB(A) 高线：{{ thresholdText(fragment.study.statistics.estimated, 'high') }}；中线：{{ thresholdText(fragment.study.statistics.estimated, 'medium') }}。
         </p>
       </article>
       <h4 class="mt-4">
@@ -218,16 +218,31 @@ const modeText=i=>i.mode==='Exam'?'考试模式 · Windows 时间':'日常模式
 const time=v=>new Date(v).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'});
 const value=v=>Number.isFinite(v)?v.toFixed(1):'—';
 const seconds=v=>`${Math.max(0,Number(v)||0).toFixed(1)} 秒`;
+function thresholdText(series, line) {
+  const sampled = series?.[line === 'high' ? 'thresholdSampledSeconds' : 'mediumThresholdSampledSeconds'];
+  const exceeded = series?.[line === 'high' ? 'highSeconds' : 'mediumSeconds'];
+  // A zero counter is not evidence of quiet when this unit/line was unclassified.
+  if (!Number.isFinite(sampled) || sampled <= 0 || !Number.isFinite(exceeded) || exceeded < 0) return '未判定';
+  return `超限 ${seconds(exceeded)}（有效判定 ${seconds(sampled)}）`;
+}
 const reason=v=>({Noise:'连续超限',ExitIntent:'点击退出后台',ProcessRecovery:'异常恢复',Timeout:'管理验证超时',InvalidSecret:'管理口令未通过'}[v]||v);
 const query=()=>({termId:term.value,classId:classId.value,...(mode.value?{mode:mode.value}:{}),...(date.value?{date:date.value}:{})});
-function problem(e){if(e.code!=='ERR_CANCELED')error.value='请求未完成，请核对权限、服务器版本与班级范围后重试。';}
+function problem(e){
+  if(e.code==='ERR_CANCELED')return;
+  if([401,403].includes(e.response?.status)){
+    reset();
+    error.value='当前登录已失效或已无本校报告查看权限。请重新核对账号和学校。';
+    return;
+  }
+  error.value='请求未完成，请核对权限、服务器版本与班级范围后重试。';
+}
 watch(()=>[props.schoolId,props.termId],async()=>{
   reset();catalogController?.abort();classes.value=[];classId.value=null;term.value=null;
   const n=++catalogGeneration;catalogController=new AbortController();
   try{const r=await npepSeatingApi.catalog(props.schoolId,props.termId,{signal:catalogController.signal});if(n===catalogGeneration){classes.value=r.data.classes;term.value=r.data.termId;}}
   catch(e){if(n===catalogGeneration)problem(e);}
-},{immediate:true});
-watch([classId,mode,date],reset);
+},{immediate:true,flush:'sync'});
+watch([classId,mode,date],reset,{flush:'sync'});
 async function request(params){return npepAdminApi.studySessions(props.schoolId,{params,signal:controller.signal});}
 async function load(next=null){
   if(!classId.value||!term.value||busy.value)return;const n=generation;controller=new AbortController();busy.value=true;error.value='';selected.value=null;closePreview();

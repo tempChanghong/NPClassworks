@@ -118,6 +118,8 @@ test("manual return locks other tabs, blocks direct management access and preser
 test("refresh ends temporary access and sleep expiry dismisses unsaved management confirmation", async ({browser}) => {
   const s = await screenBrowser(browser);
   const school = {id: "school", code: "E2E", name: "测试学校", terms: [{id: "term", name: "当前学期", status: "ACTIVE"}]};
+  await s.context.route(`${origin}/.well-known/npclassworks-deployment.json`, r =>
+    r.fulfill({json: {schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true}}));
   await s.context.route(`${api}/accounts/local/status`, r => r.fulfill({json: {data: {bootstrapRequired: false}}}));
   await s.context.route(`${api}/api/v2/me/schools?**`, r => r.fulfill({json: {data: [{role: "OWNER", school}]}}));
   await s.context.route(`${api}/api/v2/admin/**`, r => {

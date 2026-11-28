@@ -52,6 +52,7 @@ export const screenSessionActions = {
       applied = true;
       this.screenSession = session;
       saveCachedScreenSession(this.screenSession);
+      return true;
     } catch (error) {
       if (!current()) return;
       applied = true;
