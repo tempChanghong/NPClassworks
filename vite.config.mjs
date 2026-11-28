@@ -130,14 +130,15 @@ export default defineConfig(({ mode }) => {
           {
             // Preparation alone writes SHA-verified receipts. A delayed raw
             // CacheFirst write must never overwrite its verified response.
+            // Workbox serializes these matchers into the service worker.
             urlPattern: ({url, sameOrigin, request}) => sameOrigin &&
-              url.href.startsWith(new URL('handwriting/r19/', self.registration.scope).href) &&
+              url.href.startsWith(new self.URL('handwriting/r19/', self.registration.scope).href) &&
               request.headers.get('X-Handwriting-Prepare') === '1',
             handler: 'NetworkOnly',
           },
           {
             urlPattern: ({url, sameOrigin}) => sameOrigin &&
-              url.href.startsWith(new URL('handwriting/r19/', self.registration.scope).href),
+              url.href.startsWith(new self.URL('handwriting/r19/', self.registration.scope).href),
             handler: 'CacheFirst',
             options: {cacheName: 'npclassworks-handwriting-r19', cacheableResponse: {statuses: [200]}},
           },
