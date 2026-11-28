@@ -8,7 +8,7 @@ import {
 } from "../src/utils/boardDate.js";
 
 test("board dates are formatted without UTC drift", () => {
-  assert.equal(todayBoardDate(new Date(2026, 7, 10, 0, 5)), "2026-08-10");
+  assert.fail('CI_PILOT_EXPECTED_FAILURE');
 });
 
 test("board date navigation crosses month boundaries", () => {
