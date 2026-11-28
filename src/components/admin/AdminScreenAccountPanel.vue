@@ -54,8 +54,23 @@
           />
         </div>
       </div>
+      <v-alert
+        v-if="targetScreenId || targetClassId"
+        class="mx-5 mb-2"
+        type="info"
+        variant="tonal"
+      >
+        {{ targetScreenId ? '正在核对原大屏绑定。' : '请选择原班的具体大屏。' }}
+        <v-btn
+          size="small"
+          variant="text"
+          @click="$emit('clear-target')"
+        >
+          查看全部大屏
+        </v-btn>
+      </v-alert>
       <v-btn
-        v-if="!mdAndUp"
+        v-if="!targetScreenId && !targetClassId && !mdAndUp"
         class="screen-filter-toggle mx-5 mb-2"
         :append-icon="filtersExpanded ? 'mdi-chevron-up' : 'mdi-chevron-down'"
         variant="tonal"
@@ -64,7 +79,7 @@
         {{ filterActive ? '搜索与筛选 · 已筛选' : '搜索与筛选' }}
       </v-btn>
       <v-card-text
-        v-show="mdAndUp || filtersExpanded || filterActive"
+        v-show="!targetScreenId && !targetClassId && (mdAndUp || filtersExpanded || filterActive)"
         class="account-filter-bar px-5 pb-2 pt-0"
       >
         <v-text-field
@@ -90,7 +105,7 @@
         lines="three"
       >
         <template
-          v-for="screen in filteredScreenAccounts"
+          v-for="screen in visibleScreenAccounts"
           :key="screen.id"
         >
           <v-list-item
@@ -207,9 +222,9 @@
         </template>
       </v-list>
       <v-empty-state
-        v-if="!filteredScreenAccounts.length && !screenBusy && !screenLoadError && screenLoadedAt"
+        v-if="!visibleScreenAccounts.length && !screenBusy && !screenLoading && !screenLoadError && screenLoadedAt"
         icon="mdi-monitor-off"
-        :text="screenSearch || screenStatusFilter !== 'ALL' ? '没有符合筛选条件的大屏' : '当前学校还没有大屏账号'"
+        :text="targetScreenId || targetClassId ? '原学期或原班未找到符合条件的大屏，请核对最新绑定。' : screenSearch || screenStatusFilter !== 'ALL' ? '没有符合筛选条件的大屏' : '当前学校还没有大屏账号'"
       />
     </v-card>
   </div>
@@ -337,7 +352,11 @@ const props = defineProps({
   accountsVisible: Boolean,
   administrativeClassOptions: {type: Array, default: () => []},
   manager: {type: Object, required: true},
+  targetScreenId: {type: String, default: ""},
+  targetClassId: {type: String, default: ""},
+  targetTermId: {type: String, default: ""},
 });
+defineEmits(["clear-target"]);
 
 // The page creates this stable manager once, so refs survive lazy tab mounting.
 const {
@@ -369,6 +388,11 @@ const {
 } = props.manager;
 
 const screenCreateDialog = ref(false);
+const visibleScreenAccounts = computed(() => props.targetScreenId || props.targetClassId
+  ? screenAccounts.value.filter(screen => (!props.targetScreenId || screen.id === props.targetScreenId) &&
+    (!props.targetClassId || screen.administrativeClassId === props.targetClassId) &&
+    (!props.targetTermId || screen.administrativeClass?.termId === props.targetTermId))
+  : filteredScreenAccounts.value);
 const mdAndUp = ref(true);
 let displayQuery;
 function updateDisplay() {

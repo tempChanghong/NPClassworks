@@ -1,0 +1,41 @@
+:root {
+  color-scheme: light dark;
+  font: 16px/1.5 "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  color: #183654;
+  background: #f1f5f9;
+}
+body { margin: 0; }
+main {
+  box-sizing: border-box;
+  max-width: 40rem;
+  margin: clamp(1rem, 7vh, 5rem) auto;
+  padding: clamp(1.25rem, 4vw, 2.5rem);
+  background: #fff;
+  border: 1px solid #c8d4e0;
+  border-radius: 1rem;
+}
+h1 { font-size: 1.6rem; margin: 0 0 1.25rem; }
+h2 { font-size: 1rem; margin: 1rem 0 .2rem; }
+dl { display: grid; gap: .5rem 1rem; grid-template-columns: max-content 1fr; }
+dt { color: #475d74; }
+dd { margin: 0; overflow-wrap: anywhere; }
+section { border-block-start: 1px solid #c8d4e0; padding-bottom: 1.25rem; }
+p { margin: .25rem 0 .75rem; overflow-wrap: anywhere; }
+[data-state="error"] { color: #a12b20; }
+button {
+  padding: .55rem 1rem; border: 1px solid transparent; border-radius: .5rem;
+  color: white; background: #2668b2; font: inherit; cursor: pointer;
+}
+button:disabled { opacity: .65; cursor: progress; }
+button:focus-visible { outline: 2px solid #3979bd; outline-offset: 3px; }
+@media (max-width: 32rem) {
+  main { margin: .75rem; }
+  dl { grid-template-columns: 1fr; gap: .125rem; }
+  dd { margin-bottom: .5rem; }
+}
+@media (prefers-color-scheme: dark) {
+  :root { color: #e4edf5; background: #171d24; }
+  main { background: #202832; border-color: #445568; }
+  dt { color: #b1c1d3; }
+  [data-state="error"] { color: #ffb5ac; }
+}

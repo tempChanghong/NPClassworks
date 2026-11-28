@@ -293,6 +293,7 @@ export const boardActions = {
       this.feedGeneratedAt = result.generatedAt;
       saveCachedScreenFeed(bindingId, boardDate, result);
       this.scheduleFeedTransition(result.nextTransitionAt);
+      return true;
     } catch (error) {
       if (!current()) return;
       const cached = isTransientScreenRequestError(error)

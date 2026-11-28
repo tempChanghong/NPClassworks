@@ -14,6 +14,21 @@ import { defineConfig, loadEnv } from 'vite'
 import { fileURLToPath, URL } from 'node:url'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import {handwritingAssets} from './scripts/handwriting-assets.js'
+import {deploymentDeclaration} from './scripts/deployment-declaration.js'
+
+// The anonymous diagnostic must work before the PWA is installed and without external fonts.
+function appHtmlOnly(plugin) {
+  const hook = plugin.transformIndexHtml
+  if (!hook) return plugin
+  const transform = typeof hook === 'function' ? hook : hook.handler
+  return {...plugin, transformIndexHtml: {
+    order: hook.order,
+    handler(html, context) {
+      if (context.path === '/connection-check.html') return html
+      return transform.call(this, html, context)
+    },
+  }}
+}
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => {
@@ -41,9 +56,11 @@ export default defineConfig(({ mode }) => {
   optimizeDeps: { entries: ['index.html'] },
   plugins: [
     handwritingAssets(),
+    deploymentDeclaration(),
     {
       name: 'site-metadata',
-      transformIndexHtml() {
+      transformIndexHtml(_html, context) {
+        if (context.path === '/connection-check.html') return []
         return [
           { tag: 'link', attrs: { rel: 'canonical', href: siteUrl.href } },
           { tag: 'meta', attrs: { property: 'og:url', content: siteUrl.href } },
@@ -84,9 +101,12 @@ export default defineConfig(({ mode }) => {
           '**/*.{js,css,html,ico,png,svg,webmanifest,txt,json,woff2}',
         ],
         // The retained legacy banner is not used by the app or current share metadata.
-        globIgnores: ['sounds/**', 'backgrounds/**', 'banner.png', 'handwriting/**'],
+        globIgnores: ['sounds/**', 'backgrounds/**', 'banner.png', 'handwriting/**', 'downloads/npeduconsole/**', 'connection-check.html', '.well-known/npclassworks-deployment.json'],
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [
+          /^\/connection-check\.html$/,
+          /^\/downloads\/npeduconsole\//,
+          /^\/\.well-known\//,
           /\/handwriting\//,
           /^\/api\//,
           /^\/accounts\//,
@@ -101,6 +121,12 @@ export default defineConfig(({ mode }) => {
           /^\/ready(?:\/|$)/,
         ],
         runtimeCaching: [
+          {
+            urlPattern: ({url, sameOrigin}) => sameOrigin &&
+              (url.pathname.startsWith('/downloads/npeduconsole/') ||
+                ['/connection-check.html', '/.well-known/npclassworks-deployment.json'].includes(url.pathname)),
+            handler: 'NetworkOnly',
+          },
           {
             // Preparation alone writes SHA-verified receipts. A delayed raw
             // CacheFirst write must never overwrite its verified response.
@@ -341,7 +367,7 @@ export default defineConfig(({ mode }) => {
           },
         ],
       }
-    }),
+    }).map(appHtmlOnly),
     // https://github.com/vuetifyjs/vuetify-loader/tree/master/packages/vite-plugin#readme
     Vuetify({
       autoImport: true,
@@ -361,7 +387,7 @@ export default defineConfig(({ mode }) => {
       ],
       exclude: [/pages\/index\.vue$/],
     }),
-    Fonts({
+    appHtmlOnly(Fonts({
       // Let CSS select a supported icon font. Auto-preloading every emitted
       // EOT/TTF/WOFF variant makes modern browsers download unused formats.
       custom: {preload: false},
@@ -371,7 +397,7 @@ export default defineConfig(({ mode }) => {
           styles: 'wght@100;300;400;500;700;900',
         }],
       },
-    }),
+    })),
     AutoImport({
       imports: [
         'vue',
@@ -403,6 +429,7 @@ export default defineConfig(({ mode }) => {
     // ===== Chunk 分割优化 =====
     chunkSizeWarningLimit: 500,
     rollupOptions: {
+      input: {app: 'index.html', connectionCheck: 'connection-check.html'},
       output: {
         manualChunks: {
           // 核心框架（极少变动，长缓存）

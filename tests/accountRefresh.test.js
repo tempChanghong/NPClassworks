@@ -26,6 +26,20 @@ test("concurrent 401 responses share one bounded refresh and retry with the new 
   assert.equal(h.api.getAccountTokens().refreshToken, "refresh-a");
 });
 
+test("the active management page is notified on session loss, but keeps its state on token renewal", async () => {
+  const events = [];
+  const stop = h.api.watchAccountSessionChange(change => events.push(change));
+  try {
+    h.api.saveAccountTokens({accessToken: "renewed"});
+    assert.deepEqual(events, []);
+    h.routes.set("POST /accounts/refresh", (_req, reply) => reply({message: "refresh expired"}, 401));
+    await assert.rejects(h.api.classworksV2Api.profile());
+    assert.deepEqual(events, [{wasSignedIn: true, external: false}]);
+  } finally { stop(); }
+  h.api.saveAccountTokens({accessToken: "other", refreshToken: "other-session"});
+  assert.equal(events.length, 1);
+});
+
 test("temporary refresh failure preserves credentials through teacher bootstrap and can recover", async () => {
   const store = h.newStore();
   h.routes.set("POST /accounts/refresh", (_req, reply) => reply({message: "temporarily unavailable"}, 503));

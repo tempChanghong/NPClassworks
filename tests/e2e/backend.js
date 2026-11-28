@@ -80,7 +80,10 @@ export function startTestBackend(port = apiPort) {
     if (path.startsWith("/api/v2/classroom-screens/") && req.headers["x-classworks-screen-token"] !== "screen-token") {
       return reply({message: "screen unauthorized"}, 401);
     }
-    if (path === "/api/v2/setup/status") return reply({state: "COMPLETED"});
+    if (path === "/api/v2/setup/status") {
+      res.writeHead(200, {"Content-Type": "application/json", "Cache-Control": "no-store"});
+      return res.end(JSON.stringify({success: true, data: {state: "COMPLETED"}}));
+    }
     if (path === "/accounts/oauth/providers") return reply([]);
     if (path === "/accounts/profile") return reply(account);
     if (path === "/accounts/logout") return reply({});

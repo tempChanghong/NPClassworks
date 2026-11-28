@@ -109,7 +109,7 @@
     <ClassworksOobe
       v-if="oobeLanding"
       :school-count="store.schools.length"
-      @admin="router.push('/classworks-admin')"
+      @admin="router.push(schoolManagementEntryPath)"
       @select="beginOobeRole"
     />
 
@@ -565,7 +565,7 @@
                     v-if="canOpenAdmin"
                     prepend-icon="mdi-school-outline"
                     title="学校管理"
-                    @click="$router.push('/classworks-admin')"
+                    @click="router.push(schoolManagementEntryPath)"
                   />
                   <v-list-item
                     v-if="store.account.provider === 'school-local'"
@@ -844,6 +844,7 @@ import packageInfo from "../../../package.json";
 import {createDiagnosticBundle, downloadDiagnosticBundle} from "@/utils/localDiagnostics";
 import {getServerUrl} from "@/utils/socketClient";
 import {confirmAction} from "@/utils/actionDialog";
+import {schoolManagementEntryPath} from "@/utils/schoolManagementEntry.js";
 import {
   CLASSWORKS_OOBE_VERSION,
   completeClassworksOobe,
@@ -1063,8 +1064,12 @@ watch(screenTemporarilyUnlocked, (unlocked) => {
     store.selectionDialog = false;
   }
 });
-watch(() => store.screenSession, (session) => {
+watch(() => store.screenSession, (session, previous) => {
   if (session && mode.value !== "screen" && !screenTemporarilyUnlocked.value) mode.value = "screen";
+  else if (session && !previous && mode.value === "screen" && !screenTemporarilyUnlocked.value && store.feedAudience !== "screen") {
+    // The operator can select screen mode before this browser has an authenticated binding.
+    void store.setFeedAudience("screen");
+  }
   if (session && !screenTemporarilyUnlocked.value) {
     oobeLanding.value = false;
     screenOobePending.value = !isScreenOobeComplete(session.binding.id);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {after, before, beforeEach, test} from "node:test";
 import {nextTick} from "vue";
-import {createFlowHarness, eventually} from "./helpers/flowHarness.js";
+import {createFlowHarness, deferred, eventually} from "./helpers/flowHarness.js";
 
 let h;
 let profile;
@@ -22,10 +22,11 @@ beforeEach(() => {
   };
   h.routes.set(`GET ${base}/academic-structure`, (_req, reply) => reply(structure));
   h.routes.set(`GET ${base}/profile`, (_req, reply) => reply(profile));
+  h.routes.set(`POST ${base}/profile/preview`, (_req, reply) => reply({fingerprint: 'preview-v1', impact: {summary: {}, rows: []}}));
   h.routes.set(`PATCH ${base}/profile`, (req, reply) => {
-    const {expectedUpdatedAt, ...input} = req.body;
+    const {expectedUpdatedAt, name, teacherAuthMode, allowOAuthTeacherLogin} = req.body;
     if (expectedUpdatedAt !== profile.updatedAt) return reply({code: "ORGANIZATION_VERSION_CONFLICT"}, 409);
-    profile = {...profile, ...input, updatedAt: "v3"};
+    profile = {...profile, name, teacherAuthMode, allowOAuthTeacherLogin, updatedAt: "v3"};
     reply(profile);
   });
 });
@@ -39,10 +40,32 @@ async function openManager() {
   return manager;
 }
 
+function observeStructureLoads() {
+  const pending = [], original = {};
+  for (const name of ['managedAcademicStructure', 'managedSchoolProfile']) {
+    original[name] = h.api.classworksV2Api[name];
+    h.api.classworksV2Api[name] = (...args) => {
+      const promise = original[name](...args);
+      pending.push({schoolId: args[0], promise});
+      return promise;
+    };
+  }
+  return {pending, restore() { Object.assign(h.api.classworksV2Api, original); }};
+}
+
 test("academic manager keeps reactive school/term inputs and class rules after extraction", async () => {
   const {state, props, unmount} = await openManager();
   assert.equal(state.selectedClassId.value, "class-a");
-  assert.deepEqual(state.ruleModes.value, {math: "ADMIN_CLASS"});
+  const serveRules = (school, term, classroom, mode) => {
+    h.routes.set(`GET /api/v2/admin/schools/${school}/administrative-classes/${classroom}/subject-rules`, (req, reply) => {
+      assert.equal(req.query.get("termId"), term);
+      reply({term: {id: term, status: "ACTIVE"}, rows: [{subjectId: "math", mode, compulsory: true}], version: classroom});
+    });
+  };
+  serveRules("school", props.termId, "class-a", "ADMIN_CLASS");
+  const rules = await h.openComponent("/src/components/admin/ClassSubjectRulesEditor.vue",
+    {schoolId: props.schoolId, termId: props.termId, classId: state.selectedClassId.value, active: true});
+  await eventually(() => assert.equal(rules.state.draft.value.math?.mode, "ADMIN_CLASS"));
   h.routes.set("GET /api/v2/admin/schools/other/academic-structure", (req, reply) => {
     assert.equal(req.query.get("termId"), "next-term");
     reply({...structure, administrativeClasses: [{...structure.administrativeClasses[0], id: "class-b",
@@ -52,7 +75,10 @@ test("academic manager keeps reactive school/term inputs and class rules after e
   Object.assign(props, {schoolId: "other", termId: "next-term"});
   await eventually(() => assert.equal(state.schoolForm.value.name, "另一所学校"));
   assert.equal(state.selectedClassId.value, "class-b");
-  assert.deepEqual(state.ruleModes.value, {math: "COURSE_GROUP"});
+  serveRules("other", "next-term", "class-b", "COURSE_GROUP");
+  Object.assign(rules.props, {schoolId: props.schoolId, termId: props.termId, classId: state.selectedClassId.value});
+  await eventually(() => assert.equal(rules.state.draft.value.math?.mode, "COURSE_GROUP"));
+  rules.unmount();
   unmount();
   const count = h.requests.length;
   props.termId = "after-unmount";
@@ -60,14 +86,66 @@ test("academic manager keeps reactive school/term inputs and class rules after e
   assert.equal(h.requests.length, count, "unmounted component must stop watching props");
 });
 
-test("academic manager saves with the loaded version and clears the password only after success", async () => {
+for (const fail of [false, true]) test(`a late academic-structure ${fail ? 'failure' : 'result'} cannot replace the newly selected school`, async () => {
+  const first = deferred(), second = deferred();
+  h.routes.set(`GET ${base}/academic-structure`, async (_req, reply) => {
+    await first.promise; reply(fail ? {message: '原学校的加载错误'} : structure, fail ? 503 : 200);
+  });
+  h.routes.set('GET /api/v2/admin/schools/other/academic-structure', async (_req, reply) => {
+    await second.promise;
+    reply({...structure, administrativeClasses: [{...structure.administrativeClasses[0], id: 'class-b', name: '另一校的班级'}]});
+  });
+  h.routes.set('GET /api/v2/admin/schools/other/profile', (_req, reply) => reply({...profile, id: 'other', name: '另一所学校'}));
+  const observed = observeStructureLoads();
+  const m = await h.openAcademicManager(), s = m.state;
+  try {
+    await eventually(() => assert.ok(h.requests.some(r => r.path === `${base}/academic-structure`)));
+    Object.assign(m.props, {schoolId: 'other', termId: 'next-term'});
+    await eventually(() => assert.ok(h.requests.some(r => r.path === '/api/v2/admin/schools/other/academic-structure')));
+    first.resolve();
+    await Promise.allSettled(observed.pending.filter(r => r.schoolId === 'school').map(r => r.promise)); await nextTick();
+    assert.equal(s.loading.value, true);
+    assert.equal(s.structure.value, null);
+    assert.equal(s.schoolProfile.value, null);
+    assert.equal(s.errorMessage.value, '');
+    second.resolve();
+    await eventually(() => assert.equal(s.loading.value, false));
+    assert.equal(s.schoolProfile.value.id, 'other');
+    assert.equal(s.selectedClassId.value, 'class-b');
+  } finally {
+    first.resolve(); second.resolve(); await Promise.allSettled(observed.pending.map(r => r.promise)); observed.restore();
+  }
+});
+
+test('changing academic scope withdraws loaded data immediately and ignores replies after unmount', async () => {
+  const m = await openManager(), s = m.state, gate = deferred();
+  const observed = observeStructureLoads();
+  h.routes.set('GET /api/v2/admin/schools/other/academic-structure', async (_req, reply) => { await gate.promise; reply(structure); });
+  h.routes.set('GET /api/v2/admin/schools/other/profile', (_req, reply) => reply({...profile, id: 'other'}));
+  try {
+    m.props.schoolId = 'other';
+    assert.equal(s.structure.value, null);
+    assert.equal(s.schoolProfile.value, null);
+    await eventually(() => assert.ok(h.requests.some(r => r.path === '/api/v2/admin/schools/other/academic-structure')));
+    m.unmount(); gate.resolve();
+    await Promise.allSettled(observed.pending.map(r => r.promise)); await nextTick();
+    assert.equal(s.structure.value, null); assert.equal(s.schoolProfile.value, null);
+  } finally { gate.resolve(); await Promise.allSettled(observed.pending.map(r => r.promise)); observed.restore(); }
+});
+
+test("academic manager previews policy changes and sends the password only on confirmed save", async () => {
   const {state} = await openManager();
   state.schoolForm.value.name = "新校名";
+  state.schoolForm.value.teacherAuthMode = "SHARED_PASSWORD";
   state.schoolForm.value.sharedPassword = "test-password";
+  await state.saveSchoolProfile();
+  assert.equal(h.requests.find(req => req.path.endsWith("/preview")).body.sharedPassword, undefined);
+  assert.equal(h.requests.some(req => req.method === "PATCH"), false);
   await state.saveSchoolProfile();
   const request = h.requests.find(req => req.method === "PATCH");
   assert.equal(request.headers.authorization, "Bearer admin-token");
   assert.equal(request.body.expectedUpdatedAt, "v1");
+  assert.equal(request.body.expectedFingerprint, "preview-v1");
   assert.equal(request.body.sharedPassword, "test-password");
   assert.equal(profile.name, "新校名");
   assert.equal(state.schoolProfile.value.updatedAt, "v3");
@@ -76,17 +154,43 @@ test("academic manager saves with the loaded version and clears the password onl
   assert.match(state.successMessage.value, /已保存/);
 });
 
+test('school-profile saving preserves a newer password and name entered while the request is pending', async () => {
+  const {state: s} = await openManager(), gate = deferred();
+  s.schoolForm.value.teacherAuthMode = 'SHARED_PASSWORD';
+  s.schoolForm.value.name = '提交的校名'; s.schoolForm.value.sharedPassword = 'submitted-password';
+  h.routes.set(`PATCH ${base}/profile`, async (req, reply) => {
+    await gate.promise;
+    reply({...profile, name: req.body.name, teacherAuthMode: req.body.teacherAuthMode, updatedAt: 'v3'});
+  });
+  await s.saveSchoolProfile();
+  const pending = s.saveSchoolProfile();
+  try {
+    await eventually(() => assert.ok(h.requests.some(r => r.method === 'PATCH')));
+    assert.equal(s.schoolForm.value.sharedPassword, '');
+    s.schoolForm.value.name = '之后输入的校名'; s.schoolForm.value.sharedPassword = 'later-password';
+    gate.resolve(); await pending;
+    assert.equal(s.schoolForm.value.name, '之后输入的校名');
+    assert.equal(s.schoolForm.value.sharedPassword, 'later-password');
+    assert.equal(s.schoolProfile.value.name, '提交的校名');
+    assert.equal(s.schoolProfile.value.updatedAt, 'v3');
+    assert.match(s.successMessage.value, /未保存/);
+  } finally { gate.resolve(); await pending; }
+});
+
 test("academic manager preserves local input on request failure and isolates each mounted editor", async () => {
   const first = await openManager();
   const second = await openManager();
   first.state.schoolForm.value.name = "尚未保存";
+  first.state.schoolForm.value.teacherAuthMode = "SHARED_PASSWORD";
   first.state.schoolForm.value.sharedPassword = "retained-password";
   h.routes.set(`PATCH ${base}/profile`, (_req, reply) => reply({message: "暂时不可用"}, 503));
   await first.state.saveSchoolProfile();
+  await first.state.saveSchoolProfile();
   assert.equal(first.state.schoolForm.value.name, "尚未保存");
-  assert.equal(first.state.schoolForm.value.sharedPassword, "retained-password");
+  assert.equal(first.state.schoolForm.value.sharedPassword, "");
   assert.equal(first.state.loading.value, false);
-  assert.match(first.state.errorMessage.value, /暂时不可用/);
+  assert.match(first.state.errorMessage.value, /暂时无法核对保存结果/);
+  assert.ok(h.requests.some(req => req.method === "GET" && req.path.startsWith(`${base}/profile/requests/`)));
   assert.equal(first.state.successMessage.value, "");
   assert.equal(second.state.schoolForm.value.name, "测试学校");
   assert.equal(second.state.errorMessage.value, "");

@@ -1,28 +1,28 @@
 export const SETUP_STATUS_TIMEOUT_MS = 3000;
 
-const SETUP_COMPLETED_KEY = "npclassworks:setup-completed";
+const completionKey = api => "npclassworks:setup-completed:" + api.replace(/\/$/, "");
 
-export function hasCompletedSetup(storage = sessionStorage) {
+export function hasCompletedSetup(api, storage = sessionStorage) {
   try {
-    return storage.getItem(SETUP_COMPLETED_KEY) === "true";
+    return storage.getItem(completionKey(api)) === "true";
   } catch {
     return false;
   }
 }
 
-export function rememberCompletedSetup(status, storage = sessionStorage) {
+export function rememberCompletedSetup(status, api, storage = sessionStorage) {
   if (status?.state !== "COMPLETED") return false;
   try {
-    storage.setItem(SETUP_COMPLETED_KEY, "true");
+    storage.setItem(completionKey(api), "true");
   } catch {
     // A blocked sessionStorage must not prevent the application from opening.
   }
   return true;
 }
 
-export function clearCompletedSetup(storage = sessionStorage) {
+export function clearCompletedSetup(api, storage = sessionStorage) {
   try {
-    storage.removeItem(SETUP_COMPLETED_KEY);
+    storage.removeItem(completionKey(api));
   } catch {
     // Ignore unavailable browser storage.
   }

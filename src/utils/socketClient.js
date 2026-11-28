@@ -4,6 +4,8 @@
 
 import {io} from 'socket.io-client';
 import {recordDiagnosticEvent, recordDiagnosticSnapshot} from '@/utils/localDiagnostics';
+import {getServerUrl} from './serverUrl';
+export {getServerUrl} from './serverUrl';
 
 let socket = null;
 let connectedDomain = null;
@@ -27,19 +29,6 @@ function connectionSnapshot() {
 function notifyConnectionListeners() {
   const state = connectionSnapshot();
   connectionListeners.forEach((handler) => handler(state));
-}
-
-export function getServerUrl() {
-  const envUrl = import.meta.env.VITE_SERVER_URL;
-  // 本地联调必须服从显式开发地址，避免浏览器历史 localStorage 把请求
-  // 继续发送到官方服务器。生产模式使用构建时指定的地址。
-  if (import.meta.env.DEV && envUrl) {
-    return envUrl;
-  }
-
-  // Production uses the explicitly built backend URL for split deployments,
-  // otherwise the reverse proxy on the current origin.
-  return import.meta.env.VITE_DEFAULT_KV_SERVER || window.location.origin;
 }
 
 export function getSocket() {

@@ -19,7 +19,7 @@ test("cross-repository checks install backend dependencies outside the parent pn
 
 test("production image builds the PWA and serves only its static output", () => {
   assert.match(dockerfile, /FROM node:22-alpine AS build/);
-  assert.match(dockerfile, /ARG VITE_DEFAULT_KV_SERVER=/);
+  assert.match(dockerfile, /^ARG VITE_DEFAULT_KV_SERVER=\s*$/m);
   assert.match(dockerfile, /ENV VITE_DEFAULT_KV_SERVER=\$VITE_DEFAULT_KV_SERVER/);
   assert.match(dockerfile, /ARG VITE_ENABLE_ANALYTICS=false/);
   assert.match(dockerfile, /RUN pnpm run build/);
@@ -29,7 +29,7 @@ test("production image builds the PWA and serves only its static output", () => 
 test("self-hosted production images use the configured backend without legacy cloud settings", () => {
   const settings = fs.readFileSync(new URL("../src/utils/settings.js", import.meta.url), "utf8");
   const socketClient = fs.readFileSync(new URL("../src/utils/socketClient.js", import.meta.url), "utf8");
-  assert.match(socketClient, /VITE_DEFAULT_KV_SERVER \|\| window\.location\.origin/);
+  assert.match(socketClient, /getServerUrl.*from ['"]\.\/serverUrl['"]/);
   assert.doesNotMatch(settings, /classworkscloud|server\.kvToken|server\.siteKey/);
   assert.doesNotMatch(socketClient, /classworkscloud|serverRotation|join-token/);
 });

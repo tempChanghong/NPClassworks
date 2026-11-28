@@ -114,6 +114,29 @@ test("a polling response cannot end an account write's busy state", async () => 
   } finally { gate.resolve(); await writing; }
 });
 
+test('commands to different screens can overlap without an older completion releasing the newer busy state', async () => {
+  const m = await h.openScreenAccountManager(), s = m.state, firstGate = deferred(), nextGate = deferred();
+  h.routes.set(`POST ${base}/classroom-screens/screen-a/commands`, async (_req, reply) => { await firstGate.promise; reply({}); });
+  h.routes.set(`POST ${base}/classroom-screens/screen-b/commands`, async (_req, reply) => { await nextGate.promise; reply({}); });
+  const first = s.issueScreenCommand(device, 'REFRESH_DATA'); let next;
+  try {
+    await eventually(() => assert.equal(h.dialogs.actionDialogState.open, true));
+    h.dialogs.settleActionDialog(true);
+    await eventually(() => assert.ok(h.requests.some(r => r.path.endsWith('screen-a/commands'))));
+    next = s.issueScreenCommand({...device, id: 'screen-b'}, 'REFRESH_DATA');
+    await eventually(() => assert.equal(h.dialogs.actionDialogState.open, true));
+    h.dialogs.settleActionDialog(true);
+    await eventually(() => assert.ok(h.requests.some(r => r.path.endsWith('screen-b/commands'))));
+    firstGate.resolve(); await first;
+    assert.equal(s.screenBusy.value, true);
+    nextGate.resolve(); await next;
+    assert.equal(s.screenBusy.value, false);
+    assert.equal(h.requests.filter(r => r.method === 'POST').length, 2);
+  } finally {
+    h.dialogs.settleActionDialog(false); firstGate.resolve(); nextGate.resolve(); await Promise.allSettled([first, next]);
+  }
+});
+
 test("screen creation preserves failed input, sends the original payload and clears only after success", async () => {
   const m = await h.openScreenAccountManager(), s = m.state;
   assert.equal(m.panelState.newScreenName, s.newScreenName, "panel edits the same refs used by the page guard");
@@ -161,6 +184,101 @@ test("screen editing omits an empty PIN and keeps the dialog and draft on permis
   s.screenEdit.value.pin = "5678";
   await s.saveScreenAccount();
   assert.equal(inputs[1].pin, "5678");
+});
+
+test("creating a screen preserves input typed during the request and keeps the new-account dialog open", async () => {
+  const m = await h.openScreenAccountManager(), s = m.state, gate = deferred();
+  s.newScreenName.value = '提交的设备'; s.newScreenLoginCode.value = 'submitted';
+  s.newScreenPin.value = '1234'; s.newScreenAdministrativeClassId.value = 'class-a';
+  m.panelState.screenCreateDialog.value = true;
+  h.routes.set(`POST ${base}/classroom-screen-accounts`, async (req, reply) => { await gate.promise; reply(req.body); });
+  const pending = m.panelState.submitScreenCreate();
+  try {
+    await eventually(() => assert.equal(h.requests.filter(r => r.method === 'POST').length, 1));
+    s.newScreenName.value = '之后输入的设备'; s.newScreenLoginCode.value = 'later-input';
+    gate.resolve(); await pending;
+    assert.equal(s.newScreenName.value, '之后输入的设备');
+    assert.equal(s.newScreenLoginCode.value, 'later-input');
+    assert.equal(m.panelState.screenCreateDialog.value, true);
+    assert.equal(s.hasUnsavedChanges.value, true);
+    assert.match(m.successMessage.value, /未保存/);
+  } finally { gate.resolve(); await pending; }
+});
+
+for (const outcome of ['success', 'failure']) test(`an old-school creation ${outcome} cannot change a new school's draft or busy state`, async () => {
+  const m = await h.openScreenAccountManager(), s = m.state, oldGate = deferred(), nextGate = deferred();
+  s.newScreenName.value = '原学校设备'; s.newScreenLoginCode.value = 'old';
+  h.routes.set(`POST ${base}/classroom-screen-accounts`, async (req, reply) => {
+    await oldGate.promise; reply(outcome === 'success' ? req.body : {message: '原学校的错误'}, outcome === 'success' ? 200 : 503);
+  });
+  const nextBase = '/api/v2/admin/schools/other';
+  h.routes.set(`POST ${nextBase}/classroom-screen-accounts`, async (req, reply) => { await nextGate.promise; reply(req.body); });
+  h.routes.set(`GET ${nextBase}/classroom-screens`, (_req, reply) => reply([]));
+  const old = s.createScreenAccount(); let next;
+  try {
+    await eventually(() => assert.ok(h.requests.some(r => r.method === 'POST')));
+    m.selectedSchoolId.value = 'other';
+    s.newScreenName.value = '新学校设备'; s.newScreenLoginCode.value = 'next';
+    next = s.createScreenAccount();
+    await eventually(() => assert.ok(h.requests.some(r => r.path === `${nextBase}/classroom-screen-accounts`)));
+    oldGate.resolve(); await old;
+    assert.equal(s.newScreenName.value, '新学校设备');
+    assert.equal(s.screenBusy.value, true);
+    assert.equal(m.errorMessage.value, ''); assert.equal(m.successMessage.value, '');
+    assert.equal(h.requests.some(r => r.method === 'GET'), false);
+    nextGate.resolve(); await next;
+    assert.equal(s.newScreenName.value, ''); assert.equal(s.screenBusy.value, false);
+  } finally { oldGate.resolve(); nextGate.resolve(); await Promise.allSettled([old, next]); }
+});
+
+for (const reopen of [false, true]) test(`a late screen save preserves ${reopen ? 'another device editor' : 'newer edits in the same editor'}`, async () => {
+  const m = await h.openScreenAccountManager(), s = m.state, gate = deferred();
+  s.openScreenEdit(device); s.screenEdit.value.name = '本次提交的名称';
+  h.routes.set(`PATCH ${base}/classroom-screens/screen-a`, async (req, reply) => { await gate.promise; reply(req.body); });
+  const pending = s.saveScreenAccount();
+  try {
+    await eventually(() => assert.ok(h.requests.some(r => r.method === 'PATCH')));
+    if (reopen) s.openScreenEdit({...device, id: 'screen-b', name: '另一台设备'});
+    else s.screenEdit.value.name = '提交后继续输入的名称';
+    const draft = JSON.stringify(s.screenEdit.value);
+    gate.resolve(); await pending;
+    assert.equal(s.screenEditDialog.value, true);
+    assert.equal(JSON.stringify(s.screenEdit.value), draft);
+    if (!reopen) {
+      assert.equal(s.hasUnsavedChanges.value, true);
+      s.screenEdit.value.name = '本次提交的名称';
+      assert.equal(s.hasUnsavedChanges.value, false, 'the saved submission, not the older server value, is now the baseline');
+    }
+  } finally { gate.resolve(); await pending; }
+});
+
+for (const returnToOriginal of [false, true]) for (const action of ['reset', 'active', 'command']) test(`${action}: a changed school${returnToOriginal ? ' and return' : ''} invalidates the pending confirmation`, async () => {
+  const m = await h.openScreenAccountManager(), s = m.state;
+  const pending = action === 'reset' ? s.resetScreenDevice(device)
+    : action === 'active' ? s.setScreenActive(device, false) : s.issueScreenCommand(device, 'RELOAD_APP');
+  try {
+    await eventually(() => assert.equal(h.dialogs.actionDialogState.open, true));
+    m.selectedSchoolId.value = 'other';
+    if (returnToOriginal) m.selectedSchoolId.value = 'school';
+    h.dialogs.settleActionDialog(true); await pending;
+    assert.equal(h.requests.filter(r => r.method !== 'GET').length, 0);
+    assert.equal(m.successMessage.value, ''); assert.equal(m.errorMessage.value, '');
+    assert.equal(m.undoOffers.length, 0); assert.equal(s.screenBusy.value, false);
+  } finally { h.dialogs.settleActionDialog(false); await pending; }
+});
+
+test('unmounted screen managers ignore a late creation result and preserve the original draft', async () => {
+  const m = await h.openScreenAccountManager(), s = m.state, gate = deferred();
+  s.newScreenName.value = '离开前的输入'; s.newScreenLoginCode.value = 'retained';
+  h.routes.set(`POST ${base}/classroom-screen-accounts`, async (req, reply) => { await gate.promise; reply(req.body); });
+  const pending = s.createScreenAccount();
+  try {
+    await eventually(() => assert.ok(h.requests.some(r => r.method === 'POST')));
+    m.unmount(); gate.resolve(); await pending;
+    assert.equal(s.newScreenName.value, '离开前的输入');
+    assert.equal(m.successMessage.value, ''); assert.equal(m.errorMessage.value, '');
+    assert.equal(h.requests.some(r => r.method === 'GET'), false);
+  } finally { gate.resolve(); await pending; }
 });
 
 test("cancelled reset, activation and commands send no writes; confirmed operations use the existing endpoints", async () => {

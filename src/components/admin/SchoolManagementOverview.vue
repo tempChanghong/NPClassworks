@@ -121,7 +121,7 @@
                 prepend-icon="mdi-arrow-right"
                 size="small"
                 variant="tonal"
-                @click="$emit('navigate', item.targetTab)"
+                @click="$emit('navigate', item.targetTab, item)"
               >
                 去处理
               </v-btn>
@@ -198,7 +198,7 @@
                     <v-btn
                       size="small"
                       variant="text"
-                      @click="$emit('navigate', item.targetTab)"
+                      @click="$emit('navigate', item.targetTab, item)"
                     >
                       去处理
                     </v-btn>
@@ -216,12 +216,15 @@
         </div>
       </v-card-text>
     </v-card>
-    <LocalDiagnosticPanel :management-overview="overview" />
+    <LocalDiagnosticPanel
+      :management-overview="overview"
+      @scope-unavailable="clearUnavailableOverview"
+    />
   </div>
 </template>
 
 <script setup>
-import {computed, ref, watch} from "vue";
+import {computed, onUnmounted, ref, watch} from "vue";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client.js";
 import LocalDiagnosticPanel from "@/components/admin/LocalDiagnosticPanel.vue";
 
@@ -234,6 +237,9 @@ defineEmits(["navigate"]);
 const loading = ref(false);
 const error = ref("");
 const overview = ref(null);
+let requestVersion = 0;
+let request;
+onUnmounted(() => { requestVersion++; request?.abort(); });
 
 const summaryCards = computed(() => {
   const summary = overview.value?.summary || {};
@@ -242,7 +248,7 @@ const summaryCards = computed(() => {
     {label: "行政班", value: summary.administrativeClasses || 0, icon: "mdi-account-group-outline", color: "primary"},
     {label: "走班教学班", value: summary.courseGroups || 0, icon: "mdi-transit-connection-variant", color: "primary"},
     {label: "任课教师", value: summary.teachers || 0, icon: "mdi-human-male-board", color: "success"},
-    {label: "在线大屏", value: `${summary.onlineScreens || 0}/${summary.screens || 0}`, icon: "mdi-monitor-dashboard", color: "info"},
+    {label: "网页值守在线", value: `${summary.onlineScreens || 0}/${summary.browserScreens ?? summary.screens ?? 0}`, icon: "mdi-monitor-dashboard", color: "info"},
     {label: "待处理", value: (summary.errors || 0) + (summary.warnings || 0), icon: "mdi-alert-outline", color: "warning"},
   ];
 });
@@ -265,16 +271,35 @@ function diagnosticSourceName(source) {
   return groupDefinitions[source]?.label || "学校配置";
 }
 
+function clearUnavailableOverview(reason) {
+  requestVersion++;
+  request?.abort();
+  overview.value = null;
+  loading.value = false;
+  error.value = describeApiError(reason, "无法读取原学校和学期的管理总览。");
+}
+
 async function load() {
-  if (!props.schoolId || !props.termId) return;
+  const version = ++requestVersion;
+  request?.abort();
+  request = new window.AbortController();
+  const {schoolId, termId} = props;
+  overview.value = null;
+  if (!schoolId || !termId) {
+    loading.value = false;
+    error.value = "";
+    return;
+  }
   loading.value = true;
   error.value = "";
   try {
-    overview.value = await classworksV2Api.managementOverview(props.schoolId, props.termId);
+    const response = await classworksV2Api.managementOverview(schoolId, termId, {signal: request.signal});
+    if (version === requestVersion && schoolId === props.schoolId && termId === props.termId) overview.value = response;
   } catch (requestError) {
-    error.value = describeApiError(requestError, "读取管理总览失败");
+    if (version === requestVersion && schoolId === props.schoolId && termId === props.termId)
+      error.value = describeApiError(requestError, "读取管理总览失败");
   } finally {
-    loading.value = false;
+    if (version === requestVersion) loading.value = false;
   }
 }
 

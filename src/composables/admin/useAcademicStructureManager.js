@@ -1,7 +1,6 @@
-import {computed, ref, watch} from "vue";
+import {computed, onScopeDispose, ref, watch} from "vue";
 import {useTimedUndo} from "@/composables/useTimedUndo";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client";
-import {buildSubjectRulePreset} from "@/utils/academicStructure";
 import {buildConflictComparison} from "@/utils/conflictComparison";
 
 // Called once per component setup so refs, watchers and undo cleanup retain their lifecycle.
@@ -18,14 +17,21 @@ export function useAcademicStructureManager(props) {
   const structure = ref(null);
   const schoolProfile = ref(null);
   const schoolForm = ref({name: "", teacherAuthMode: "LOCAL_PIN", allowOAuthTeacherLogin: false, sharedPassword: ""});
+  const schoolReview = ref(null);
+  const schoolReceiptPending = ref(null);
+  const currentSchoolReview = computed(() => {
+    const {rotateSharedPassword, ...fields} = schoolDraft();
+    const key = JSON.stringify([schoolProfile.value?.updatedAt, fields, rotateSharedPassword]);
+    return schoolReview.value?.draftKey === key ? schoolReview.value : null;
+  });
+  const reviewNeededForSchool = computed(() => {
+    const draft = schoolDraft();
+    return draft.rotateSharedPassword || "teacherAuthMode" in draft || "allowOAuthTeacherLogin" in draft;
+  });
   const loading = ref(false);
   const errorMessage = ref("");
   const successMessage = ref("");
   const selectedClassId = ref("");
-  const ruleModes = ref({});
-  const preset = ref("custom");
-  const presetFixedSubjectIds = ref([]);
-  const conflictingCourseGroups = ref([]);
   const courseGroupDialog = ref(false);
   const editingCourseGroupId = ref("");
   const courseGroupForm = ref(emptyCourseGroupForm());
@@ -45,6 +51,8 @@ export function useAcademicStructureManager(props) {
   const pendingImpactAction = ref(null);
   const conflictDialog = ref(false);
   const organizationConflict = ref(null);
+  let loadGeneration = 0, disposed = false;
+  onScopeDispose(() => { disposed = true; loadGeneration++; loading.value = false; });
   const organizationConflictRows = computed(() => organizationConflict.value
     ? buildConflictComparison(
       organizationConflict.value.local,
@@ -69,28 +77,10 @@ export function useAcademicStructureManager(props) {
     {title: "其他科目", value: "OTHER"},
   ];
 
-  const deliveryModeOptions = [
-    {title: "随行政班", value: "ADMIN_CLASS"},
-    {title: "走班教学", value: "COURSE_GROUP"},
-    {title: "本班不开设", value: "NOT_OFFERED"},
-  ];
-  const presetOptions = [
-    {title: "仅必修随班，选科全部走班", value: "all-walking"},
-    {title: "单科定班", value: "single-fixed"},
-    {title: "三科完全定班", value: "triple-fixed"},
-    {title: "全部科目随行政班", value: "all-fixed"},
-    {title: "完全自定义", value: "custom"},
-  ];
-
   const administrativeClassOptions = computed(() => (structure.value?.administrativeClasses || []).map((item) => ({
     title: `${item.name} · ${item.code}`,
     value: item.id,
   })));
-  const selectedAdministrativeClass = computed(() => (structure.value?.administrativeClasses || [])
-    .find((item) => item.id === selectedClassId.value));
-  const electiveSubjectOptions = computed(() => (structure.value?.subjects || [])
-    .filter((subject) => subject.category !== "CORE")
-    .map((subject) => ({title: subject.name, value: subject.id})));
   const subjectOptions = computed(() => (structure.value?.subjects || []).map((subject) => ({
     title: `${subject.name} · ${subject.code}`,
     value: subject.id,
@@ -174,14 +164,6 @@ export function useAcademicStructureManager(props) {
       .find((item) => item.id === id)?.name || id).join("、");
   }
 
-  function subjectRuleSummary(modes = {}) {
-    return (structure.value?.subjects || []).map((subject) => {
-      const mode = modes[subject.id] || "NOT_OFFERED";
-      const label = deliveryModeOptions.find((item) => item.value === mode)?.title || mode;
-      return `${subject.name}：${label}`;
-    });
-  }
-
   function courseGroupSnapshot(group) {
     if (!group) return {};
     return {
@@ -206,28 +188,24 @@ export function useAcademicStructureManager(props) {
     };
   }
 
-  function hydrateRules() {
-    const rules = new Map((selectedAdministrativeClass.value?.subjectRules || [])
-      .map((rule) => [rule.subjectId, rule.deliveryMode]));
-    ruleModes.value = Object.fromEntries((structure.value?.subjects || [])
-      .map((subject) => [subject.id, rules.get(subject.id) || "NOT_OFFERED"]));
-    preset.value = "custom";
-    presetFixedSubjectIds.value = [];
-    conflictingCourseGroups.value = [];
-  }
-
   async function loadStructure() {
-    if (!props.schoolId || !props.termId) {
-      structure.value = null;
+    if (disposed) return;
+    const schoolId = props.schoolId, termId = props.termId, generation = ++loadGeneration;
+    const current = () => !disposed && generation === loadGeneration
+      && schoolId === props.schoolId && termId === props.termId;
+    if (!schoolId || !termId) {
+      structure.value = null; schoolProfile.value = null; loading.value = false;
       return;
     }
     loading.value = true;
     errorMessage.value = "";
     try {
-      [structure.value, schoolProfile.value] = await Promise.all([
-        classworksV2Api.managedAcademicStructure(props.schoolId, props.termId),
-        classworksV2Api.managedSchoolProfile(props.schoolId),
+      const [nextStructure, nextProfile] = await Promise.all([
+        classworksV2Api.managedAcademicStructure(schoolId, termId),
+        classworksV2Api.managedSchoolProfile(schoolId),
       ]);
+      if (!current()) return;
+      structure.value = nextStructure; schoolProfile.value = nextProfile;
       schoolForm.value = {
         name: schoolProfile.value.name,
         teacherAuthMode: schoolProfile.value.teacherAuthMode,
@@ -236,14 +214,13 @@ export function useAcademicStructureManager(props) {
       };
       if (!structure.value.administrativeClasses.some((item) => item.id === selectedClassId.value)) {
         selectedClassId.value = structure.value.administrativeClasses[0]?.id || "";
-      } else {
-        hydrateRules();
       }
     } catch (error) {
+      if (!current()) return;
       structure.value = null;
       errorMessage.value = describeApiError(error, "加载授课结构失败");
     } finally {
-      loading.value = false;
+      if (current()) loading.value = false;
     }
   }
 
@@ -252,7 +229,7 @@ export function useAcademicStructureManager(props) {
   }
 
   async function handleOrganizationConflict(error, descriptor) {
-    if (error.response?.data?.code !== "ORGANIZATION_VERSION_CONFLICT") return false;
+    if (!["ORGANIZATION_VERSION_CONFLICT", "SCHOOL_PROFILE_IMPACT_CHANGED"].includes(error.response?.data?.code)) return false;
     const local = cloneDraft(descriptor.local);
     subjectDialog.value = false;
     gradeDialog.value = false;
@@ -285,20 +262,58 @@ export function useAcademicStructureManager(props) {
     errorMessage.value = "本地输入已恢复。再次保存会以服务器最新版为基础生成新版本。";
   }
 
+  function schoolDraft() {
+    const {name, teacherAuthMode, allowOAuthTeacherLogin, sharedPassword} = schoolForm.value;
+    const baseline = schoolProfile.value;
+    return {...(name.trim() !== baseline?.name && {name: name.trim()}),
+      ...(teacherAuthMode !== baseline?.teacherAuthMode && {teacherAuthMode}),
+      ...(allowOAuthTeacherLogin !== baseline?.allowOAuthTeacherLogin && {allowOAuthTeacherLogin}),
+      rotateSharedPassword: teacherAuthMode === "SHARED_PASSWORD" && Boolean(sharedPassword)};
+  }
+
   async function saveSchoolProfile() {
+    if (!schoolProfile.value || schoolReceiptPending.value || loading.value) return;
+    const schoolId = props.schoolId, termId = props.termId, baseline = schoolProfile.value, generation = loadGeneration;
+    const current = () => !disposed && props.schoolId === schoolId && props.termId === termId && loadGeneration === generation;
+    const {rotateSharedPassword, ...fields} = schoolDraft();
+    const requiresReview = rotateSharedPassword || "teacherAuthMode" in fields || "allowOAuthTeacherLogin" in fields;
+    if (!requiresReview && !Object.keys(fields).length) return;
     loading.value = true;
     errorMessage.value = "";
+    const expectedUpdatedAt = baseline.updatedAt;
+    const draftKey = JSON.stringify([expectedUpdatedAt, fields, rotateSharedPassword]);
+    const submitted = {...schoolForm.value, sharedPassword: ""};
     try {
-      schoolProfile.value = await classworksV2Api.updateManagedSchoolProfile(props.schoolId, {
-        ...schoolForm.value,
-        expectedUpdatedAt: schoolProfile.value?.updatedAt,
-      });
-      schoolForm.value.sharedPassword = "";
-      successMessage.value = "学校基础设置已保存。";
+      if (requiresReview && schoolReview.value?.draftKey !== draftKey) {
+        const review = await classworksV2Api.previewManagedSchoolProfile(schoolId, {...fields, expectedUpdatedAt, rotateSharedPassword});
+        if (current() && schoolProfile.value === baseline && JSON.stringify(schoolDraft()) === JSON.stringify({...fields, rotateSharedPassword}))
+          schoolReview.value = {...review, draftKey};
+        return;
+      }
+      const requestId = globalThis.crypto.randomUUID();
+      const secret = rotateSharedPassword ? schoolForm.value.sharedPassword : undefined;
+      if (secret !== undefined) schoolForm.value.sharedPassword = "";
+      const request = {...fields, expectedUpdatedAt, requestId,
+        ...(requiresReview && {expectedFingerprint: schoolReview.value.fingerprint}), ...(secret !== undefined && {sharedPassword: secret})};
+      let saved;
+      try {
+        saved = await classworksV2Api.updateManagedSchoolProfile(schoolId, request);
+      } catch (error) {
+        if (!current()) return;
+        const status = error.response?.status;
+        if (status && status !== 408 && status < 500) throw error;
+        schoolReceiptPending.value = {schoolId, termId, requestId, submitted};
+        schoolReview.value = null;
+        await readSchoolProfileReceipt();
+        return;
+      }
+      if (current()) acceptSchoolProfile(saved, submitted);
     } catch (error) {
+      if (!current()) return;
+      schoolReview.value = null;
       if (!await handleOrganizationConflict(error, {
         title: "比较学校基础设置",
-        local: schoolForm.value,
+        local: {...schoolForm.value, sharedPassword: ""},
         current: () => schoolProfile.value,
         fields: [
           {key: "name", label: "学校名称"},
@@ -310,7 +325,38 @@ export function useAcademicStructureManager(props) {
         errorMessage.value = describeApiError(error, "保存学校基础设置失败");
       }
     } finally {
-      loading.value = false;
+      if (current()) loading.value = false;
+    }
+  }
+
+  function acceptSchoolProfile(saved, submitted) {
+    const unchanged = JSON.stringify(schoolForm.value) === JSON.stringify(submitted);
+    schoolProfile.value = saved;
+    schoolReview.value = null;
+    if (unchanged) schoolForm.value = {name: saved.name, teacherAuthMode: saved.teacherAuthMode,
+      allowOAuthTeacherLogin: saved.allowOAuthTeacherLogin, sharedPassword: ""};
+    successMessage.value = `学校基础设置已保存。${unchanged ? "" : "之后输入的修改仍未保存。"}`;
+  }
+
+  async function readSchoolProfileReceipt() {
+    const pending = schoolReceiptPending.value;
+    if (!pending) return;
+    const current = () => !disposed && pending === schoolReceiptPending.value &&
+      props.schoolId === pending.schoolId && props.termId === pending.termId;
+    try {
+      const receipt = await classworksV2Api.managedSchoolProfileReceipt(pending.schoolId, pending.requestId);
+      if (!current()) return;
+      acceptSchoolProfile(receipt.profile, pending.submitted);
+      schoolReceiptPending.value = null;
+      errorMessage.value = "";
+    } catch (error) {
+      if (!current()) return;
+      if (error.response?.data?.code === "SCHOOL_PROFILE_RECEIPT_NOT_FOUND") {
+        schoolReceiptPending.value = null;
+        errorMessage.value = "暂未找到本次回执。重新预览后可再保存，需要口令时请重新输入。";
+      } else {
+        errorMessage.value = "暂时无法核对保存结果，请读取原回执。";
+      }
     }
   }
 
@@ -356,72 +402,6 @@ export function useAcademicStructureManager(props) {
         },
       })) {
         errorMessage.value = describeApiError(error, "保存学科失败");
-      }
-    } finally {
-      loading.value = false;
-    }
-  }
-
-  function applyPreset() {
-    try {
-      ruleModes.value = buildSubjectRulePreset(
-        structure.value?.subjects || [],
-        preset.value,
-        presetFixedSubjectIds.value,
-      );
-      errorMessage.value = "";
-    } catch (error) {
-      errorMessage.value = error.message;
-    }
-  }
-
-  async function saveSubjectRules(removeConflictingSources) {
-    if (!selectedClassId.value) return;
-    loading.value = true;
-    errorMessage.value = "";
-    conflictingCourseGroups.value = [];
-    try {
-      const subjectRules = (structure.value?.subjects || [])
-        .filter((subject) => ruleModes.value[subject.id] !== "NOT_OFFERED")
-        .map((subject) => ({
-          subjectId: subject.id,
-          deliveryMode: ruleModes.value[subject.id],
-          isCompulsory: ruleModes.value[subject.id] === "ADMIN_CLASS",
-        }));
-      await classworksV2Api.replaceAdministrativeClassSubjectRules(
-        props.schoolId,
-        selectedClassId.value,
-        {
-          subjectRules,
-          removeConflictingSources,
-          expectedUpdatedAt: selectedAdministrativeClass.value?.updatedAt,
-        },
-      );
-      successMessage.value = removeConflictingSources
-        ? "授课规则已保存，冲突的走班来源关系已解除。"
-        : "行政班授课规则已保存。";
-      await loadStructure();
-    } catch (error) {
-      if (error.response?.data?.code === "SUBJECT_RULE_SOURCE_CONFLICT") {
-        conflictingCourseGroups.value = error.response.data.details?.courseGroups || [];
-        errorMessage.value = "请确认是否解除冲突的走班来源关系。";
-      } else if (!await handleOrganizationConflict(error, {
-        title: `比较 ${selectedAdministrativeClass.value?.name || "行政班"} 授课规则`,
-        local: {rules: subjectRuleSummary(ruleModes.value)},
-        current: () => ({rules: subjectRuleSummary(Object.fromEntries(
-          (selectedAdministrativeClass.value?.subjectRules || []).map((rule) => [rule.subjectId, rule.deliveryMode]),
-        ))}),
-        fields: [{key: "rules", label: "授课规则", format: (value) => Array.isArray(value) ? value.join("；") : String(value)}],
-        restore: (draft) => {
-          ruleModes.value = Object.fromEntries((draft.rules || []).map((entry) => entry.split("：")).map(([name, mode]) => {
-            const subject = (structure.value?.subjects || []).find((item) => item.name === name);
-            const value = deliveryModeOptions.find((item) => item.title === mode)?.value || "NOT_OFFERED";
-            return [subject?.id, value];
-          }).filter(([id]) => id));
-          section.value = "classes";
-        },
-      })) {
-        errorMessage.value = describeApiError(error, "保存授课规则失败");
       }
     } finally {
       loading.value = false;
@@ -655,7 +635,6 @@ export function useAcademicStructureManager(props) {
     try {
       await executeUndo();
     } catch (error) {
-      clearUndo();
       errorMessage.value = describeApiError(error, "撤销停用失败，组织数据可能已被其他管理员修改");
     }
   }
@@ -695,14 +674,31 @@ export function useAcademicStructureManager(props) {
     }
   }
 
+  watch(() => [props.schoolId, props.termId], () => {
+    loadGeneration++; structure.value = null; schoolProfile.value = null;
+    schoolForm.value = {name: "", teacherAuthMode: "LOCAL_PIN", allowOAuthTeacherLogin: false, sharedPassword: ""};
+    schoolReview.value = null; schoolReceiptPending.value = null;
+    selectedClassId.value = ""; loading.value = false;
+    errorMessage.value = ""; successMessage.value = "";
+    subjectDialog.value = false; gradeDialog.value = false; administrativeClassDialog.value = false;
+    courseGroupDialog.value = false; batchClassDialog.value = false; conflictDialog.value = false;
+    organizationConflict.value = null; cancelImpactChange(); clearUndo();
+  }, {flush: "sync"});
   watch(() => [props.schoolId, props.termId], loadStructure, {immediate: true});
-  watch(selectedClassId, hydrateRules);
   watch(section, () => {
     errorMessage.value = "";
-    conflictingCourseGroups.value = [];
+  });
+  const hasDraft = computed(() => {
+    if (schoolProfile.value) {
+      const {rotateSharedPassword, ...fields} = schoolDraft();
+      if (rotateSharedPassword || Object.keys(fields).length) return true;
+    }
+    return Boolean(schoolReceiptPending.value || subjectDialog.value || gradeDialog.value || administrativeClassDialog.value ||
+      courseGroupDialog.value || batchClassDialog.value || impactDialog.value || conflictDialog.value);
   });
 
   return {
+    hasDraft,
     undoOffer,
     undoBusy,
     remainingSeconds,
@@ -712,14 +708,14 @@ export function useAcademicStructureManager(props) {
     structure,
     schoolProfile,
     schoolForm,
+    currentSchoolReview,
+    reviewNeededForSchool,
+    schoolReceiptPending,
     loading,
     errorMessage,
     successMessage,
     selectedClassId,
-    ruleModes,
-    preset,
-    presetFixedSubjectIds,
-    conflictingCourseGroups,
+    loadStructure,
     courseGroupDialog,
     editingCourseGroupId,
     courseGroupForm,
@@ -741,11 +737,7 @@ export function useAcademicStructureManager(props) {
     organizationConflictRows,
     teacherAuthModeOptions,
     subjectCategoryOptions,
-    deliveryModeOptions,
-    presetOptions,
     administrativeClassOptions,
-    selectedAdministrativeClass,
-    electiveSubjectOptions,
     subjectOptions,
     gradeOptions,
     courseGroupSourceOptions,
@@ -756,10 +748,9 @@ export function useAcademicStructureManager(props) {
     acceptOrganizationServerVersion,
     keepOrganizationLocalDraft,
     saveSchoolProfile,
+    readSchoolProfileReceipt,
     openSubjectDialog,
     saveSubject,
-    applyPreset,
-    saveSubjectRules,
     openCourseGroupDialog,
     cancelImpactChange,
     confirmImpactChange,

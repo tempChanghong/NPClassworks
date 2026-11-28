@@ -31,15 +31,19 @@ export function useTimedUndo(durationMs = 10000) {
   }
 
   async function executeUndo() {
+    if (undoBusy.value) return false;
+    updateRemaining();
     const offer = undoOffer.value;
-    if (!offer || undoBusy.value) return false;
+    if (!offer) return false;
     undoBusy.value = true;
     try {
       await offer.undo();
-      clearUndo();
       return true;
     } finally {
+      // Completion (including failure) only withdraws the offer that was executed.
+      if (undoOffer.value === offer) clearUndo();
       undoBusy.value = false;
+      updateRemaining();
     }
   }
 

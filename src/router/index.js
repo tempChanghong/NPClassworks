@@ -9,6 +9,7 @@ import {createRouter, createWebHistory} from 'vue-router/auto'
 import {setupLayouts} from 'virtual:generated-layouts'
 import {routes} from 'vue-router/auto-routes'
 import {getInstanceSetupStatus} from '@/utils/classworksV2Client'
+import {getServerUrl} from '@/utils/serverUrl'
 import {isDevelopmentOnlyPath, isRetiredClassworksPath} from '@/utils/routeAccess'
 import {
   hasCompletedSetup,
@@ -36,10 +37,11 @@ router.beforeEach(async (to) => {
     return import.meta.env.DEV ? true : {path: '/', replace: true}
   }
   if (to.path === '/setup') return true
-  if (hasCompletedSetup()) return true
+  const api = getServerUrl()
+  if (hasCompletedSetup(api)) return true
   try {
     const status = await getInstanceSetupStatus({timeout: SETUP_STATUS_TIMEOUT_MS})
-    if (rememberCompletedSetup(status)) return true
+    if (rememberCompletedSetup(status, api)) return true
     if (status.state !== 'COMPLETED') {
       return {path: '/setup', query: {from: to.fullPath}}
     }

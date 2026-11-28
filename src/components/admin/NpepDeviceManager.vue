@@ -60,6 +60,7 @@
         刷新未完成，以下为上次成功加载的记录，请勿视为实时状态。
       </v-alert>
       <section
+        v-if="!deviceSectionRetired"
         v-show="section === 'devices'"
         class="npep-overview"
         aria-labelledby="npep-devices-title"
@@ -247,6 +248,7 @@
         </v-btn>
       </section>
       <section
+        v-if="!deviceSectionRetired"
         v-show="section === 'devices'"
         ref="configurationSection"
         class="npep-configuration mt-8"
@@ -401,6 +403,34 @@
           <p class="npep-observation-help mt-2 mb-4">
             排程与阈值在本页“自习设置”中统一配置；此处核对设备执行状态、已上传的统计与照片。保存、设备已应用与实际采集是不同状态，请以新鲜的执行状态为准。
           </p>
+          <form
+            v-if="deviceSectionRetired"
+            class="npep-device-actions mb-3"
+            @submit.prevent="applyOverview()"
+          >
+            <v-text-field
+              v-model="search"
+              label="查找报告设备"
+              variant="outlined"
+              density="compact"
+              hide-details
+              :disabled="busy || !overview"
+            />
+            <v-btn
+              type="submit"
+              variant="tonal"
+              :disabled="busy || !overview"
+            >
+              搜索
+            </v-btn>
+            <v-btn
+              variant="text"
+              :disabled="busy"
+              @click="refresh"
+            >
+              刷新报告设备
+            </v-btn>
+          </form>
           <v-select
             v-model="reportDeviceId"
             :items="reportDevices"
@@ -427,14 +457,24 @@
               加载更多互联设备
             </v-btn>
             <v-btn
+              v-if="!deviceSectionRetired"
               variant="text"
               @click="emit('navigate', 'devices')"
             >
               前往设备互联检索与配对
             </v-btn>
           </div>
-          <p class="npep-observation-help mt-3">
+          <p
+            v-if="!deviceSectionRetired"
+            class="npep-observation-help mt-3"
+          >
             仅列出当前已加载且授权有效的设备；列表沿用设备互联的筛选条件，不代表全校设备。没有找到设备时，可前往设备互联检索或加载更多。
+          </p>
+          <p
+            v-else
+            class="npep-observation-help mt-3"
+          >
+            仅列出已加载且授权有效的设备。可按名称或编号搜索，也可加载其他页。
           </p>
         </div>
       </section>
@@ -566,7 +606,7 @@ import packageInfo from '../../../package.json';
 import {useNpepManager} from "@/composables/admin/useNpepManager";
 import {npepConnectivity, npepStateName, npepModeName, npepRecordingName, npepAutomaticName} from "@/utils/npepPresentation";
 
-const props = defineProps({schoolId: {type: String, required: true}, schoolName: {type: String, default: "当前学校"}, termId: {type: String, default: ''}, section: {type: String, default: 'devices'}});
+const props = defineProps({schoolId: {type: String, required: true}, schoolName: {type: String, default: "当前学校"}, termId: {type: String, default: ''}, section: {type: String, default: 'devices'}, deviceSectionRetired: Boolean});
 const emit = defineEmits(['dirty', 'navigate']);
 const NpepStudySettings = defineAsyncComponent(() => import('./NpepStudySettings.vue'));
 const NpepEquipmentSettings=defineAsyncComponent(()=>import('./NpepEquipmentSettings.vue'));
@@ -588,7 +628,9 @@ watch([section, studyView], ([value, view]) => {
 }, {immediate: true});
 watch([studyDirty, seatingDirty], ([study, seating]) => emit('dirty', study || seating), {immediate: true, flush: 'sync'});
 onUnmounted(() => emit('dirty', false));
-const manager = useNpepManager(toRef(props, "schoolId"));
+const readMode = computed(() => !props.deviceSectionRetired ? 'MANAGEMENT' :
+  section.value === 'study' && studyView.value === 'reports' ? 'REPORTS' : 'NONE');
+const manager = useNpepManager(toRef(props, "schoolId"), readMode);
 const {devices, bindings, candidate, approved, code, bindingId, managementSecret,busy, error, message, loaded, stale, nextCursor, now,
   overview, overviewUnavailable, filter, search, applyOverview,
   expired, bindingOptions, refresh, more, resolve, approve, cancel, revoke} = manager;

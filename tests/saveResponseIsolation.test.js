@@ -144,16 +144,19 @@ test("failed attendance reads cannot turn a cached roster into a writable empty 
   assert.equal(h.requests.filter(req => req.method === "PUT").length, 1);
 });
 
+const initialQuickSettings = {schoolId: "school", subjects: [], versions: {quickInputs: 0, quickDeadlines: 0},
+  quickInputs: [{label: "练习", text: "旧内容", group: "", insertMode: "INLINE", subjectIds: []}], quickDeadlines: []};
+
 test("a successful quick-settings save preserves later edits and leaves them dirty", async () => {
   h.api.saveAccountTokens({accessToken: "admin", refreshToken: "refresh"});
   const path = "/api/v2/admin/schools/school/homework-settings";
-  h.routes.set(`GET ${path}`, (_req, reply) => reply({}));
+  h.routes.set(`GET ${path}`, (_req, reply) => reply(initialQuickSettings));
   const m = await h.openSchoolHomeworkSettings(), s = m.state;
   await s.loadSchoolHomeworkSettings();
   const gate = deferred();
-  h.routes.set(`PUT ${path}`, async (req, reply) => { await gate.promise; reply(req.body); });
+  h.routes.set(`PUT ${path}`, async (req, reply) => { await gate.promise; reply({requestId:req.body.requestId,settings:{...initialQuickSettings, quickInputs:req.body.quickInputs,versions:{quickInputs:1,quickDeadlines:0}}}); });
   s.homeworkQuickInputs.value[0].text = "本次提交";
-  const pending = s.saveSchoolHomeworkSettings();
+  const pending = s.saveSchoolHomeworkSettings("quickInputs");
   await eventually(() => assert.ok(h.requests.some(req => req.method === "PUT")));
   s.homeworkQuickInputs.value[0].text = "后续修改";
   gate.resolve(); await pending;
@@ -165,21 +168,22 @@ test("a successful quick-settings save preserves later edits and leaves them dir
 test("a failed quick-settings save preserves later text and the previous saved snapshot", async () => {
   h.api.saveAccountTokens({accessToken: "admin", refreshToken: "refresh"});
   const path = "/api/v2/admin/schools/school/homework-settings";
-  h.routes.set(`GET ${path}`, (_req, reply) => reply({}));
+  h.routes.set(`GET ${path}`, (_req, reply) => reply(initialQuickSettings));
   const m = await h.openSchoolHomeworkSettings(), s = m.state;
   await s.loadSchoolHomeworkSettings();
   const snapshot = s.homeworkSettingsSnapshot.value;
   const gate = deferred();
   h.routes.set(`PUT ${path}`, async (_req, reply) => { await gate.promise; reply({message: "保存失败"}, 503); });
   m.successMessage.value = "上次保存成功";
-  const pending = s.saveSchoolHomeworkSettings();
+  s.homeworkQuickInputs.value[0].text = "本次提交";
+  const pending = s.saveSchoolHomeworkSettings("quickInputs");
   await eventually(() => assert.ok(h.requests.some(req => req.method === "PUT")));
   s.homeworkQuickInputs.value[0].text = "不能丢失";
   gate.resolve(); await pending;
   assert.equal(s.homeworkQuickInputs.value[0].text, "不能丢失");
   assert.equal(s.homeworkSettingsSnapshot.value, snapshot);
   assert.equal(m.successMessage.value, "");
-  assert.match(m.errorMessage.value, /保存失败/);
+  assert.match(m.errorMessage.value, /待核对/);
 });
 
 test("a pending attendance load cannot be saved or replace a newer binding's data", async () => {

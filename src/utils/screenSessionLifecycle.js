@@ -1,6 +1,7 @@
 import {getAccountTokens} from "@/utils/classworksV2Client";
 import {endScreenTemporaryExit, refreshScreenExitState, SCREEN_EXIT_CHANGED} from "@/utils/screenTemporaryExit";
 import {settleActionDialog} from "@/utils/actionDialog";
+import {isSchoolManagementPath} from "@/utils/schoolManagementEntry.js";
 
 export function installScreenSessionLifecycle({router, store}) {
   let wasUnlocked = false;
@@ -18,7 +19,7 @@ export function installScreenSessionLifecycle({router, store}) {
           store.clearTeacherSessionState();
         }
         if (state.hasRecord) endScreenTemporaryExit();
-        if (ended || router.currentRoute.value.path === "/classworks-admin") {
+        if (ended || isSchoolManagementPath(router.currentRoute.value.path)) {
           settleActionDialog(false);
           if (router.currentRoute.value.fullPath !== "/") void router.replace("/");
         }

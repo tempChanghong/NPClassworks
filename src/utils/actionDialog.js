@@ -42,6 +42,7 @@ export function settleActionDialog(confirmed) {
   const result = confirmed
     ? actionDialogState.mode === "prompt" ? actionDialogState.value : true
     : null;
+  if (actionDialogState.secret) actionDialogState.value = "";
   actionDialogState.open = false;
   resolve(result);
 }

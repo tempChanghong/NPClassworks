@@ -30,6 +30,10 @@
       v-if="homeworkSettingsReady"
       class="px-5 pb-5"
     >
+      <AdminHomeworkSettingsStatus
+        :manager="manager"
+        section="quickInputs"
+      />
       <p class="text-body-2 text-medium-emphasis mb-4">
         教师端和班级大屏共用。未选择学科时表示全科通用；限定学科的词只在对应科目下出现，排列顺序与此处一致。
       </p>
@@ -158,10 +162,11 @@
         <v-btn
           color="primary"
           :loading="homeworkSettingsBusy"
+          :disabled="!homeworkSettingsEditable || !!homeworkSettingsReviews.quickInputs || !!homeworkSettingsPending"
           prepend-icon="mdi-content-save-outline"
-          @click="saveSchoolHomeworkSettings"
+          @click="saveSchoolHomeworkSettings('quickInputs')"
         >
-          保存全校配置
+          保存快捷词
         </v-btn>
       </div>
     </v-card-text>
@@ -169,6 +174,8 @@
 </template>
 
 <script setup>
+import AdminHomeworkSettingsStatus from "./AdminHomeworkSettingsStatus.vue";
+
 const props = defineProps({manager: {type: Object, required: true}});
 
 // Share refs with the other panel and the page leave guard.
@@ -182,5 +189,8 @@ const {
   addHomeworkQuickInput,
   resetHomeworkQuickInputs,
   saveSchoolHomeworkSettings,
+  homeworkSettingsEditable,
+  homeworkSettingsReviews,
+  homeworkSettingsPending,
 } = props.manager;
 </script>
