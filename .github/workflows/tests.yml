@@ -22,7 +22,7 @@ jobs:
   contracts:
     uses: ./.github/workflows/contracts.yml
     with:
-      backend_ref: ${{ inputs.backend_ref || (github.event_name == 'pull_request' && '6952310d59601689a7ff2851b18457fc66eb84e6') || 'main' }}
+      backend_ref: ${{ inputs.backend_ref || (github.event_name == 'pull_request' && github.head_ref == 'integration/npep-main-20261129' && 'ed95f28003658c86bba6f5e0e90b510903c0894d') || 'main' }}
 
   test:
     runs-on: ubuntu-latest
@@ -79,8 +79,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: tempChanghong/NPClassworksKV
-          # Verify the immutable backend candidate used in cross-repository acceptance.
-          ref: ${{ inputs.backend_ref || '6952310d59601689a7ff2851b18457fc66eb84e6' }}
+          # The coordinated integration PR checks its matching backend before either change is merged.
+          ref: ${{ inputs.backend_ref || (github.event_name == 'pull_request' && github.head_ref == 'integration/npep-main-20261129' && 'ed95f28003658c86bba6f5e0e90b510903c0894d') || 'main' }}
           path: .contract-backend
           persist-credentials: false
       - uses: pnpm/action-setup@v4
