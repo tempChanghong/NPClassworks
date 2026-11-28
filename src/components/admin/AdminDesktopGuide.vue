@@ -32,8 +32,18 @@
         原教学空间编号：{{ teachingTarget.space }} · 科目编号：{{ teachingTarget.subject }}<span v-if="teachingTarget.teacher"> · 教师编号：{{ teachingTarget.teacher }}</span>
       </p>
       <template v-if="screenTarget">
-        <p v-if="screenTarget.classId" class="text-break">原班级编号：{{ screenTarget.classId }}</p>
-        <p v-if="screenTarget.binding" class="text-break">原大屏绑定编号：{{ screenTarget.binding }}</p>
+        <p
+          v-if="screenTarget.classId"
+          class="text-break"
+        >
+          原班级编号：{{ screenTarget.classId }}
+        </p>
+        <p
+          v-if="screenTarget.binding"
+          class="text-break"
+        >
+          原大屏绑定编号：{{ screenTarget.binding }}
+        </p>
       </template>
       <p class="mt-2">
         {{ guide.instructions }}

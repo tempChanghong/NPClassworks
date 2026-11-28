@@ -144,7 +144,10 @@
                   </v-avatar>
                 </template>
                 <template #append>
-                  <div v-if="canMaintain(account)" class="admin-row-actions admin-row-actions--desktop">
+                  <div
+                    v-if="canMaintain(account)"
+                    class="admin-row-actions admin-row-actions--desktop"
+                  >
                     <v-btn
                       v-if="account.id !== profileId"
                       size="small"

@@ -1425,7 +1425,12 @@
                       {{ activationReadiness?.canForce ? '核对具体影响后，可明确选择强制启用。' : '请先处理阻断并重新检查。' }}
                     </template>
                   </v-alert>
-                  <p v-if="activationReadiness?.evidenceComplete === false" class="mt-2 text-error">大屏归属或原生授权依据不足，暂不能启用。</p>
+                  <p
+                    v-if="activationReadiness?.evidenceComplete === false"
+                    class="mt-2 text-error"
+                  >
+                    大屏归属或原生授权依据不足，暂不能启用。
+                  </p>
                   <v-list
                     v-if="activationReadiness?.blockingDiagnostics?.length"
                     class="my-3"
@@ -1451,8 +1456,17 @@
                     :disabled="termBusy || Boolean(pendingTermStatus)"
                     @update:model-value="refreshTermActivation"
                   />
-                  <div v-if="activationReadiness?.screens?.length" class="text-body-2 mb-2">
-                    <div v-for="row in activationReadiness.screens" :key="row.bindingId" class="mb-1">{{ webTermScreen(row) }}</div>
+                  <div
+                    v-if="activationReadiness?.screens?.length"
+                    class="text-body-2 mb-2"
+                  >
+                    <div
+                      v-for="row in activationReadiness.screens"
+                      :key="row.bindingId"
+                      class="mb-1"
+                    >
+                      {{ webTermScreen(row) }}
+                    </div>
                   </div>
                   <v-switch
                     v-if="activationReadiness?.canForce && !activationReadiness.ready"
