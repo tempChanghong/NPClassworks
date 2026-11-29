@@ -55,6 +55,9 @@ const installVisible = ref(false);
 const updateVisible = ref(false);
 const reloadError = ref("");
 let hadController = false;
+let lastUpdateCheck = -Infinity;
+let updateCheckInFlight = false;
+let updateTimer;
 
 function installPromptReady() {
   const dismissedAt = Number(localStorage.getItem(INSTALL_DISMISS_KEY));
@@ -90,6 +93,22 @@ function controllerChanged() {
   hadController = true;
 }
 
+async function checkForUpdate() {
+  const now = window.performance.now();
+  if (document.visibilityState === "hidden" || navigator.onLine === false ||
+    updateCheckInFlight || now - lastUpdateCheck < 60_000) return;
+  lastUpdateCheck = now;
+  updateCheckInFlight = true;
+  try {
+    const registration = await navigator.serviceWorker.getRegistration();
+    await registration?.update();
+  } catch {
+    // The browser keeps using the current worker until a later check succeeds.
+  } finally {
+    updateCheckInFlight = false;
+  }
+}
+
 function reload() {
   reloadError.value = requestAppReload(window.location);
 }
@@ -101,6 +120,10 @@ onMounted(() => {
   if ("serviceWorker" in navigator) {
     hadController = Boolean(navigator.serviceWorker.controller);
     navigator.serviceWorker.addEventListener("controllerchange", controllerChanged);
+    window.addEventListener("focus", checkForUpdate);
+    window.addEventListener("online", checkForUpdate);
+    document.addEventListener("visibilitychange", checkForUpdate);
+    updateTimer = window.setInterval(checkForUpdate, 15 * 60_000);
   }
 });
 
@@ -108,5 +131,9 @@ onUnmounted(() => {
   window.removeEventListener("pwa-prompt-ready", installPromptReady);
   window.removeEventListener("pwa-installed", installed);
   navigator.serviceWorker?.removeEventListener("controllerchange", controllerChanged);
+  window.removeEventListener("focus", checkForUpdate);
+  window.removeEventListener("online", checkForUpdate);
+  document.removeEventListener("visibilitychange", checkForUpdate);
+  window.clearInterval(updateTimer);
 });
 </script>

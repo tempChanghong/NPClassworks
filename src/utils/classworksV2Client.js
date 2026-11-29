@@ -47,6 +47,15 @@ function unwrap(response) {
   return response.data?.data ?? response.data;
 }
 
+function invalidApiResponse(response, code, message) {
+  recordDiagnosticEvent({category: "API", severity: "ERROR", code, message, context: {
+    method: response.config.method?.toUpperCase(),
+    endpoint: sanitizeDiagnosticEndpoint(response.config.url),
+    status: response.status,
+  }});
+  return new Error(message);
+}
+
 function rawAccountTokens() {
   return {
     accessToken: localStorage.getItem(ACCESS_TOKEN_KEY) || "",
@@ -355,6 +364,12 @@ client.interceptors.response.use((response) => {
   if (response.config.url?.startsWith("/api/v2/npep/") && !response.config.headers?.["X-Classworks-Screen-Token"] && !isCurrentAccountSession(response.config._accountSession)) throw staleAccountRequest();
   if (!response.config.headers?.["X-Classworks-Screen-Token"]
     && response.config._screenAccountContext !== screenAccountContext()) throw staleAccountRequest();
+  const responseType = response.config.responseType;
+  if (responseType !== "blob" && responseType !== "arraybuffer" &&
+    (/^text\/html(?:\s*;|$)/i.test(response.headers["content-type"] || "") ||
+    typeof response.data === "string" && /^\s*<(?:!doctype\s+html|html\b)/i.test(response.data))) {
+    throw invalidApiResponse(response, "API_RETURNED_HTML", "收到网页，无法读取学校数据，请稍后重试。");
+  }
   const renewedToken = response.headers["x-new-access-token"];
   if (renewedToken && isCurrentAccountSession(response.config._accountSession)
     && response.config._accountSession.accessToken === getAccountTokens().accessToken) {
@@ -643,7 +658,12 @@ export async function startOAuthLogin(provider, returnPath = "/") {
 
 export const classworksV2Api = {
   async schools({signal} = {}) {
-    return unwrap(await client.get("/api/v2/catalog/schools", {signal}));
+    const response = await client.get("/api/v2/catalog/schools", {signal});
+    const schools = unwrap(response);
+    if (!Array.isArray(schools) || schools.some(school => typeof school?.id !== "string" || !school.id.trim())) {
+      throw invalidApiResponse(response, "INVALID_SCHOOL_LIST", "学校列表返回异常，请稍后重试。");
+    }
+    return schools;
   },
   async currentTerm(schoolId) {
     return unwrap(await client.get("/api/v2/catalog/terms/current", {params: {schoolId}}));
