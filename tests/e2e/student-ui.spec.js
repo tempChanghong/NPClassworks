@@ -129,7 +129,7 @@ test("student mobile surfaces an unentered subject before the feed", async ({bro
     const firstCard = page.locator(".publication-card").first();
     await expect.poll(async () => {
       const [a, b] = await Promise.all([attention.boundingBox(), firstCard.boundingBox()]);
-      return a.y + a.height < b.y;
+      return Boolean(a && b && a.y + a.height < b.y);
     }).toBe(true);
     await attention.locator("summary").click();
     await expect(attention).toContainText("物理");

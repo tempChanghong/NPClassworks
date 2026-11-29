@@ -33,6 +33,9 @@ test('front-end builds opt in explicitly and preserve the API declaration', () =
     return JSON.parse(asset.source);
   }
   assert.deepEqual(declaration({}), {schemaVersion: 1, apiBaseUrl: null});
+  const releaseCommit = 'a'.repeat(40);
+  assert.deepEqual(declaration({VITE_FRONTEND_RELEASE_COMMIT: releaseCommit}), {schemaVersion: 1, apiBaseUrl: null, releaseCommit});
+  assert.throws(() => declaration({VITE_FRONTEND_RELEASE_COMMIT: 'latest'}), /Git SHA/);
   assert.deepEqual(declaration({VITE_ADMIN_LEGACY_MANAGEMENT_ENABLED: 'false'}), {schemaVersion: 1, apiBaseUrl: null});
   assert.deepEqual(declaration({VITE_ADMIN_LEGACY_MANAGEMENT_ENABLED: 'true'}), {schemaVersion: 1, apiBaseUrl: null, adminLegacyManagementEnabled: true});
   assert.deepEqual(declaration({VITE_DEFAULT_KV_SERVER: 'https://api.example.test', VITE_ADMIN_AUDIT_NAVIGATION_PILOT: 'true'}), {

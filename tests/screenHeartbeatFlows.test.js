@@ -354,6 +354,37 @@ test("catalog failures retain only the same binding's names and never reject a v
   assert.deepEqual(store.screenSession.subjects, []);
 });
 
+test("malformed success never replaces the current screen credential or the offline binding", async () => {
+  const path = "GET /api/v2/classroom-screens/session";
+  const original = {binding: {id: "screen-a"}, workspaces: []};
+  h.routes.set(path, (_req, reply) => reply(original));
+  const store = h.newStore({screen: true});
+  await store.bootstrapClassroomScreen();
+  const cache = h.storage.getItem("classworks-v2-screen-session-cache");
+  h.routes.set(path, (_req, reply) => reply({binding: {id: "screen-a"}, workspaces: {items: []}}));
+  await store.bootstrapClassroomScreen();
+  assert.deepEqual(store.screenSession, original);
+  assert.equal(h.storage.getItem("classworks-v2-screen-session-cache"), cache);
+  assert.match(store.screenError, /上次同步/);
+  h.routes.set("POST /api/v2/classroom-screens/login", (_req, reply) => reply({token: {message: "upstream"}}));
+  await assert.rejects(h.api.classworksV2Api.loginClassroomScreen({}), /大屏登录/);
+  assert.equal(h.api.getClassroomScreenToken(), "screen-a-token");
+});
+
+test("an offline bootstrap after a credential replacement never loads the previous binding", async () => {
+  const path = "GET /api/v2/classroom-screens/session";
+  h.routes.set(path, (_req, reply) => reply({binding: {id: "screen-a"}, workspaces: []}));
+  const store = h.newStore({screen: true});
+  await store.bootstrapClassroomScreen();
+  assert.equal(store.screenSession.binding.id, "screen-a");
+  h.api.saveClassroomScreenToken("screen-b-token");
+  h.routes.set(path, (_req, reply) => reply({message: "offline"}, 503));
+  await store.bootstrapClassroomScreen();
+  assert.equal(store.screenSession, null);
+  assert.equal(h.storage.getItem("classworks-v2-screen-session-cache"), null);
+  assert.equal(h.api.getClassroomScreenToken(), "screen-b-token");
+});
+
 test("a late catalog response cannot overwrite a newer screen binding", async () => {
   const gate = deferred();
   let id = "school-a", waiting = false;

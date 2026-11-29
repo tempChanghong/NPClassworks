@@ -18,6 +18,7 @@ const requirePeer = createRequire(resolve(peer, "package.json"));
 const peerImport = file => import(pathToFileURL(resolve(peer, file)).href);
 let vite, server, io, socket, client, store, realtime, broadcast, origin, pinia;
 let schoolsPayload;
+let contractResponse;
 const restores = [];
 const values = new Map();
 const storage = {getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key)};
@@ -41,6 +42,11 @@ before(async () => {
   stub(prisma.workspace, "findMany", async ({where}) => (where.id?.in || []).filter(id => id !== "inactive").map(id => ({id})));
   const express = requirePeer("express");
   const app = express(); app.use(express.json());
+  app.use((req, res, next) => {
+    if (req.path !== contractResponse?.path) return next();
+    if (contractResponse.type) return res.type(contractResponse.type).send(contractResponse.payload);
+    return res.json(contractResponse.payload);
+  });
   app.get("/api/v2/catalog/schools", (_req, res) => {
     if (typeof schoolsPayload === "string") return res.type("html").send(schoolsPayload);
     return res.json({success: true, data: schoolsPayload});
@@ -107,6 +113,42 @@ test("the actual screen-session and subject-catalog routes satisfy the frontend 
   client.saveClassroomScreenToken("invalid");
   await assert.rejects(client.classworksV2Api.classroomScreenSession(), error => error.response?.status === 401 && error.response.data.code === "SCREEN_TOKEN_INVALID");
   client.saveClassroomScreenToken("test-screen-token");
+});
+
+test("bad catalog responses cannot erase a student's saved selection or last valid catalog", async t => {
+  t.after(() => { contractResponse = null; });
+  const school = [{id: "school", name: "原学校"}];
+  const old = {schoolId: "school", administrativeClassId: "class-a", courseGroupIds: {}};
+  schoolsPayload = school;
+  store.selection = old;
+  store.administrativeClasses = [workspace];
+  for (const [path, payload, operation, errorText] of [
+    ["/api/v2/catalog/schools", {success: false, data: []}, () => client.classworksV2Api.schools(), /返回失败/],
+    ["/api/v2/catalog/workspaces", {success: true, data: {items: []}}, () => client.classworksV2Api.workspaces({termId: "term"}), /教学空间/],
+    ["/api/v2/catalog/grades", {success: true, data: [null]}, () => client.classworksV2Api.grades("term"), /年级/],
+    ["/api/v2/catalog/subjects", {success: true, data: {}}, () => client.classworksV2Api.subjects("school"), /学科/],
+    ["/api/v2/catalog/administrative-classes/class-a/course-options", {success: true, data: {administrativeClass:{id:"other"},subjects:[]}}, () => client.classworksV2Api.courseOptions("class-a"), /走班/],
+  ]) {
+    contractResponse = {path, payload};
+    await assert.rejects(operation(), errorText);
+  }
+  contractResponse = {path: "/api/v2/catalog/schools", payload: {success: false, data: []}};
+  await store.bootstrapStudent();
+  assert.equal(store.selection.administrativeClassId, old.administrativeClassId);
+  assert.equal(store.administrativeClasses[0].id, workspace.id);
+});
+
+test("a 200 HTML school export cannot be saved as a migration package", async t => {
+  client.clearClassroomScreenToken();
+  t.after(() => { contractResponse = null; client.saveClassroomScreenToken("test-screen-token"); });
+  const path = "/api/v2/admin/schools/school/migration/export";
+  contractResponse = {path, type: "text/html", payload: "<!doctype html><title>Proxy</title>"};
+  await assert.rejects(client.classworksV2Api.exportSchoolMigration("school", {}), /迁移包/);
+  const transfer = '{"format":"NPClassworksSchoolTransfer"}';
+  contractResponse = {path, type: "application/vnd.npclassworks.transfer+json", payload: transfer};
+  const downloaded = await client.classworksV2Api.exportSchoolMigration("school", {});
+  assert.ok(downloaded.blob);
+  assert.match(downloaded.filename, /\.npcw-transfer$/);
 });
 
 test("the actual course-options producer supplies every selected streamed subject to the status component", async t => {

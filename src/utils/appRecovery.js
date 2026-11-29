@@ -44,8 +44,14 @@ export function reloadApplication(location = globalThis.location) {
   if (reason) showAppRecovery({title: "暂时不能刷新", message: reason});
 }
 
-export async function clearResourcesAndReload({cacheStorage = globalThis.caches, location = globalThis.location} = {}) {
+export async function clearResourcesAndReload({cacheStorage = globalThis.caches, location = globalThis.location,
+  online = globalThis.navigator?.onLine} = {}) {
   if (appReloadBlockReason()) { reloadApplication(location); return []; }
+  if (online === false) {
+    showAppRecovery({kind: "resource", title: "离线时暂不能清理资源",
+      message: "当前处于离线状态，已保留可用的页面资源。请联网后再试。"});
+    return [];
+  }
   const cleared = await clearApplicationResourceCaches(cacheStorage);
   reloadApplication(location);
   return cleared;

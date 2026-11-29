@@ -106,3 +106,22 @@ jobs:
           cat "$response_file"
           test "$http_code" -ge 200
           test "$http_code" -lt 300
+
+  verify-public-site:
+    if: github.repository == 'tempChanghong/NPClassworks'
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Verify the published commit and its real browser routes
+        run: node scripts/check-public-deployment.mjs https://newfires.top https://api.newfires.top "$GITHUB_SHA"

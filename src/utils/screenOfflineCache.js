@@ -76,7 +76,14 @@ function pruneFeeds(storage) {
 
 export function loadCachedScreenSession(storage) {
   pruneFeeds(storage);
-  return read(SESSION_KEY, SESSION_RETENTION_MS, storage);
+  const session = read(SESSION_KEY, SESSION_RETENTION_MS, storage);
+  return isScreenSession(session) ? session : null;
+}
+
+export function isScreenSession(session) {
+  return typeof session?.binding?.id === "string" && Boolean(session.binding.id.trim()) &&
+    (session.workspaces === undefined || Array.isArray(session.workspaces) &&
+      session.workspaces.every(workspace => typeof workspace?.id === "string" && Boolean(workspace.id.trim())));
 }
 
 export function saveCachedScreenSession(session, storage) {

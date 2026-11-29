@@ -20,6 +20,7 @@ export function startTestBackend(port = apiPort) {
   let historyRequests = [];
   let commands = [];
   let commandAcknowledgements = [];
+  let serveSchoolsHtml = false;
   const server = createServer(async (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,X-Classworks-Screen-Token,If-Match");
@@ -41,7 +42,7 @@ export function startTestBackend(port = apiPort) {
       uploadsAvailable = true; uploadRequests = [];
       screenFeedRequests = 0;
       historyRows = []; historyRequests = [];
-      commands = []; commandAcknowledgements = [];
+      commands = []; commandAcknowledgements = []; serveSchoolsHtml = false;
       return reply({});
     }
     if (path === "/__test/state") return reply({items, versionChecks, roomJoins, socketEvents, uploadRequests, historyRequests,
@@ -88,7 +89,14 @@ export function startTestBackend(port = apiPort) {
     if (path === "/accounts/profile") return reply(account);
     if (path === "/accounts/logout") return reply({});
     if (path === "/accounts/preferences/teacher-targets") return reply({preferences: body.preferences || {favorites: [], recent: []}});
-    if (path === "/api/v2/catalog/schools") return reply([school]);
+    if (path === "/__test/schools-response" && req.method === "POST") {
+      serveSchoolsHtml = body.html === true;
+      return reply({});
+    }
+    if (path === "/api/v2/catalog/schools") {
+      res.writeHead(200, {"Content-Type": serveSchoolsHtml ? "text/html" : "application/json", "Cache-Control": "no-store"});
+      return res.end(serveSchoolsHtml ? "<!doctype html><title>SPA fallback</title>" : JSON.stringify({success: true, data: [school]}));
+    }
     if (path === "/api/v2/catalog/terms/current") return reply(term);
     if (path === "/api/v2/catalog/grades") return reply([{id: "grade", name: "高一"}]);
     if (path === "/api/v2/catalog/workspaces") return reply([workspace]);
