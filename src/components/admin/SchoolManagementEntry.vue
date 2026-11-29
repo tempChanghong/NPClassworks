@@ -462,18 +462,18 @@ async function reviewDownloadOptions(signal, currentDownload, checkingRelease) {
     try {
       published = await getConsoleRelease(signal, {requireVerifiedRead: true});
     } catch {
-      if (!currentDownload()) return;
+      if (!currentDownload()) return false;
       downloadReview.value = 'unverified';
       notice.value = '暂时无法核对本站发行包。请重新检查，或使用已安装的管理端。';
-      return;
+      return false;
     }
-    if (!currentDownload()) return;
+    if (!currentDownload()) return false;
     release.value = published;
     downloadReview.value = 'verified';
     notice.value = !published ? '本站暂未提供可校验的安装包。请使用已安装的管理端或向学校获取。'
       : checkingRelease ? '已重新核对本站发行包，可以下载 Windows 管理端。'
         : '下载或文件校验未完成。可以重试，或使用已安装的管理端。';
-    return;
+    return Boolean(published);
   }
   downloadReview.value = 'checking';
   notice.value = checkingRelease ? '正在重新核对本站的发行包和办理入口…'
@@ -485,8 +485,9 @@ async function reviewDownloadOptions(signal, currentDownload, checkingRelease) {
     releaseCheck.then(checked => getAdminSectionPolicy(addresses, signal, getInstanceSetupStatus, checked, mode)),
     releaseCheck,
   ]);
-  if (!currentDownload()) return;
+  if (!currentDownload()) return false;
 
+  const packageVerified = packageInfo.status === 'fulfilled' && Boolean(packageInfo.value);
   if (policy.status === 'fulfilled') sectionPolicy.value = policy.value;
   if (packageInfo.status === 'fulfilled') release.value = packageInfo.value;
   if (membership.status === 'fulfilled') {
@@ -496,20 +497,20 @@ async function reviewDownloadOptions(signal, currentDownload, checkingRelease) {
   } else {
     downloadReview.value = 'school-unverified';
     notice.value = '下载未完成。暂时无法核对所选学校，请重试。';
-    return;
+    return false;
   }
   if (!selectedSchool.value) {
     selectedSchoolId.value = '';
     downloadReview.value = 'school-unverified';
     notice.value = '下载未完成。原学校已不可访问。请选择你可以管理的学校。';
-    return;
+    return false;
   }
   if (openingAccount && !pendingActor.value && sectionPolicy.value?.retired.includes('terms')) pendingActorProblem.value = true;
   if (policy.status === 'rejected') {
     downloadReview.value = 'policy-unverified';
     const retry = release.value ? '重试下载' : '重新检查发行包';
     notice.value = `暂时无法核对本站的网页版办理范围。可以${retry}，或使用已安装的 Console。`;
-    return;
+    return packageVerified;
   }
   downloadReview.value = 'verified';
   if (checkingRelease && release.value) {
@@ -520,23 +521,24 @@ async function reviewDownloadOptions(signal, currentDownload, checkingRelease) {
     const retry = release.value ? '下载未完成。可以重试下载' : '本站暂未提供发行包。可以重新检查发行包';
     notice.value = `${retry}，或查看${selectedSchool.value.title}在本站仍可使用的网页版栏目。`;
   }
+  return packageVerified;
 }
 
 async function download(checkingRelease = false) {
   const attempt = lifetime;
-  const school = selectedSchool.value;
-  if (!isCurrent(attempt) || props.legacyEnabled && !school || !checkingRelease && !release.value || downloading.value) return;
+  const schoolId = selectedSchool.value?.id;
+  if (!isCurrent(attempt) || props.legacyEnabled && !schoolId || !checkingRelease && !release.value || downloading.value) return;
   const request = downloadAttempt = new window.AbortController();
   const {signal} = request;
-  const currentDownload = () => isCurrent(attempt) && !signal.aborted && (!props.legacyEnabled || school === selectedSchool.value);
+  const currentDownload = () => isCurrent(attempt) && !signal.aborted && (!props.legacyEnabled || schoolId === selectedSchool.value?.id);
   downloading.value = true;
   notice.value = '正在下载并核对文件…';
   try {
-    if (checkingRelease || !props.legacyEnabled && downloadReview.value) {
-      await reviewDownloadOptions(signal, currentDownload, true);
+    if (checkingRelease || downloadReview.value) {
+      const packageVerified = await reviewDownloadOptions(signal, currentDownload, true);
+      if (checkingRelease || !packageVerified) return;
     }
-    if (!checkingRelease && release.value && currentDownload() &&
-      (props.legacyEnabled || downloadReview.value !== 'unverified') && await saveConsoleRelease(release.value, signal, currentDownload)) {
+    if (release.value && currentDownload() && await saveConsoleRelease(release.value, signal, currentDownload)) {
       downloadReview.value = '';
       notice.value = '文件校验通过。完整解压后打开 NPEduConsole.App.exe。';
     }
