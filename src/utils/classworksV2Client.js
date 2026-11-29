@@ -14,6 +14,8 @@ const OAUTH_SCREEN_CONTEXT_KEY = "classworks-v2-oauth-screen-context";
 const OAUTH_VERIFIER_KEY = "classworks-v2-oauth-verifier";
 const SCREEN_TOKEN_KEY = "classworks-v2-screen-token";
 const SETUP_TOKEN_KEY = "classworks-v2-setup-token";
+const SETUP_STATUS_PATH = "/api/v2/setup/status";
+const INVALID_SETUP_STATUS = "该地址没有返回 KV 安装状态，请检查网页版本和 /api 网关转发。";
 const accountSessionListeners = new Set();
 
 const client = axios.create({
@@ -159,12 +161,12 @@ function setupHeaders() {
 }
 
 export async function getInstanceSetupStatus({timeout, signal} = {}) {
-  const status = unwrap(await client.get("/api/v2/setup/status", {
+  const status = unwrap(await client.get(SETUP_STATUS_PATH, {
     signal,
     ...(Number.isFinite(timeout) && timeout > 0 ? {timeout} : {}),
   }));
   if (!["NEW", "CONFIGURING", "COMPLETED"].includes(status?.state)) {
-    throw new Error("该地址没有返回 KV 安装状态，请检查网页版本和 /api 网关转发。");
+    throw new Error(INVALID_SETUP_STATUS);
   }
   return status;
 }
@@ -368,7 +370,8 @@ client.interceptors.response.use((response) => {
   if (responseType !== "blob" && responseType !== "arraybuffer" &&
     (/^text\/html(?:\s*;|$)/i.test(response.headers["content-type"] || "") ||
     typeof response.data === "string" && /^\s*<(?:!doctype\s+html|html\b)/i.test(response.data))) {
-    throw invalidApiResponse(response, "API_RETURNED_HTML", "收到网页，无法读取学校数据，请稍后重试。");
+    const message = response.config.url === SETUP_STATUS_PATH ? INVALID_SETUP_STATUS : "收到网页，无法读取学校数据，请稍后重试。";
+    throw invalidApiResponse(response, "API_RETURNED_HTML", message);
   }
   const renewedToken = response.headers["x-new-access-token"];
   if (renewedToken && isCurrentAccountSession(response.config._accountSession)
