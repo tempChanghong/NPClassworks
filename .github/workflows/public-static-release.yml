@@ -1,0 +1,185 @@
+name: NPClassworks public static release
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: Prepare a qualified candidate, keep a cold-start baseline, or verify a published candidate
+        default: prepare
+        type: choice
+        options: [prepare, baseline, verify-live]
+      backend_sha:
+        description: Exact KV SHA for prepare
+        type: string
+      artifact_run:
+        description: Run ID of the previous static artifact (prepare) or the candidate (verify-live)
+        type: string
+      artifact_frontend_sha:
+        description: Exact frontend SHA from artifact_run
+        type: string
+      previous_artifact:
+        description: Artifact name used by the previous run (prepare only)
+        default: npclassworks-static-files
+        type: choice
+        options: [npclassworks-static-files, npclassworks-static-baseline]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    outputs:
+      backend_sha: ${{ steps.inputs.outputs.backend_sha }}
+    steps:
+      - id: inputs
+        env:
+          EVENT: ${{ github.event_name }}
+          OPERATION: ${{ inputs.action }}
+          KV_SHA: ${{ inputs.backend_sha }}
+          ARTIFACT_RUN: ${{ inputs.artifact_run }}
+          ARTIFACT_SHA: ${{ inputs.artifact_frontend_sha }}
+        shell: bash
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+            # Only the probe uses this known SHA on PRs. The manual handoff
+            # below additionally requires real contracts at its requested SHA.
+            KV_SHA=7f8f1db131aaad8178970ac55c07c6a63433a172
+          elif [[ "$OPERATION" == verify-live ]]; then
+            if [[ ! "$ARTIFACT_RUN" =~ ^[1-9][0-9]*$ || ! "$ARTIFACT_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+              echo "::error::verify-live requires the qualified candidate run ID and exact Web SHA."
+              exit 1
+            fi
+            exit
+          elif [[ "$OPERATION" == prepare ]]; then
+            if [[ ! "$ARTIFACT_RUN" =~ ^[1-9][0-9]*$ || ! "$ARTIFACT_SHA" =~ ^[a-f0-9]{40}$ || "$ARTIFACT_SHA" == "$GITHUB_SHA" ]]; then
+              echo "::error::The existing public PWA needs a distinct previous static archive. Use baseline for cold-start evidence only."
+              exit 1
+            fi
+          elif [[ "$OPERATION" != baseline || -n "$ARTIFACT_RUN" || -n "$ARTIFACT_SHA" ]]; then
+            echo "::error::baseline does not accept previous release inputs."
+            exit 1
+          fi
+          [[ "$KV_SHA" =~ ^[a-f0-9]{40}$ ]]
+          echo "backend_sha=$KV_SHA" >> "$GITHUB_OUTPUT"
+
+  pinned-contracts:
+    if: github.event_name == 'workflow_dispatch' && inputs.action != 'verify-live'
+    needs: validate
+    uses: ./.github/workflows/contracts.yml
+    with:
+      frontend_ref: ${{ github.sha }}
+      backend_ref: ${{ needs.validate.outputs.backend_sha }}
+
+  candidate:
+    if: >-
+      ${{ !cancelled() && needs.validate.result == 'success' &&
+      (needs.pinned-contracts.result == 'success' || github.event_name == 'pull_request') }}
+    needs: [validate, pinned-contracts]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - name: Build the public static files once
+        env:
+          VITE_SITE_ORIGIN: https://newfires.top
+          VITE_DEFAULT_KV_SERVER: https://api.newfires.top
+          VITE_FRONTEND_RELEASE_COMMIT: ${{ github.sha }}
+          KV_SHA: ${{ needs.validate.outputs.backend_sha }}
+        run: |
+          pnpm run build
+          pnpm pwa:validate
+          mkdir -p .artifacts/static-release
+          tar -czf .artifacts/static-release/dist.tgz -C dist .
+          node scripts/static-release.mjs seal dist .artifacts/static-release/dist.tgz .artifacts/static-release/release.json "$GITHUB_SHA" "$KV_SHA"
+      - uses: actions/download-artifact@v4
+        if: github.event_name == 'workflow_dispatch' && inputs.action == 'prepare'
+        with:
+          name: ${{ inputs.previous_artifact }}
+          path: .artifacts/previous
+          run-id: ${{ inputs.artifact_run }}
+          github-token: ${{ github.token }}
+      - name: Exercise the archived bytes on the public origins mapped to loopback
+        env:
+          PREVIOUS_SHA: ${{ inputs.artifact_frontend_sha }}
+        run: |
+          files=.artifacts/static-release
+          node scripts/static-release.mjs verify "$files/dist.tgz" "$files/release.json" "$GITHUB_SHA"
+          mkdir "$files/extracted"
+          tar -xzf "$files/dist.tgz" -C "$files/extracted"
+          previous=()
+          if [[ -n "$PREVIOUS_SHA" ]]; then
+            node scripts/static-release.mjs verify .artifacts/previous/dist.tgz .artifacts/previous/release.json "$PREVIOUS_SHA"
+            mkdir .artifacts/previous/extracted
+            tar -xzf .artifacts/previous/dist.tgz -C .artifacts/previous/extracted
+            previous=(.artifacts/previous/extracted)
+          fi
+          node scripts/check-static-candidate.mjs "$files/extracted" "$files/release.json" "${previous[@]}"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: ${{ inputs.action == 'prepare' && 'npclassworks-static-files' || 'npclassworks-static-baseline' }}
+          path: |
+            .artifacts/static-release/dist.tgz
+            .artifacts/static-release/release.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Record the qualification scope
+        env:
+          PREVIOUS_SHA: ${{ inputs.artifact_frontend_sha }}
+        run: |
+          if [[ -n "$PREVIOUS_SHA" ]]; then
+            echo "Static archive qualified with previous browser state from $PREVIOUS_SHA." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Cold start only. No previous-release PWA upgrade was qualified.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  verify-live:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'verify-live'
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.33.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm exec playwright install --with-deps chromium
+      - uses: actions/download-artifact@v4
+        with:
+          name: npclassworks-static-files
+          path: .artifacts/static-release
+          run-id: ${{ inputs.artifact_run }}
+          github-token: ${{ github.token }}
+      - name: Match the outside browser to the verified static archive
+        env:
+          VERIFIED_SHA: ${{ inputs.artifact_frontend_sha }}
+        run: |
+          node scripts/static-release.mjs verify .artifacts/static-release/dist.tgz .artifacts/static-release/release.json "$VERIFIED_SHA"
+          node scripts/check-public-deployment.mjs .artifacts/static-release/release.json

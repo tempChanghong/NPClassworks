@@ -5,6 +5,7 @@ import {splitPreparationFeed} from "./homeworkPreparation.js";
 import {getServerUrl, setSocketCredentialProvider, refreshSocketCredentials} from "@/utils/socketClient";
 import {recordDiagnosticEvent, sanitizeDiagnosticEndpoint} from "@/utils/localDiagnostics";
 import {endScreenTemporaryExit, readScreenTemporaryExit, screenAccountAccessAllowed, screenAccountContext} from "@/utils/screenTemporaryExit";
+import {clearCachedScreenSession, isScreenSession} from "./screenOfflineCache.js";
 
 const ACCESS_TOKEN_KEY = "classworks-v2-access-token";
 const REFRESH_TOKEN_KEY = "classworks-v2-refresh-token";
@@ -56,6 +57,20 @@ function invalidApiResponse(response, code, message) {
     status: response.status,
   }});
   return new Error(message);
+}
+
+const hasId = value => typeof value?.id === "string" && Boolean(value.id.trim());
+
+function readExpected(response, label, validate) {
+  const value = unwrap(response);
+  if (!validate(value)) {
+    throw invalidApiResponse(response, "INVALID_API_PAYLOAD", `${label}返回异常，请稍后重试。`);
+  }
+  return value;
+}
+
+function readList(response, label, validateItem = hasId) {
+  return readExpected(response, label, value => Array.isArray(value) && value.every(validateItem));
 }
 
 function rawAccountTokens() {
@@ -142,6 +157,7 @@ export function saveClassroomScreenToken(token) {
   if (token && token !== getClassroomScreenToken()) {
     endScreenTemporaryExit();
     void endLocalAccountSession();
+    clearCachedScreenSession();
     localStorage.setItem(SCREEN_TOKEN_KEY, token);
   }
 }
@@ -149,6 +165,7 @@ export function saveClassroomScreenToken(token) {
 export function clearClassroomScreenToken() {
   endScreenTemporaryExit();
   void endLocalAccountSession();
+  clearCachedScreenSession();
   localStorage.removeItem(SCREEN_TOKEN_KEY);
 }
 
@@ -373,6 +390,8 @@ client.interceptors.response.use((response) => {
     const message = response.config.url === SETUP_STATUS_PATH ? INVALID_SETUP_STATUS : "收到网页，无法读取学校数据，请稍后重试。";
     throw invalidApiResponse(response, "API_RETURNED_HTML", message);
   }
+  if (response.data?.success === false)
+    throw invalidApiResponse(response, "API_RETURNED_FAILURE", "学校服务返回失败，请稍后重试。");
   const renewedToken = response.headers["x-new-access-token"];
   if (renewedToken && isCurrentAccountSession(response.config._accountSession)
     && response.config._accountSession.accessToken === getAccountTokens().accessToken) {
@@ -661,32 +680,30 @@ export async function startOAuthLogin(provider, returnPath = "/") {
 
 export const classworksV2Api = {
   async schools({signal} = {}) {
-    const response = await client.get("/api/v2/catalog/schools", {signal});
-    const schools = unwrap(response);
-    if (!Array.isArray(schools) || schools.some(school => typeof school?.id !== "string" || !school.id.trim())) {
-      throw invalidApiResponse(response, "INVALID_SCHOOL_LIST", "学校列表返回异常，请稍后重试。");
-    }
-    return schools;
+    return readList(await client.get("/api/v2/catalog/schools", {signal}), "学校列表");
   },
   async currentTerm(schoolId) {
-    return unwrap(await client.get("/api/v2/catalog/terms/current", {params: {schoolId}}));
+    return readExpected(await client.get("/api/v2/catalog/terms/current", {params: {schoolId}}), "当前学期", hasId);
   },
   async grades(termId) {
-    return unwrap(await client.get("/api/v2/catalog/grades", {params: {termId}}));
+    return readList(await client.get("/api/v2/catalog/grades", {params: {termId}}), "年级列表");
   },
   async subjects(schoolId) {
-    return unwrap(await client.get("/api/v2/catalog/subjects", {params: {schoolId}}));
+    return readList(await client.get("/api/v2/catalog/subjects", {params: {schoolId}}), "学科列表");
   },
   async publicSchoolHomeworkSettings(schoolId) {
     return unwrap(await client.get(`/api/v2/catalog/schools/${schoolId}/homework-settings`));
   },
   async workspaces(params) {
-    return unwrap(await client.get("/api/v2/catalog/workspaces", {params}));
+    return readList(await client.get("/api/v2/catalog/workspaces", {params}), "教学空间列表");
   },
   async courseOptions(administrativeClassId) {
-    return unwrap(await client.get(
+    const response = await client.get(
       `/api/v2/catalog/administrative-classes/${administrativeClassId}/course-options`,
-    ));
+    );
+    return readExpected(response, "走班选项", value =>
+      value?.administrativeClass?.id === administrativeClassId && Array.isArray(value.subjects) &&
+      value.subjects.every(item => hasId(item?.subject) && Array.isArray(item.courseGroups) && item.courseGroups.every(hasId)));
   },
   async validateStudentSelection(administrativeClassId, input) {
     return unwrap(await client.post(
@@ -714,7 +731,7 @@ export const classworksV2Api = {
     }));
   },
   async profile({signal} = {}) {
-    return unwrap(await client.get("/accounts/profile", {signal}));
+    return readExpected(await client.get("/accounts/profile", {signal}), "账号资料", hasId);
   },
   async logout() {
     return unwrap(await client.post("/accounts/logout"));
@@ -741,18 +758,20 @@ export const classworksV2Api = {
     return unwrap(await client.put("/accounts/preferences/teacher-targets", {preferences}));
   },
   async myWorkspaces() {
-    return unwrap(await client.get("/api/v2/me/workspaces"));
+    return readList(await client.get("/api/v2/me/workspaces"), "任课空间列表",
+      membership => hasId(membership?.workspace) && hasId(membership.workspace.term?.school));
   },
   async mySchools({signal} = {}) {
     // 权限上下文不能复用浏览器、代理或旧版 Service Worker 的缓存。
     // 时间戳也保证首次升级到新缓存策略前，旧 SW 不会命中历史响应。
-    return unwrap(await client.get("/api/v2/me/schools", {
+    return readList(await client.get("/api/v2/me/schools", {
       signal,
       params: {_permissionsAt: Date.now()},
-    }));
+    }), "所在学校列表", membership => hasId(membership?.school));
   },
   async loginClassroomScreen(input) {
-    const result = unwrap(await client.post("/api/v2/classroom-screens/login", input));
+    const response = await client.post("/api/v2/classroom-screens/login", input);
+    const result = readExpected(response, "大屏登录", value => typeof value?.token === "string" && Boolean(value.token.trim()));
     saveClassroomScreenToken(result.token);
     return result;
   },
@@ -764,9 +783,9 @@ export const classworksV2Api = {
     ));
   },
   async classroomScreenSession() {
-    return unwrap(await client.get("/api/v2/classroom-screens/session", {
+    return readExpected(await client.get("/api/v2/classroom-screens/session", {
       headers: screenHeaders(),
-    }));
+    }), "大屏绑定", isScreenSession);
   },
   async classroomScreenHeartbeat(status) {
     return unwrap(await client.post("/api/v2/classroom-screens/heartbeat", status, {
@@ -1097,6 +1116,10 @@ export const classworksV2Api = {
         signal, responseType: "blob",
         timeout: 180000,
       });
+      const mediaType = response.headers["content-type"]?.split(";")[0].trim().toLowerCase();
+      if (mediaType !== "application/vnd.npclassworks.transfer+json" || !response.data || response.data.size === 0) {
+        throw invalidApiResponse(response, "INVALID_MIGRATION_PACKAGE", "学校迁移包返回异常，未保存文件，请稍后重试。");
+      }
       const disposition = response.headers["content-disposition"] || "";
       const filename = disposition.match(/filename="([^"]+)"/)?.[1] || `NPClassworks-${Date.now()}.npcw-transfer`;
       return {blob: response.data, filename};

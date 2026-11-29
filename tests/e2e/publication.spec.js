@@ -688,6 +688,27 @@ test("history opens one page, loads older versions and restores one from the las
   } finally { await teacher.context.close(); }
 });
 
+test("offline resource recovery leaves the active PWA and its screen binding available", async ({browser}) => {
+  const screen = await openRole(browser, "screen");
+  try {
+    await expect.poll(() => screen.page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    const cacheNames = () => screen.page.evaluate(async () => (await window.caches.keys()).sort());
+    const before = await cacheNames();
+    expect(before.some(name => name.includes("workbox-precache"))).toBe(true);
+    await screen.context.setOffline(true);
+    await screen.page.evaluate(() => {
+      const script = document.createElement("script");
+      script.src = "/assets/unavailable-recovery-fixture.js";
+      document.body.appendChild(script);
+    });
+    const recovery = screen.page.getByRole("dialog").filter({hasText: "新版页面资源载入失败"});
+    await recovery.getByRole("button", {name: "清理缓存并重新加载"}).click();
+    await expect(screen.page.getByText("离线时暂不能清理资源", {exact: true})).toBeVisible();
+    expect(await cacheNames()).toEqual(before);
+    expect(await screen.page.evaluate(() => localStorage.getItem("classworks-v2-screen-token"))).toBe("screen-token");
+  } finally { await screen.context.close(); }
+});
+
 test("PWA upgrade preserves pending homework through worker activation and offline reload before uploading once", async ({browser, request}) => {
   test.setTimeout(90000);
   const screen = await openRole(browser, "screen");

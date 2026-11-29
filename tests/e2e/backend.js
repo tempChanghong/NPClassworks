@@ -2,7 +2,7 @@ import {createServer} from "node:http";
 import {Server} from "socket.io";
 import {apiPort, origin} from "./environment.js";
 
-export function startTestBackend(port = apiPort) {
+export function startTestBackend(port = apiPort, {site = origin, createHttpServer = createServer} = {}) {
   const school = {id: "school", code: "E2E", name: "浏览器测试学校", teacherAuthMode: "PERSONAL_PIN"};
   const term = {id: "term", schoolId: school.id, school, status: "ACTIVE"};
   const subject = {id: "math", name: "数学", code: "MATH"};
@@ -20,8 +20,9 @@ export function startTestBackend(port = apiPort) {
   let historyRequests = [];
   let commands = [];
   let commandAcknowledgements = [];
-  const server = createServer(async (req, res) => {
-    res.setHeader("Access-Control-Allow-Origin", origin);
+  let serveSchoolsHtml = false;
+  const server = createHttpServer(async (req, res) => {
+    res.setHeader("Access-Control-Allow-Origin", site);
     res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,X-Classworks-Screen-Token,If-Match");
     res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,PUT,OPTIONS");
     if (req.method === "OPTIONS") { res.writeHead(204); res.end(); return; }
@@ -41,7 +42,7 @@ export function startTestBackend(port = apiPort) {
       uploadsAvailable = true; uploadRequests = [];
       screenFeedRequests = 0;
       historyRows = []; historyRequests = [];
-      commands = []; commandAcknowledgements = [];
+      commands = []; commandAcknowledgements = []; serveSchoolsHtml = false;
       return reply({});
     }
     if (path === "/__test/state") return reply({items, versionChecks, roomJoins, socketEvents, uploadRequests, historyRequests,
@@ -88,7 +89,14 @@ export function startTestBackend(port = apiPort) {
     if (path === "/accounts/profile") return reply(account);
     if (path === "/accounts/logout") return reply({});
     if (path === "/accounts/preferences/teacher-targets") return reply({preferences: body.preferences || {favorites: [], recent: []}});
-    if (path === "/api/v2/catalog/schools") return reply([school]);
+    if (path === "/__test/schools-response" && req.method === "POST") {
+      serveSchoolsHtml = body.html === true;
+      return reply({});
+    }
+    if (path === "/api/v2/catalog/schools") {
+      res.writeHead(200, {"Content-Type": serveSchoolsHtml ? "text/html" : "application/json", "Cache-Control": "no-store"});
+      return res.end(serveSchoolsHtml ? "<!doctype html><title>SPA fallback</title>" : JSON.stringify({success: true, data: [school]}));
+    }
     if (path === "/api/v2/catalog/terms/current") return reply(term);
     if (path === "/api/v2/catalog/grades") return reply([{id: "grade", name: "高一"}]);
     if (path === "/api/v2/catalog/workspaces") return reply([workspace]);
@@ -183,12 +191,18 @@ export function startTestBackend(port = apiPort) {
     }
     return reply({message: `Unimplemented fixture: ${req.method} ${path}`}, 404);
   });
-  const io = new Server(server, {cors: {origin}});
+  const io = new Server(server, {cors: {origin: site}});
   io.on("connection", (socket) => {
     socket.on("join-workspaces", ({workspaceIds}) => { socket.join(workspaceIds); roomJoins++; });
     socket.on("leave-workspaces", ({workspaceIds} = {}) => {
       for (const room of workspaceIds || [...socket.rooms]) if (room !== socket.id) socket.leave(room);
     });
   });
-  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({server, io})));
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve({server, io});
+    });
+  });
 }

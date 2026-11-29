@@ -172,8 +172,8 @@ async function download() {
     if (!lifetime.signal.aborted) notice.value = '文件校验通过。解压后打开 NPEduConsole.App.exe。';
   } catch {
     if (!lifetime.signal.aborted) notice.value = props.retiredSection || props.entry
-      ? '下载或文件校验未完成。可以重试或向学校获取 Windows 管理端。'
-      : '下载或文件校验未完成。可以重试，也可继续使用网页版。';
+      ? '下载或文件校验未完成。请刷新页面后重试，或向学校获取 Windows 管理端。'
+      : '下载或文件校验未完成。请刷新页面后重试，或继续使用网页版。';
   } finally {
     if (!lifetime.signal.aborted) busy.value = false;
   }

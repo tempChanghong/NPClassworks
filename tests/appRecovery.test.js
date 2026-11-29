@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {clearApplicationResourceCaches, isApplicationResourceCache} from "../src/utils/appRecovery.js";
+import {appRecoveryState, clearApplicationResourceCaches, clearResourcesAndReload, dismissAppRecovery, isApplicationResourceCache} from "../src/utils/appRecovery.js";
 
 test("只识别可重新生成的应用资源缓存", () => {
   assert.equal(isApplicationResourceCache("workbox-precache-v2-https://newfires.top/"), true);
@@ -23,4 +23,13 @@ test("清理资源缓存时保留其他缓存", async () => {
   const cleared = await clearApplicationResourceCaches(cacheStorage);
   assert.deepEqual(cleared, ["workbox-precache-v2", "other-resources"]);
   assert.deepEqual(deleted, cleared);
+});
+test("an offline recovery preserves the running PWA's resources and does not reload", async t => {
+  t.after(dismissAppRecovery);
+  let removed = 0, reloaded = 0;
+  const cacheStorage = {keys: async () => ["workbox-precache-v2", "assets-cache"], delete: async () => { removed++; }};
+  await clearResourcesAndReload({online: false, cacheStorage, location: {reload: () => { reloaded++; }}});
+  assert.equal(removed, 0);
+  assert.equal(reloaded, 0);
+  assert.match(appRecoveryState.message, /离线/);
 });

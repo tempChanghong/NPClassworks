@@ -4,11 +4,15 @@ import {retireableAdminSections} from '../src/utils/consoleRelease.js';
 const filename = '.well-known/npclassworks-deployment.json';
 
 export function deploymentDeclaration() {
-  let json;
+  let json, releaseCommit;
   return {
     name: 'npclassworks-deployment-declaration',
     configResolved(config) {
       const apiBaseUrl = configuredServerUrl(config.env.DEV && config.env.VITE_SERVER_URL, config.env.VITE_DEFAULT_KV_SERVER);
+      releaseCommit = config.env.VITE_FRONTEND_RELEASE_COMMIT;
+      if (releaseCommit && !/^[a-f0-9]{40}$/.test(releaseCommit)) {
+        throw new Error('前端发布提交必须是完整的 Git SHA。');
+      }
       if (apiBaseUrl !== null) {
         const url = new URL(apiBaseUrl);
         if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
@@ -23,10 +27,13 @@ export function deploymentDeclaration() {
         if (!retireableAdminSections.includes(section)) throw new Error(`VITE_ADMIN_RETIRED_SECTIONS 有未知栏目：${section}`);
       }
       const adminRetiredSections = retireableAdminSections.filter(section => sections.has(section));
-      json = JSON.stringify({schemaVersion: 1, apiBaseUrl,
+      json = JSON.stringify({schemaVersion: 1, apiBaseUrl, ...(releaseCommit && {releaseCommit}),
         ...(adminLegacyManagementEnabled && {adminLegacyManagementEnabled}),
         ...(adminAuditNavigationPilot && {adminAuditNavigationPilot}), ...(adminManagementHandoffPilot && {adminManagementHandoffPilot}),
         ...(adminRetiredSections.length && {adminRetiredSections})});
+    },
+    transformIndexHtml() {
+      return releaseCommit ? [{tag: 'meta', attrs: {name: 'npclassworks-release-commit', content: releaseCommit}}] : [];
     },
     configureServer(server) {
       server.middlewares.use((req, res, next) => {

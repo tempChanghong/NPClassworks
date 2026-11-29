@@ -10,6 +10,7 @@ process.env.VITE_DEFAULT_KV_SERVER = api;
 process.env.VITE_ENABLE_ANALYTICS = "false";
 const releases = new Map();
 for (const release of ["previous", "next"]) {
+  process.env.VITE_FRONTEND_RELEASE_COMMIT = (release === "previous" ? "a" : "b").repeat(40);
   // Parallel isolated runs use different API origins; never overwrite each other's assets.
   const directory = resolve("dist-e2e", String(webPort), release);
   // Both releases use current application code. Only test-only HTML/entry markers
@@ -33,12 +34,20 @@ if ((await readFile(resolve(releases.get("previous"), "sw.js"), "utf8")) ===
   throw new Error("E2E releases must have different service workers");
 }
 let activeRelease = "previous";
+let staleEntry = false;
 const backend = await startTestBackend();
 const mime = {".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".css": "text/css", ".json": "application/json",
   ".webmanifest": "application/manifest+json", ".woff2": "font/woff2", ".png": "image/png", ".webp": "image/webp", ".svg": "image/svg+xml"};
 const frontend = createServer(async (req, res) => {
   try {
     const pathname = new URL(req.url, "http://localhost").pathname;
+    if (pathname === "/__test/stale-entry" && req.method === "POST") {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      staleEntry = JSON.parse(raw).stale === true;
+      res.writeHead(204); res.end();
+      return;
+    }
     if (pathname === "/__test/release" && req.method === "POST") {
       let raw = "";
       for await (const chunk of req) raw += chunk;
@@ -49,7 +58,7 @@ const frontend = createServer(async (req, res) => {
       res.end(JSON.stringify({release}));
       return;
     }
-    const root = releases.get(activeRelease);
+    const root = releases.get(staleEntry && pathname === "/" ? "next" : activeRelease);
     const path = resolve(root, `.${decodeURIComponent(pathname)}`);
     if (path !== root && !path.startsWith(root + sep)) { res.writeHead(403); res.end(); return; }
     const file = await stat(path).then((info) => info.isFile() ? path : resolve(root, "index.html")).catch(() => resolve(root, "index.html"));
