@@ -220,6 +220,40 @@ for (const legacy of [true, false]) test(`a removed manifest blocks old ZIP retr
   } finally { await context.close(); }
 });
 
+test('compatibility retry checks publication after the earlier manifest check failed', async ({browser}) => {
+  const policy = fullRetirement('hash');
+  const {context, page, trace} = await prepare(browser, {policy, localStorage: teacherStorage});
+  const zipGets = () => trace.releases.filter(([method, path]) => method === 'GET' && path.endsWith('.zip'));
+  try {
+    await page.goto(origin + '/school-management?school=alpha');
+    await expect(page.getByText('A100', {exact: true})).toBeVisible();
+    policy.manifestError = 503;
+    await page.getByRole('button', {name: '获取 Windows 管理端'}).click();
+    await expect(page.getByRole('status')).toContainText('暂时无法核对本站的网页版办理范围');
+    expect(zipGets()).toHaveLength(1);
+
+    policy.manifestError = 404;
+    policy.downloadError = null;
+    const retry = page.getByRole('button', {name: '重试下载 Windows 管理端'});
+    await retry.click();
+    const recheck = page.getByRole('button', {name: '重新检查 Windows 管理端'});
+    await expect(recheck).toBeVisible();
+    expect(zipGets()).toHaveLength(1);
+
+    policy.release = {...policy.release, version: '0.1.15', fileName: 'NPEduConsole-0.1.15-win-x64.zip'};
+    policy.manifestError = null;
+    await recheck.click();
+    await expect(page.getByRole('status')).toContainText('已重新核对本站发行包');
+    const saved = page.waitForEvent('download');
+    await retry.click();
+    expect((await saved).suggestedFilename()).toBe(policy.release.fileName);
+    expect(zipGets().map(([, path]) => path)).toEqual([
+      directory + 'NPEduConsole-0.1.14-win-x64.zip', directory + policy.release.fileName,
+    ]);
+    expect(trace.business).toEqual([]);
+  } finally { await context.close(); }
+});
+
 test('failed ZIP rechecks a single restored section and links to the selected original school', async ({browser}, info) => {
   const policy = fullRetirement(404);
   const {context, page, trace} = await prepare(browser, {policy, width: 390, localStorage: teacherStorage});
