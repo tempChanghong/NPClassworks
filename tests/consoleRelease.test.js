@@ -1,13 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {downloadConsoleRelease, getAdminPortalSettings, getAdminSectionPolicy, getConsoleRelease, parseConsoleRelease, setupAddresses} from '../src/utils/consoleRelease.js';
+import {checkSetupDeployment, downloadConsoleRelease, getAdminPortalSettings, getAdminSectionPolicy, getConsoleRelease, parseConsoleRelease, setupAddresses} from '../src/utils/consoleRelease.js';
 import {deploymentDeclaration} from '../scripts/deployment-declaration.js';
+import {configuredServerUrl, resolveServerUrl} from '../src/utils/serverUrl.js';
 
 const bytes = new Uint8Array([80, 75, 3, 4, 4, 3, 2, 1]);
 const record = {schemaVersion: 1, platform: 'win-x64', version: '1.0.0-rc.1', fileName: 'NPEduConsole-1.0.0-rc.1-win-x64.zip',
   sizeBytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex')};
 const zip = (body, headers = {}) => new globalThis.Response(body, {headers: {'Content-Type': 'application/zip', ...headers}});
+
+test('the public split site and a self-hosted site resolve an omitted KV address differently', async t => {
+  t.mock.method(globalThis, 'fetch', async () => globalThis.Response.json({schemaVersion: 1, apiBaseUrl: null}));
+  const {signal} = new AbortController();
+  assert.equal(await checkSetupDeployment(setupAddresses('https://newfires.top', 'https://api.newfires.top'), signal), true);
+  assert.equal(await checkSetupDeployment(setupAddresses('https://school.test', 'https://school.test'), signal), true);
+  await assert.rejects(checkSetupDeployment(setupAddresses('https://school.test', 'https://api.newfires.top'), signal));
+  assert.equal(resolveServerUrl('https://newfires.top', configuredServerUrl(false, '')), 'https://api.newfires.top');
+  assert.equal(resolveServerUrl('https://newfires.top', 'https://other.example/kv'), 'https://other.example/kv');
+  assert.equal(resolveServerUrl('https://newfires.top', 'https://newfires.top'), 'https://newfires.top');
+  assert.equal(resolveServerUrl('https://newfires.top.example', ''), 'https://newfires.top.example');
+  assert.equal(resolveServerUrl('http://127.0.0.1:3031', ''), 'http://127.0.0.1:3031');
+});
 
 test('front-end builds opt in explicitly and preserve the API declaration', () => {
   function declaration(env) {

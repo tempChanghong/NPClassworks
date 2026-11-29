@@ -710,29 +710,10 @@ test("PWA upgrade preserves pending homework through worker activation and offli
     expect((await request.post(`${origin}/__test/release`, {data: {release: "next"}})).ok()).toBe(true);
     await screen.context.setOffline(false);
     await expect.poll(async () => (await backendState()).uploadRequests.length).toBeGreaterThan(0);
-    // Exercise the browser's real install/activate/clientsClaim sequence. Do not
-    // unregister the worker, clear caches/storage, or inject a replacement queue.
-    await screen.page.evaluate(async () => {
-      const registration = await navigator.serviceWorker.ready;
-      const previous = navigator.serviceWorker.controller;
-      await registration.update();
-      if (navigator.serviceWorker.controller !== previous) return;
-      await new Promise((resolve, reject) => {
-        const changed = () => {
-          if (navigator.serviceWorker.controller === previous) return;
-          clearTimeout(timer);
-          navigator.serviceWorker.removeEventListener("controllerchange", changed);
-          resolve();
-        };
-        const timer = setTimeout(() => {
-          navigator.serviceWorker.removeEventListener("controllerchange", changed);
-          reject(new Error("New service worker did not take control"));
-        }, 20000);
-        navigator.serviceWorker.addEventListener("controllerchange", changed);
-        changed();
-      });
-    });
-    await expect(screen.page.getByText("新版本已经准备好，刷新后立即使用。", {exact: true})).toBeVisible();
+    // Returning to a running PWA must discover the release through the
+    // application's lifecycle, with the real service worker still in control.
+    await screen.page.evaluate(() => window.dispatchEvent(new window.Event("focus")));
+    await expect(screen.page.getByText("新版本已经准备好，刷新后立即使用。", {exact: true})).toBeVisible({timeout: 25_000});
     expect(await readQueue()).toEqual(pending);
     expect((await backendState()).items).toHaveLength(0);
 

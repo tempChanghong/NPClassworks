@@ -76,3 +76,10 @@ check_type /handwriting/r19/assets/ort-wasm-simd-threaded.wasm application/wasm
 status=$(curl --silent --show-error --head --output /dev/null --write-out '%{http_code}' "$origin/handwriting/missing.mjs")
 [[ "$status" == 404 ]] || { echo "Missing module returned $status instead of 404" >&2; exit 1; }
 echo 'PASS: missing module is not replaced by the SPA document'
+
+for request in /api/v2/catalog/schools /accounts/oauth/providers '/socket.io/?EIO=4&transport=polling'; do
+  status=$(curl --silent --show-error --output "$sandbox/api-response.json" --write-out '%{http_code}' "$origin$request")
+  [[ "$status" == 404 ]] || { echo "$request: expected 404, got $status" >&2; exit 1; }
+  node -e 'if (JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).code !== "API_ROUTE_UNAVAILABLE") process.exit(1)' "$sandbox/api-response.json"
+  echo "PASS: $request does not receive the SPA document"
+done

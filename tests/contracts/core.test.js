@@ -17,6 +17,7 @@ const peer = resolve(process.env.CLASSWORKS_BACKEND_ROOT || "../NPClassworksKV")
 const requirePeer = createRequire(resolve(peer, "package.json"));
 const peerImport = file => import(pathToFileURL(resolve(peer, file)).href);
 let vite, server, io, socket, client, store, realtime, broadcast, origin, pinia;
+let schoolsPayload;
 const restores = [];
 const values = new Map();
 const storage = {getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: key => values.delete(key)};
@@ -40,6 +41,10 @@ before(async () => {
   stub(prisma.workspace, "findMany", async ({where}) => (where.id?.in || []).filter(id => id !== "inactive").map(id => ({id})));
   const express = requirePeer("express");
   const app = express(); app.use(express.json());
+  app.get("/api/v2/catalog/schools", (_req, res) => {
+    if (typeof schoolsPayload === "string") return res.type("html").send(schoolsPayload);
+    return res.json({success: true, data: schoolsPayload});
+  });
   app.use("/api/v2/classroom-screens", (await peerImport("routes/v2/classroom-screens.js")).default);
   app.use("/api/v2/catalog", (await peerImport("routes/v2/academic-catalog.js")).default);
   app.use((error, _req, res, next) => { void next; res.status(error.statusCode || 500).json({code: error.code, message: error.message}); });
@@ -65,6 +70,29 @@ after(async () => {
   socket?.disconnect(); if (io) await new Promise(resolve => io.close(resolve));
   server?.closeAllConnections(); if (server?.listening) await new Promise(resolve => server.close(resolve));
   await vite?.close(); restores.reverse().forEach(fn => fn());
+});
+
+test("a broken school route reports the outage without replacing the school list or saved class", async () => {
+  const original = {schoolId: "school", administrativeClassId: "class-a", courseGroupIds: {}};
+  const selectionKey = "classworks-v2-student-selection";
+  const knownSchools = [{id: "school", name: "原学校"}];
+  store.selection = original;
+  store.schools = knownSchools;
+  storage.setItem(selectionKey, JSON.stringify(original));
+  for (const [unexpected, message] of [
+    ["<!doctype html><html>SPA fallback</html>", /收到网页/],
+    [{school: knownSchools[0]}, /学校列表返回异常/],
+  ]) {
+    schoolsPayload = unexpected;
+    await store.bootstrapStudent();
+    assert.match(store.studentError, message);
+    assert.deepEqual(store.schools, knownSchools);
+    assert.deepEqual(store.selection, original);
+    assert.equal(storage.getItem(selectionKey), JSON.stringify(original));
+  }
+  schoolsPayload = knownSchools;
+  assert.deepEqual(await client.classworksV2Api.schools(), knownSchools);
+  storage.removeItem(selectionKey);
 });
 
 test("the actual screen-session and subject-catalog routes satisfy the frontend store and daily-status consumer", async () => {

@@ -1,3 +1,5 @@
+import {resolveServerUrl} from './serverUrl.js';
+
 const directory = '/downloads/npeduconsole/';
 const manifestPath = directory + 'console-release.json';
 const deploymentPath = '/.well-known/npclassworks-deployment.json';
@@ -16,6 +18,11 @@ export function setupAddresses(site, backend) {
   } catch {
     return null;
   }
+}
+
+function declaredApi(website, configuredUrl) {
+  if (typeof configuredUrl !== 'string' && configuredUrl !== null) return null;
+  return setupAddresses(website, configuredUrl ?? resolveServerUrl(website, null))?.api;
 }
 
 export function parseConsoleRelease(value) {
@@ -84,9 +91,7 @@ async function readSetupDeclaration(addresses, signal) {
   let declared;
   try {
     const info = JSON.parse(await (await readLimited(response, 16384)).text());
-    if (info?.schemaVersion === 1 && (typeof info.apiBaseUrl === 'string' || info.apiBaseUrl === null)) {
-      declared = setupAddresses(addresses.website, info.apiBaseUrl ?? addresses.website)?.api;
-    }
+    if (info?.schemaVersion === 1) declared = declaredApi(addresses.website, info.apiBaseUrl);
   } catch { /* Display a public configuration error, independently of the response body. */ }
   if (!declared) throw Error('学校网页的部署声明无效，请联系部署人员核对。');
   if (declared !== addresses.api) throw Error(`此网页版本使用 ${addresses.api}，本站当前声明 ${declared}。请更新或刷新网页后重开首次配置。`);
@@ -139,8 +144,7 @@ export const retireableAdminSections = ['audit', 'students', 'npep-seating', 'np
 
 function legacyManagementAllowed(declaration, addresses) {
   if (declaration?.adminLegacyManagementEnabled !== true || !addresses) return false;
-  const api = declaration.apiBaseUrl;
-  return (typeof api === 'string' || api === null) && setupAddresses(addresses.website, api ?? addresses.website)?.api === addresses.api;
+  return declaredApi(addresses.website, declaration.apiBaseUrl) === addresses.api;
 }
 
 export async function getAdminPortalSettings(addresses, signal) {
@@ -165,9 +169,7 @@ export async function getAdminSectionPolicy(addresses, signal, readSetupStatus, 
   if (configured !== undefined && !Array.isArray(configured)) throw Error();
   const retired = retireableAdminSections.filter(section => configured?.includes(section));
   if (retired.length) {
-    const api = declaration.apiBaseUrl;
-    const declared = addresses && (typeof api === 'string' || api === null)
-      ? setupAddresses(addresses.website, api ?? addresses.website)?.api : null;
+    const declared = addresses && declaredApi(addresses.website, declaration.apiBaseUrl);
     if (!declared || declared !== addresses.api) throw Error();
   }
   const auditNavigationPilot = declaration?.adminAuditNavigationPilot === true;
