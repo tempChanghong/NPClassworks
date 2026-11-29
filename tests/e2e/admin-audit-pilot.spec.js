@@ -129,9 +129,12 @@ for (const packageMode of ['valid', 'altered']) test(`a direct audit bookmark ha
       expect(unexpected).toEqual([]);
     }
     await expect(results.getByText(row.summary, {exact: true})).toBeVisible();
+    const manifest = origin + releases + 'console-release.json';
+    const archive = origin + releases + filename;
     expect(trace.releaseRequests.map(item => [item.method, item.url, item.cookie])).toEqual([
-      ['GET', origin + releases + 'console-release.json', null], ['HEAD', origin + releases + filename, null],
-      ['GET', origin + releases + filename, null],
+      ['GET', manifest, null], ['HEAD', archive, null],
+      ['GET', manifest, null], ['GET', archive, null],
+      ...(packageMode === 'valid' ? [['GET', manifest, null]] : []),
     ]);
     expect(session.errors).toEqual([]);
   } finally { await session.context.close(); }

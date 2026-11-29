@@ -154,8 +154,12 @@ for (const [width, section, other] of [[1440, 'audit', 'students'], [390, 'stude
       const downloaded = await seen;
       expect(downloaded.suggestedFilename()).toBe(release.fileName);
       expect(await readFile(await downloaded.path())).toEqual(zip);
-      expect(trace.packages).toEqual([['GET', releases + 'console-release.json', null], ['HEAD', releases + release.fileName, null],
-        ['GET', releases + release.fileName, null]]);
+      const manifest = releases + 'console-release.json';
+      const archive = releases + release.fileName;
+      expect(trace.packages).toEqual([
+        ['GET', manifest, null], ['HEAD', archive, null],
+        ['GET', manifest, null], ['GET', archive, null], ['GET', manifest, null],
+      ]);
       expect(trace.admin).toEqual([]);
 
       policy.declaration.adminRetiredSections = [other];
