@@ -29,12 +29,6 @@ const upgrade = process.env.FULLSTACK_RELEASE_UPGRADE === "true";
 const releases = upgrade ? JSON.parse(await readFile(resolve("dist-e2e/release-upgrade/manifest.json"), "utf8")) : null;
 let activeRelease = "previous";
 const buildRoot = resolve(process.env.FULLSTACK_BUILD_ROOT || "dist-e2e/fullstack");
-// Prisma's generated client sets global __dirname. Build in a fresh process so
-// backend globals cannot alter frontend plugins' package-relative resolution.
-const build = upgrade ? {status: 0} : spawnSync(process.execPath, [resolve("node_modules/vite/bin/vite.js"), "build", "--outDir", buildRoot, "--logLevel", "error"], {
-  env: {...process.env, NODE_ENV: "production"}, stdio: "inherit",
-});
-if (build.error || build.status !== 0) throw build.error || new Error(`Fullstack frontend build failed (${build.status})`);
 const backend = createServer(app);
 const io = initSocket(backend);
 const mime = {".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".css": "text/css", ".json": "application/json",
@@ -62,8 +56,15 @@ const frontend = createServer(async (req, res) => {
     res.end(await readFile(file));
   } catch { res.writeHead(500); res.end(); }
 });
-await new Promise((resolve, reject) => backend.once("error", reject).listen(apiPort, "127.0.0.1", resolve));
-await new Promise((resolve, reject) => frontend.once("error", reject).listen(webPort, "127.0.0.1", resolve));
+await Promise.all([[backend, apiPort], [frontend, webPort]].map(([server, port]) =>
+  new Promise((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve))));
+// Hold both loopback listeners while the build runs. spawnSync also prevents the
+// server from answering a readiness probe from the previous build directory.
+// Prisma sets global __dirname, so build in a separate process.
+const build = upgrade ? {status: 0} : spawnSync(process.execPath, [resolve("node_modules/vite/bin/vite.js"), "build", "--outDir", buildRoot, "--logLevel", "error"], {
+  env: {...process.env, NODE_ENV: "production"}, stdio: "inherit",
+});
+if (build.error || build.status !== 0) throw build.error || new Error(`Fullstack frontend build failed (${build.status})`);
 console.log(`Fullstack production PWA ready: ${origin}; real API: ${api}`);
 let closing = false;
 async function close() {

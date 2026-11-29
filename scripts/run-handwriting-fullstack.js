@@ -64,7 +64,7 @@ save();
 try {
   bin = await pgBin();
   for (const name of ['initdb', 'pg_ctl']) await access(join(bin, name + suffix));
-  const [dbPort, webPort, apiPort] = await allocateLoopbackPorts();
+  const [dbPort] = await allocateLoopbackPorts(1);
   const password = randomBytes(24).toString('hex'), passwordFile = join(directory, 'password');
   const emptyEnv = join(directory, 'empty.env');
   await writeFile(passwordFile, password, {mode: 0o600}); await writeFile(emptyEnv, '');
@@ -73,7 +73,6 @@ try {
     NODE_ENV: 'test', TZ: 'Asia/Shanghai', CLASSWORKS_BACKEND_ROOT: backend,
     DOTENV_CONFIG_PATH: emptyEnv, DOTENV_CONFIG_OVERRIDE: 'false',
     AXIOM_TOKEN: '', AXIOM_DATASET: '', OTEL_SDK_DISABLED: 'true', NPEP_ENABLED: 'false',
-    E2E_WEB_PORT: String(webPort), E2E_API_PORT: String(apiPort),
     FULLSTACK_BUILD_ROOT: join(root, 'dist-e2e/handwriting-kv', id),
     HANDWRITING_ACCEPTANCE_MODE: manual ? 'interactive' : smoke ? 'smoke' : '',
     HANDWRITING_KV_OUTPUT: join(output, 'browser'), PLAYWRIGHT_JSON_OUTPUT_FILE: report.browserReport};
@@ -82,7 +81,7 @@ try {
   if (acceptance) env.PLAYWRIGHT_NO_COPY_PROMPT = '1';
   for (const key of ['PGHOST', 'PGPORT', 'PGUSER', 'PGPASSWORD', 'PGDATABASE', 'PGSERVICE', 'PGSERVICEFILE', 'PGOPTIONS',
     'NPEP_DEPLOYMENT_FILE', 'INTEGRATION_COMPOSE_PROJECT', 'FULLSTACK_NPEP', 'FULLSTACK_RELEASE_UPGRADE']) delete env[key];
-  report.ports = {postgres: dbPort, web: webPort, api: apiPort}; save();
+  report.ports = {postgres: dbPort}; save();
   run(join(bin, 'initdb' + suffix), ['-D', data, '-U', 'npclassworks_test', '--pwfile', passwordFile,
     '--auth=scram-sha-256', '--encoding=UTF8', '--locale=C'], root, env, 'initdb');
   // Ubuntu's packaged defaults use /var/run/postgresql, which is not owned by
@@ -104,6 +103,10 @@ try {
     console.log(`Acceptance files: ${join(output, 'browser')}`);
     if (manual) console.log('Opening isolated screen and teacher windows. Close both windows to finish. Human acceptance stays PENDING.');
   }
+  // Choose the browser ports after database setup, right before startup.
+  const [webPort, apiPort] = await allocateLoopbackPorts(2);
+  Object.assign(env, {E2E_WEB_PORT: String(webPort), E2E_API_PORT: String(apiPort)});
+  Object.assign(report.ports, {web: webPort, api: apiPort}); save();
   run(process.execPath, [join(root, 'node_modules/@playwright/test/cli.js'), 'test', '--config',
     acceptance ? 'playwright.handwriting-manual.config.js' : 'playwright.handwriting-fullstack.config.js',
     '--reporter=line,json', ...(acceptance ? [] : args)], root, env, 'handwriting-browser');
