@@ -107,7 +107,7 @@ async function download() {
     if (lifetime.signal.aborted) return;
     notice.value = '文件校验通过，已交给浏览器下载。解压后打开 NPEduConsole.App.exe。';
   } catch {
-    if (!lifetime.signal.aborted) notice.value = '下载或文件校验未完成。可以重试，也可继续使用网页版。';
+    if (!lifetime.signal.aborted) notice.value = '下载或文件校验未完成。请刷新页面后重试，或继续使用网页版。';
   } finally {
     busy.value = false;
   }

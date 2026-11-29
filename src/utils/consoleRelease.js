@@ -93,17 +93,22 @@ async function readSetupDeclaration(addresses, signal) {
   return true;
 }
 
+async function readConsoleManifest(signal) {
+  const response = await fetch(manifestPath, {...requestOptions, signal});
+  if ([404, 410].includes(response.status)) return null;
+  if (response.status !== 200 || response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
+    throw Error('无法核对本站的发行清单。');
+  const release = parseConsoleRelease(JSON.parse(await (await readLimited(response, 4096)).text()));
+  if (!release) throw Error('无法核对本站的发行清单。');
+  return release;
+}
+
 export async function getConsoleRelease(signal, {requireVerifiedRead = false} = {}) {
   try {
     return await withRequestTimeout(signal, 3500, async deadline => {
-      const options = {...requestOptions, signal: deadline};
-      const response = await fetch(manifestPath, options);
-      if ([404, 410].includes(response.status)) return null;
-      if (response.status !== 200 || response.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json')
-        throw Error('无法核对本站的发行清单。');
-      const release = parseConsoleRelease(JSON.parse(await (await readLimited(response, 4096)).text()));
-      if (!release) throw Error('无法核对本站的发行清单。');
-      const archive = await fetch(release.path, {...options, method: 'HEAD'});
+      const release = await readConsoleManifest(deadline);
+      if (!release) return null;
+      const archive = await fetch(release.path, {...requestOptions, signal: deadline, method: 'HEAD'});
       if ([404, 410].includes(archive.status)) return null;
       if (!isZipResponse(archive, release)) throw Error('无法核对本站的发行包。');
       return release;
@@ -230,7 +235,16 @@ export async function downloadConsoleRelease(release, signal) {
 }
 
 export async function saveConsoleRelease(release, signal, canSave = () => true) {
+  async function requireCurrentRelease() {
+    const current = await withRequestTimeout(signal, 3500, readConsoleManifest);
+    if (!current || current.path !== release.path || current.sizeBytes !== release.sizeBytes || current.sha256 !== release.sha256)
+      throw Error('本站的发行包已撤下或变更。请重新检查。');
+  }
+  await requireCurrentRelease();
+  if (signal.aborted || !canSave()) return false;
   const blob = await withRequestTimeout(signal, 300000, deadline => downloadConsoleRelease(release, deadline));
+  if (signal.aborted || !canSave()) return false;
+  await requireCurrentRelease();
   if (signal.aborted || !canSave()) return false;
   const url = URL.createObjectURL(blob);
   try {

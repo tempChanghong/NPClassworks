@@ -144,6 +144,26 @@ test('a saved OAuth scope does not replace a newly opened default bookmark', asy
   } finally { await context.close(); }
 });
 
+for (const when of ['before the first click', 'during the first transfer']) test(`withdrawal ${when} cannot save the old Console ZIP`, async ({browser}) => {
+  const policy = fullRetirement();
+  const {context, page, trace} = await prepare(browser, {policy, localStorage: teacherStorage});
+  try {
+    await page.goto(origin + '/school-management?school=alpha');
+    const firstDownload = page.getByRole('button', {name: '获取 Windows 管理端'});
+    await expect(firstDownload).toBeVisible();
+    let saved = 0;
+    page.on('download', () => saved++);
+    if (when === 'before the first click') policy.manifestError = 410;
+    else policy.beforeDownload = () => { policy.manifestError = 410; };
+
+    await firstDownload.click();
+    await expect(page.getByRole('button', {name: '重新检查 Windows 管理端'})).toBeVisible();
+    expect(saved).toBe(0);
+    expect(trace.releases.filter(([method, path]) => method === 'GET' && path.endsWith('.zip')))
+      .toHaveLength(when === 'before the first click' ? 0 : 1);
+  } finally { await context.close(); }
+});
+
 for (const error of [404, 'hash']) test(`failed ZIP GET (${error}) at a fully retired site leaves no false web fallback`, async ({browser}, info) => {
   const policy = fullRetirement(error);
   const {context, page, trace} = await prepare(browser, {policy, width: error === 404 ? 1440 : 390, localStorage: teacherStorage});
@@ -176,7 +196,7 @@ for (const failure of ['statusError', 'manifestError', 'declarationError']) test
     await page.goto(origin + '/school-management?school=alpha');
     await expect(page.getByText('A100', {exact: true})).toBeVisible();
     await expect(regularWeb(page)).toHaveCount(0);
-    policy[failure] = 503;
+    policy.beforeDownload = () => { policy[failure] = 503; };
     await page.getByRole('button', {name: '获取 Windows 管理端'}).click();
     await expect(page.getByRole('status')).toContainText('暂时无法核对本站的网页版办理范围');
     await expect(regularWeb(page)).toHaveCount(0);
@@ -192,7 +212,7 @@ for (const legacy of [true, false]) test(`a removed manifest blocks old ZIP retr
   try {
     await page.goto(origin + '/school-management?school=alpha');
     await expect(page.getByText('A100', {exact: true})).toBeVisible();
-    policy.manifestError = 404;
+    policy.beforeDownload = () => { policy.manifestError = 404; };
     await page.getByRole('button', {name: '获取 Windows 管理端'}).click();
     const unavailable = legacy ? '本站暂未提供发行包' : '本站暂未提供可校验的安装包';
     await expect(page.getByRole('status')).toContainText(unavailable);
@@ -201,6 +221,7 @@ for (const legacy of [true, false]) test(`a removed manifest blocks old ZIP retr
     expect(zipGets()).toEqual([['GET', directory + policy.release.fileName]]);
 
     policy.downloadError = null;
+    policy.beforeDownload = null;
     const recheck = page.getByRole('button', {name: '重新检查 Windows 管理端'});
     await recheck.click();
     await expect(page.getByRole('status')).toContainText(unavailable);
@@ -227,13 +248,14 @@ test('compatibility retry checks publication after the earlier manifest check fa
   try {
     await page.goto(origin + '/school-management?school=alpha');
     await expect(page.getByText('A100', {exact: true})).toBeVisible();
-    policy.manifestError = 503;
+    policy.beforeDownload = () => { policy.manifestError = 503; };
     await page.getByRole('button', {name: '获取 Windows 管理端'}).click();
     await expect(page.getByRole('status')).toContainText('暂时无法核对本站的网页版办理范围');
     expect(zipGets()).toHaveLength(1);
 
     policy.manifestError = 404;
     policy.downloadError = null;
+    policy.beforeDownload = null;
     const retry = page.getByRole('button', {name: '重试下载 Windows 管理端'});
     await retry.click();
     const recheck = page.getByRole('button', {name: '重新检查 Windows 管理端'});
