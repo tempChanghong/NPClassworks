@@ -2,7 +2,7 @@ import {createServer} from "node:http";
 import {Server} from "socket.io";
 import {apiPort, origin} from "./environment.js";
 
-export function startTestBackend(port = apiPort) {
+export function startTestBackend(port = apiPort, {site = origin, createHttpServer = createServer} = {}) {
   const school = {id: "school", code: "E2E", name: "浏览器测试学校", teacherAuthMode: "PERSONAL_PIN"};
   const term = {id: "term", schoolId: school.id, school, status: "ACTIVE"};
   const subject = {id: "math", name: "数学", code: "MATH"};
@@ -21,8 +21,8 @@ export function startTestBackend(port = apiPort) {
   let commands = [];
   let commandAcknowledgements = [];
   let serveSchoolsHtml = false;
-  const server = createServer(async (req, res) => {
-    res.setHeader("Access-Control-Allow-Origin", origin);
+  const server = createHttpServer(async (req, res) => {
+    res.setHeader("Access-Control-Allow-Origin", site);
     res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,X-Classworks-Screen-Token,If-Match");
     res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,PUT,OPTIONS");
     if (req.method === "OPTIONS") { res.writeHead(204); res.end(); return; }
@@ -191,12 +191,18 @@ export function startTestBackend(port = apiPort) {
     }
     return reply({message: `Unimplemented fixture: ${req.method} ${path}`}, 404);
   });
-  const io = new Server(server, {cors: {origin}});
+  const io = new Server(server, {cors: {origin: site}});
   io.on("connection", (socket) => {
     socket.on("join-workspaces", ({workspaceIds}) => { socket.join(workspaceIds); roomJoins++; });
     socket.on("leave-workspaces", ({workspaceIds} = {}) => {
       for (const room of workspaceIds || [...socket.rooms]) if (room !== socket.id) socket.leave(room);
     });
   });
-  return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({server, io})));
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve({server, io});
+    });
+  });
 }
