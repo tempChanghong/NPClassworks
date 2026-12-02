@@ -67,7 +67,7 @@
           icon="mdi-monitor-off"
           text="目标行政班尚未绑定大屏，或通知只发给了没有来源行政班的教学空间。"
         />
-        <template v-if="!loading && !error && result?.npepDevices?.length">
+        <template v-if="!loading && !error && (nativeNoticeLimit || nativeDevices.length)">
           <v-divider class="my-4" />
           <h3 class="text-subtitle-1">
             NPEduTools 通知回执
@@ -75,9 +75,17 @@
           <p class="text-caption text-medium-emphasis">
             与网页大屏分别记录；展示或手动关闭不代表人员已读。
           </p>
-          <v-list>
+          <v-alert
+            v-if="nativeNoticeLimit"
+            class="mt-2"
+            type="warning"
+            variant="tonal"
+          >
+            当前版本超出长度上限，未投递到 NPEduTools 大屏。缩短通知后可再次发布。
+          </v-alert>
+          <v-list v-if="nativeDevices.length">
             <v-list-item
-              v-for="device in result.npepDevices"
+              v-for="device in nativeDevices"
               :key="device.deviceId"
             >
               <v-list-item-title>{{ device.className }} · {{ device.name }}</v-list-item-title>
@@ -107,8 +115,9 @@
 </template>
 
 <script setup>
-import {onUnmounted, ref, watch} from "vue";
+import {computed, onUnmounted, ref, watch} from "vue";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client";
+import {nativeNoticeLengthIssue} from "@/utils/nativeNoticeDelivery";
 
 const props = defineProps({
   modelValue: Boolean,
@@ -118,6 +127,15 @@ defineEmits(["update:modelValue"]);
 const loading = ref(false);
 const error = ref("");
 const result = ref(null);
+const nativeNoticeLimit = computed(() => {
+  const reply = result.value;
+  return nativeNoticeLengthIssue(reply) ??
+    ((!reply?.revision || reply.revision === props.publication?.revision) ? nativeNoticeLengthIssue(props.publication) : null);
+});
+const nativeDevices = computed(() => {
+  const devices = result.value?.npepDevices || [];
+  return nativeNoticeLimit.value ? devices.filter(device => device.receivedAt || device.displayedAt || device.dismissedAt) : devices;
+});
 let requestVersion = 0;
 
 onUnmounted(() => { requestVersion += 1; });
