@@ -197,6 +197,14 @@
               >
                 {{ String(publication.boardDate).slice(0, 10) }}
               </v-chip>
+              <v-chip
+                v-if="nativeNoticeLengthIssue(publication)"
+                color="warning"
+                size="x-small"
+                variant="tonal"
+              >
+                {{ publication.status === "DRAFT" ? "发布到 NPEduTools 大屏前需缩短" : "NPEduTools 大屏未投递" }}
+              </v-chip>
             </div>
             <div>{{ targetNames(publication) }}</div>
             <div>版本 {{ publication.revision }} · 更新于 {{ formatDateTime(publication.updatedAt) }}</div>
@@ -327,6 +335,7 @@
 <script setup>
 import {computed, defineAsyncComponent, ref, watch} from "vue";
 import {useNow} from "@vueuse/core";
+import {nativeNoticeLengthIssue} from "@/utils/nativeNoticeDelivery";
 import {
   filterTeacherPublications,
   teacherPublicationFilterOptions,

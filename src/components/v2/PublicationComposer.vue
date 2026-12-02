@@ -58,6 +58,23 @@
       >
         发布类型创建后不能修改；需要其他类型时请新建发布。
       </div>
+      <v-alert
+        v-if="nativeNoticeLimit"
+        class="mb-4"
+        type="warning"
+        variant="tonal"
+      >
+        <template v-if="editingBase.status === 'DRAFT'">
+          这份草稿超过 NPEduTools 大屏的长度上限。
+        </template>
+        <template v-else>
+          当前版本未投递到 NPEduTools 大屏，原文仍保存在发布记录中。
+        </template>
+        缩短标题或正文后再保存发布。
+        <template v-if="nativeNoticeLimit.titleLimit && nativeNoticeLimit.contentLimit">
+          标题最多 {{ nativeNoticeLimit.titleLimit }}、正文最多 {{ nativeNoticeLimit.contentLimit }} 个字符单位。
+        </template>
+      </v-alert>
 
       <v-select
         v-if="form.type === 'ASSIGNMENT'"
@@ -602,6 +619,7 @@ import {createTextInputTarget} from "@/utils/textInputTarget";
 import HomeworkQuickInputBar from "@/components/v2/HomeworkQuickInputBar.vue";
 import {useClassworksV2Store} from "@/stores/classworksV2";
 import {describeApiError, getAccountTokens} from "@/utils/classworksV2Client";
+import {nativeNoticeLengthIssue} from "@/utils/nativeNoticeDelivery";
 import {todayBoardDate} from "@/utils/boardDate";
 import {
   teacherTargetCombinationId,
@@ -631,6 +649,7 @@ const props = defineProps({
 const emit = defineEmits(["published", "cancel", "reload-latest"]);
 const store = useClassworksV2Store();
 const editingBase = ref(null);
+const nativeNoticeLimit = computed(() => nativeNoticeLengthIssue(editingBase.value));
 let editorGeneration = 0;
 let mounted = true;
 const saving = ref(false);

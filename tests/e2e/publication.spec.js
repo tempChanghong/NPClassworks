@@ -1,14 +1,14 @@
 import {test, expect} from "@playwright/test";
 import {origin, api} from "./environment.js";
 
-async function openRole(browser, role, {time} = {}) {
+async function openRole(browser, role, {time, serviceWorkers = "allow"} = {}) {
   const values = {
     "classworks-v2-oobe": JSON.stringify({version: 1, completed: true, roleHint: role}),
     "classworks-v2-screen-oobe:screen-a": JSON.stringify({version: 1, completed: true}),
     ...(role === "teacher" ? {"classworks-v2-access-token": "teacher-token", "classworks-v2-refresh-token": "teacher-refresh"}
       : {"classworks-v2-screen-token": "screen-token"}),
   };
-  const context = await browser.newContext({viewport: {width: 1440, height: 1000}, serviceWorkers: "allow",
+  const context = await browser.newContext({viewport: {width: 1440, height: 1000}, serviceWorkers,
     storageState: {cookies: [], origins: [{origin, localStorage: Object.entries(values).map(([name, value]) => ({name, value}))}]}});
   const page = await context.newPage();
   if (time) await page.clock.install({time});
@@ -660,6 +660,87 @@ test("lazy history and delivery dialogs fetch their data on the first opening", 
     await teacher.page.getByText("查看大屏送达状态", {exact: true}).click();
     expect((await delivery).ok()).toBe(true);
     await expect(teacher.page.getByText("没有目标班级大屏", {exact: true})).toBeVisible();
+    expect(teacher.errors).toEqual([]);
+  } finally { await teacher.context.close(); }
+});
+
+test("a legacy oversize notice is editable and explains its NPEduTools delivery status", async ({browser, request}) => {
+  const original = "完整正文" + "长".repeat(7996) + "末尾";
+  const limit = {
+    status: "UNAVAILABLE", reason: "NOTICE_ITEM_LIMIT_EXCEEDED", titleLimit: 160, contentLimit: 8000,
+  };
+  for (const [title, content] of [["超长旧通知", original], ["一般通知", "普通正文"], ["超长草稿", original]]) {
+    expect((await request.post(`${api}/api/v2/publications`, {data: {type: "NOTICE", title, content}})).ok()).toBe(true);
+  }
+  const teacher = await openRole(browser, "teacher", {serviceWorkers: "block"});
+  try {
+    const page = teacher.page;
+    await page.route(/\/api\/v2\/publications(?:\?.*)?$/, async route => {
+      const response = await route.fetch();
+      const payload = await response.json();
+      const legacy = payload.data.items.find(item => item.id === "pub-1" && item.revision === 1);
+      if (legacy) legacy.nativeNoticeDelivery = limit;
+      const draft = payload.data.items.find(item => item.id === "pub-3");
+      Object.assign(draft, {status: "DRAFT", nativeNoticeDelivery: limit});
+      await route.fulfill({response, json: payload});
+    });
+    let currentRevision = 1;
+    await page.route("**/publications/pub-1/screen-deliveries", route => route.fulfill({json: {data: {
+      revision: currentRevision,
+      ...(currentRevision === 1 ? {nativeNoticeDelivery: limit} : {}),
+      screens: [{binding: {id: "screen-a", name: "网页大屏"},
+        delivery: {revision: currentRevision, acknowledgedAt: new Date().toISOString()}}],
+      npepDevices: [{deviceId: "native-a", name: "课堂设备", className: "测试班",
+        receivedAt: null, displayedAt: null, dismissedAt: null},
+      {deviceId: "native-b", name: "已有回执的设备", className: "另一班",
+        receivedAt: new Date().toISOString(), displayedAt: null, dismissedAt: null}],
+    }}}));
+    await page.route("**/api/v2/publications/pub-1", route => {
+      if (route.request().method() !== "PATCH" || route.request().postDataJSON()?.content?.length <= limit.contentLimit) {
+        return route.continue();
+      }
+      return route.fulfill({status: 422, json: {message: "发布内容无效", details: {
+        errors: [{path: "content", code: "NATIVE_NOTICE_CONTENT_TOO_LONG", message: "大屏通知正文最多 8000 个字符，部分表情按 2 个字符计。"}],
+      }}});
+    });
+    await page.getByTitle("刷新发布记录").click();
+    const legacyRow = page.locator(".publication-list-item").filter({hasText: "超长旧通知"});
+    const normalRow = page.locator(".publication-list-item").filter({hasText: "一般通知"});
+    await expect(legacyRow).toContainText("NPEduTools 大屏未投递");
+    await expect(normalRow).not.toContainText("NPEduTools 大屏未投递");
+    await expect(page.locator(".publication-list-item").filter({hasText: "超长草稿"}))
+      .toContainText("发布到 NPEduTools 大屏前需缩短");
+    const menu = legacyRow.locator("button").filter({has: page.locator(".mdi-dots-vertical")});
+    await menu.click();
+    await page.getByText("查看大屏送达状态", {exact: true}).click();
+    const delivery = page.getByRole("dialog").filter({hasText: "大屏送达状态"});
+    await expect(delivery).toContainText("未投递到 NPEduTools 大屏");
+    await expect(delivery).toContainText("当前版本已由大屏确认");
+    await expect(delivery).toContainText("已有回执的设备");
+    await expect(delivery).not.toContainText("接收：未回执");
+    currentRevision = 2;
+    await delivery.getByRole("button", {name: "刷新", exact: true}).click();
+    await expect(delivery).toContainText("接收：未回执");
+    await expect(delivery).not.toContainText("未投递到 NPEduTools 大屏");
+    await page.keyboard.press("Escape");
+    await expect(delivery).toBeHidden();
+    await menu.click();
+    await page.getByText("编辑", {exact: true}).click();
+    const composer = page.locator(".publication-composer");
+    const body = composer.getByRole("textbox", {name: "正文 正文", exact: true});
+    const save = composer.getByRole("button", {name: "保存修改", exact: true});
+    await expect(composer).toContainText("当前版本未投递到 NPEduTools 大屏");
+    await expect.poll(async () => await body.inputValue() === original).toBe(true);
+    await save.click();
+    await expect(composer).toContainText("大屏通知正文最多 8000 个字符");
+    await expect.poll(async () => await body.inputValue() === original).toBe(true);
+    await body.fill("缩短后的完整通知");
+    await save.click();
+    await expect(legacyRow).toContainText("版本 2");
+    await expect(legacyRow).not.toContainText("NPEduTools 大屏未投递");
+    const saved = (await (await request.get(`${api}/api/v2/publications/pub-1`)).json()).data;
+    expect(saved.content).toBe("缩短后的完整通知");
+    expect(saved.revision).toBe(2);
     expect(teacher.errors).toEqual([]);
   } finally { await teacher.context.close(); }
 });

@@ -128,6 +128,47 @@ test('default management keeps an explicit OWNER recovery entry without opening 
   } finally { await context.close(); }
 });
 
+test('closed web management shows the public school code without a bookmark or installer', async ({browser}) => {
+  const {context, page, trace} = await prepare(browser, {width: 390, policy: {
+    declaration: {adminLegacyManagementEnabled: false}, manifestError: 404,
+  }});
+  await context.route(api + '/api/v2/catalog/schools', route => {
+    return route.fulfill({json: {data: [alpha]}});
+  });
+  try {
+    await page.goto(origin + '/school-management');
+    await expect(page.getByText('学校代码', {exact: false}).filter({hasText: alpha.code})).toBeVisible();
+    await expect(page.getByRole('link', {name: '管理员登录与 OWNER 恢复'})).toBeVisible();
+    expect(trace.business).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test('closed web management retries a failed school lookup without leaving the page', async ({browser}) => {
+  const {context, page} = await prepare(browser, {policy: {
+    declaration: {adminLegacyManagementEnabled: false}, manifestError: 404,
+  }});
+  await context.route(api + '/api/v2/catalog/schools', route => route.fulfill({status: 503}), {times: 1});
+  try {
+    await page.goto(origin + '/school-management');
+    await expect(page.getByText('暂时无法查询学校代码。')).toBeVisible();
+    await page.getByRole('button', {name: '重试查询学校'}).click();
+    await chooseSchool(page, alpha, true);
+    await expect(page).toHaveURL(origin + '/school-management');
+  } finally { await context.close(); }
+});
+
+test('closed web management lists only schools the signed-in account can manage', async ({browser}) => {
+  const {context, page, trace} = await prepare(browser, {localStorage: teacherStorage, policy: {
+    declaration: {adminLegacyManagementEnabled: false}, manifestError: 404,
+  }});
+  try {
+    await page.goto(origin + '/school-management');
+    await chooseSchool(page, beta);
+    await expect(page.getByText('学校代码', {exact: false}).filter({hasText: beta.code})).toBeVisible();
+    expect(trace.business).toEqual([]);
+  } finally { await context.close(); }
+});
+
 test('a saved OAuth scope does not replace a newly opened default bookmark', async ({browser}) => {
   const policy = {declaration: {adminLegacyManagementEnabled: undefined}, missing: true};
   const {context, page, trace} = await prepare(browser, {policy, localStorage: teacherStorage});

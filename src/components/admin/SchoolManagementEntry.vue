@@ -22,9 +22,6 @@
         <div v-else-if="requestedSchool !== undefined">
           原学校编号不明确，请在管理端选择学校。
         </div>
-        <div v-if="selectedSchool">
-          学校代码 <strong>{{ selectedSchool.code }}</strong>
-        </div>
         <div v-if="requestedTerm">
           原学期编号：{{ requestedTerm }}
         </div>
@@ -45,6 +42,47 @@
           {{ object.label }}：{{ object.id || '编号不明确' }}
         </div>
       </details>
+      <div class="school-code-lookup">
+        <template v-if="schools.length">
+          <v-select
+            v-model="selectedSchoolId"
+            :items="schools"
+            item-title="title"
+            item-value="id"
+            label="选择学校"
+            open-text="选择学校"
+            close-text="关闭学校选项"
+            hide-details
+            variant="outlined"
+          />
+          <p
+            v-if="selectedSchool"
+            class="mt-2"
+          >
+            学校代码 <code class="font-weight-bold">{{ selectedSchool.code }}</code>
+          </p>
+        </template>
+        <p
+          v-else-if="checkingSchools"
+          role="status"
+        >
+          正在查询可选学校…
+        </p>
+        <div v-else-if="schoolLookupFailed">
+          <p role="status">
+            暂时无法查询学校代码。
+          </p>
+          <v-btn
+            variant="text"
+            @click="refreshDesktopAccess"
+          >
+            重试查询学校
+          </v-btn>
+        </div>
+        <p v-else>
+          {{ openingAccount ? '当前账号没有可管理的学校。' : '本站暂未公开可选学校。' }}
+        </p>
+      </div>
       <dl v-if="addressRows.length">
         <template
           v-for="row in addressRows"
@@ -104,7 +142,7 @@
         <v-btn
           v-if="openingAccount && pendingActorProblem"
           variant="text"
-          :loading="checkingActor"
+          :loading="checkingActor || checkingSchools"
           @click="refreshDesktopAccess"
         >
           重新核对本人学期操作
@@ -278,6 +316,8 @@ const notice = ref('');
 const downloadReview = ref('');
 const release = ref(null);
 const schools = ref([]);
+const checkingSchools = ref(false);
+const schoolLookupFailed = ref(false);
 const selectedSchoolId = ref('');
 const selectedSchool = computed(() => schools.value.find(school => school.id === selectedSchoolId.value));
 const accountKey = () => {
@@ -369,20 +409,29 @@ async function checkPendingActor(attempt) {
 }
 
 async function refreshDesktopAccess() {
-  if (!openingAccount) return;
   const attempt = lifetime;
-  const requested = requestedSchool.value;
+  if (checkingSchools.value || !isCurrent(attempt)) return;
+  const preferred = selectedSchoolId.value || requestedSchool.value;
+  checkingSchools.value = true;
+  schoolLookupFailed.value = false;
   try {
     const rows = await readSchools(attempt.signal);
     if (!isCurrent(attempt)) return;
     schools.value = [...rows.values()];
-    selectedSchoolId.value = requested === undefined
+    selectedSchoolId.value = preferred === undefined
       ? schools.value.length === 1 ? schools.value[0].id : ''
-      : rows.has(requested) ? requested : '';
-    if (rows.size) await checkPendingActor(attempt);
+      : rows.has(preferred) ? preferred : '';
   } catch {
-    if (isCurrent(attempt)) pendingActorProblem.value = true;
+    if (isCurrent(attempt)) {
+      schools.value = [];
+      selectedSchoolId.value = '';
+      schoolLookupFailed.value = true;
+    }
+    return;
+  } finally {
+    if (isCurrent(attempt)) checkingSchools.value = false;
   }
+  if (openingAccount && schools.value.length) await checkPendingActor(attempt);
 }
 
 async function readGuide() {
@@ -393,6 +442,8 @@ async function readGuide() {
   checking.value = true;
   problem.value = '';
   schools.value = [];
+  checkingSchools.value = false;
+  schoolLookupFailed.value = false;
   selectedSchoolId.value = '';
   release.value = null;
   sectionPolicy.value = null;
@@ -574,6 +625,7 @@ onBeforeUnmount(() => {
 .management-entry { display: grid; gap: 18px; padding: clamp(18px, 4vw, 36px); }
 .management-entry__context { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 .management-entry__context > div { min-width: 0; }
+.school-code-lookup { max-width: 420px; min-width: 0; }
 dl { min-width: 0; padding: 12px 16px; border-radius: 12px; background: rgba(var(--v-theme-on-surface), .055); }
 dt { font-weight: 600; }
 dd + dt { margin-top: 8px; }
