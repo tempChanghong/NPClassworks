@@ -7,6 +7,7 @@ const FEED_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
 export const SCREEN_FEED_CACHE_MAX_ENTRIES = 30;
 // Approximate UTF-16 storage cost, not the browser's total quota. Leave room for drafts/queues.
 export const SCREEN_FEED_CACHE_MAX_BYTES = 1024 * 1024;
+const OFFLINE_SERVER_OFFSET_TTL_MS = 6 * 60 * 60 * 1000;
 
 const storedBytes = (key, raw) => (key.length + raw.length) * 2;
 const expired = (cached, retention, now) => !Number.isFinite(cached?.savedAt)
@@ -180,7 +181,30 @@ export function screenFeedCacheKey(bindingId, boardDate) {
   return `${FEED_PREFIX}${bindingId || "unbound"}:${boardDate}`;
 }
 
-export function loadCachedScreenFeed(bindingId, boardDate, storage, expectedScope = null) {
+function offlineEntryNow(entry, explicitNowMs = null, wallNow = Date.now()) {
+  if (Number.isFinite(explicitNowMs)) return explicitNowMs;
+  if (Number.isFinite(entry?.serverOffsetMs) && Number.isFinite(entry?.savedAt)) {
+    const wallElapsed = wallNow - entry.savedAt;
+    if (wallElapsed >= -60_000 && wallElapsed <= OFFLINE_SERVER_OFFSET_TTL_MS) {
+      return wallNow + entry.serverOffsetMs;
+    }
+  }
+  return wallNow;
+}
+
+export function readCachedScreenTimeOffset(bindingId, boardDate, storage) {
+  const entry = readEntry(screenFeedCacheKey(bindingId, boardDate), FEED_RETENTION_MS, storage);
+  if (!entry || !Number.isFinite(entry.serverOffsetMs) || !Number.isFinite(entry.savedAt)) return null;
+  return {serverOffsetMs: entry.serverOffsetMs, savedAt: entry.savedAt};
+}
+
+export function loadCachedScreenFeed(
+  bindingId,
+  boardDate,
+  storage,
+  expectedScope = null,
+  {nowMs = null} = {},
+) {
   const key = screenFeedCacheKey(bindingId, boardDate);
   const entry = readEntry(key, FEED_RETENTION_MS, storage);
   const feed = entry?.value ?? null;
@@ -193,7 +217,7 @@ export function loadCachedScreenFeed(bindingId, boardDate, storage, expectedScop
     }
   }
   if (!Array.isArray(feed?.items)) return feed;
-  const now = Date.now();
+  const now = offlineEntryNow(entry, nowMs);
   // A fresh display cache can contain notices whose individual lifetime has ended.
   // Keep stored data intact and leave homework/queued uploads out of this policy.
   const items = feed.items.filter(item => item.type !== "NOTICE" || !item.expiresAt
@@ -213,7 +237,14 @@ export function saveCachedScreenFeed(bindingId, boardDate, feed, storage, scope 
     const now = Date.now();
     const key = screenFeedCacheKey(bindingId, boardDate);
     const normalizedScope = normalizeScreenFeedScope(scope);
-    const raw = JSON.stringify({savedAt: now, ...(normalizedScope ? {scope: normalizedScope} : {}), value: feed});
+    const serverMs = feed?.generatedAt ? Date.parse(feed.generatedAt) : NaN;
+    const serverOffsetMs = Number.isFinite(serverMs) ? serverMs - now : null;
+    const raw = JSON.stringify({
+      savedAt: now,
+      ...(Number.isFinite(serverOffsetMs) ? {serverOffsetMs} : {}),
+      ...(normalizedScope ? {scope: normalizedScope} : {}),
+      value: feed,
+    });
     const bytes = storedBytes(key, raw);
     const retained = retainedFeeds(target, now);
     if (bytes > SCREEN_FEED_CACHE_MAX_BYTES) {

@@ -166,3 +166,28 @@ test("scoped feed caches reject mismatched course groups, credentials, revisions
   assert.equal(loadCachedScreenFeed("screen-a", "2026-12-06", storage, scopeB).items[0].id, "fresh-date");
   assert.equal(loadCachedScreenFeed("screen-other", "2026-12-05", storage).items[0].id, "other-binding");
 });
+
+test("cached screen notices use bounded server offset instead of skewed local wall clock", t => {
+  const storage = fakeStorage();
+  // Server is 08:00, notice expires at 08:10, client local clock is 20 minutes fast (08:20).
+  let localNow = Date.parse("2026-12-06T08:20:00.000Z");
+  t.mock.method(Date, "now", () => localNow);
+
+  saveCachedScreenFeed("screen-a", "2026-12-06", {
+    generatedAt: "2026-12-06T08:00:00.000Z",
+    nextTransitionAt: "2026-12-06T08:10:00.000Z",
+    items: [
+      {id: "n-active", type: "NOTICE", revision: 1, expiresAt: "2026-12-06T08:10:00.000Z"},
+    ],
+  }, storage);
+
+  const loaded = loadCachedScreenFeed("screen-a", "2026-12-06", storage);
+  assert.equal(loaded.items.length, 1);
+  assert.equal(loaded.nextTransitionAt, "2026-12-06T08:10:00.000Z");
+
+  // If explicit server-anchored nowMs moves past 08:10 (even when local clock was rolled backward), expired notice is filtered.
+  const backwardExpired = loadCachedScreenFeed("screen-a", "2026-12-06", storage, null, {
+    nowMs: Date.parse("2026-12-06T08:11:00.000Z"),
+  });
+  assert.equal(backwardExpired.items.length, 0);
+});

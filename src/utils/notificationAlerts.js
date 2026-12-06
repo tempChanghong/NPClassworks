@@ -22,6 +22,12 @@ export function screenNotificationPopupEnabled(notice) {
     && (notice.priority !== "MINOR" || notice.contentJson?.popupEnabled === true);
 }
 
+function backgroundPopupAllowed(notice) {
+  return notice?.type
+    ? screenNotificationPopupEnabled(notice)
+    : (notice?.priority !== "MINOR" || notice?.contentJson?.popupEnabled === true);
+}
+
 export function screenNotificationSoundProfile(notice, {
   singleSound = defaultSingleSound,
   urgentSound = defaultUrgentSound,
@@ -153,14 +159,24 @@ function pageIsBackgrounded(documentRef) {
   return Boolean(documentRef?.hidden || (documentRef?.hasFocus && !documentRef.hasFocus()));
 }
 
-export function showSystemNotification(notice, NotificationApi = globalThis.Notification, windowRef = globalThis.window) {
+export function systemNotificationTag(notice, scopeId = "") {
+  const prefix = scopeId ? `classworks-notice-${scopeId}` : "classworks-notice";
+  return `${prefix}:${notice?.id || "unknown"}`;
+}
+
+export function showSystemNotification(
+  notice,
+  NotificationApi = globalThis.Notification,
+  windowRef = globalThis.window,
+  {scopeId = ""} = {},
+) {
   if (!NotificationApi || NotificationApi.permission !== "granted") return null;
   const label = publicationPriorityMeta(notice.priority).label;
   const notification = new NotificationApi(notice.title || `NPClassworks ${label}通知`, {
     body: notice.content || `收到一条新的${label}通知`,
     icon: "/pwa/image/pwa-192x192.png",
     badge: "/pwa/image/badge-64x64.png",
-    tag: `classworks-notice-${notificationAlertKey(notice)}`,
+    tag: systemNotificationTag(notice, scopeId),
     renotify: true,
     requireInteraction: true,
   });
@@ -191,17 +207,66 @@ export function createNotificationAlertController({
   now = () => Date.now(),
 } = {}) {
   let lastCleanupAt = null;
+  let epoch = 0;
+  let authoritativeSnapshot = null;
+  const activeSystemNotifications = new Map();
+  const inFlightKeysByNoticeId = new Map();
+  const cancelledKeys = new Set();
+
+  function closeTracked(noticeId) {
+    const inFlightKey = inFlightKeysByNoticeId.get(noticeId);
+    if (inFlightKey) cancelledKeys.add(inFlightKey);
+    const entry = activeSystemNotifications.get(noticeId);
+    if (!entry) return false;
+    activeSystemNotifications.delete(noticeId);
+    try { entry.notification?.close?.(); } catch { /* Ignore closed notification handles. */ }
+    return true;
+  }
+
+  function reconcile(notices = [], {authoritative = false} = {}) {
+    if (!authoritative) return 0;
+    const activeById = new Map();
+    for (const item of Array.isArray(notices) ? notices : []) {
+      if (item?.id) activeById.set(item.id, item);
+    }
+    authoritativeSnapshot = activeById;
+    let closed = 0;
+    for (const [noticeId, entry] of [...activeSystemNotifications.entries()]) {
+      const current = activeById.get(noticeId);
+      if (!current || (current.revision || 0) !== entry.revision || !backgroundPopupAllowed(current)) {
+        if (closeTracked(noticeId)) closed += 1;
+      }
+    }
+    return closed;
+  }
+
+  function dispose() {
+    epoch += 1;
+    authoritativeSnapshot = null;
+    inFlightKeysByNoticeId.clear();
+    cancelledKeys.clear();
+    for (const noticeId of [...activeSystemNotifications.keys()]) {
+      closeTracked(noticeId);
+    }
+  }
+
   async function alert(notices, {
+    authoritative = false,
     soundEnabled = true,
     soundFile = defaultUrgentSound,
     soundProfile = null,
     systemNotificationEnabled = true,
   } = {}) {
+    const callEpoch = epoch;
+    if (authoritative) {
+      reconcile(notices, {authoritative: true});
+    }
     if (!storage || !Array.isArray(notices) || !notices.length) return false;
     const currentTime = now();
     if (lastCleanupAt === null || currentTime - lastCleanupAt >= CLAIM_CLEANUP_INTERVAL_MS) {
       lastCleanupAt = currentTime;
       await pruneExpiredNotificationClaims(scopeId, storage, navigatorRef, currentTime);
+      if (callEpoch !== epoch) return false;
     }
     const unseen = findUnseenNotifications(notices, scopeId, storage);
     if (!unseen.length) return false;
@@ -210,21 +275,50 @@ export function createNotificationAlertController({
     // the newest/current notice instead of producing a burst of overlapping audio.
     const notice = selectNotificationForAlert(unseen);
     const key = notificationAlertKey(notice);
-    return withBrowserAlertLock(scopeId, key, () => {
-      if (!claimNotificationAlert(scopeId, key, storage)) return false;
-      if (soundEnabled) {
-        const profile = typeof soundProfile === "function"
-          ? soundProfile(notice)
-          : {filename: soundFile};
-        play(profile?.filename || soundFile, {gainValue: profile?.gainValue});
+    inFlightKeysByNoticeId.set(notice.id, key);
+    cancelledKeys.delete(key);
+    try {
+      return await withBrowserAlertLock(scopeId, key, () => {
+        if (callEpoch !== epoch || cancelledKeys.has(key)) return false;
+        if (authoritativeSnapshot) {
+          const current = authoritativeSnapshot.get(notice.id);
+          if (!current || (current.revision || 0) !== (notice.revision || 0)) return false;
+        }
+        if (!claimNotificationAlert(scopeId, key, storage)) return false;
+        if (soundEnabled) {
+          const profile = typeof soundProfile === "function"
+            ? soundProfile(notice)
+            : {filename: soundFile};
+          play(profile?.filename || soundFile, {gainValue: profile?.gainValue});
+        }
+        if (systemNotificationEnabled && pageIsBackgrounded(documentRef)
+          && backgroundPopupAllowed(notice)) {
+          closeTracked(notice.id);
+          const notification = showSystemNotification(notice, NotificationApi, windowRef, {scopeId});
+          if (notification) {
+            const prevOnClose = notification.onclose;
+            notification.onclose = (...args) => {
+              if (activeSystemNotifications.get(notice.id)?.notification === notification) {
+                activeSystemNotifications.delete(notice.id);
+              }
+              prevOnClose?.(...args);
+            };
+            activeSystemNotifications.set(notice.id, {
+              notification,
+              revision: notice.revision || 0,
+              key,
+            });
+          }
+        }
+        return true;
+      }, navigatorRef);
+    } finally {
+      if (inFlightKeysByNoticeId.get(notice.id) === key) {
+        inFlightKeysByNoticeId.delete(notice.id);
       }
-      if (systemNotificationEnabled && pageIsBackgrounded(documentRef)
-        && (notice.priority !== "MINOR" || notice.contentJson?.popupEnabled === true)) {
-        showSystemNotification(notice, NotificationApi, windowRef);
-      }
-      return true;
-    }, navigatorRef);
+      cancelledKeys.delete(key);
+    }
   }
 
-  return {alert};
+  return {alert, reconcile, closeNotice: closeTracked, dispose};
 }

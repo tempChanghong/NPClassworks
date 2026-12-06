@@ -2,11 +2,13 @@ import {classworksV2Api, clearClassroomScreenToken, describeApiError, getClassro
 import {joinWorkspaces, leaveWorkspaces, on as socketOn, onConnect} from "@/utils/socketClient";
 import {publicationTransitionDelay, sanitizeCourseGroupIds} from "@/utils/classworksSelection";
 import {sanitizeBoardDate, todayBoardDate} from "@/utils/boardDate";
+import {createServerClock} from "@/utils/serverClock";
 import {
   clearCachedScreenFeeds,
   clearCachedScreenSession,
   loadCachedScreenFeed,
   normalizeScreenFeedScope,
+  readCachedScreenTimeOffset,
   saveCachedScreenFeed,
 } from "@/utils/screenOfflineCache";
 import {SELECTION_KEY, saveSelection} from "./studentSelection";
@@ -18,9 +20,25 @@ let transitionTimer = null;
 let fallbackTimer = null;
 let courseOptionsRequest = 0;
 let feedRequest = 0;
+const feedServerClock = createServerClock();
+let lastTransitionKey = "";
+let sameTransitionRepeats = 0;
+
+function resetTransitionTracking() {
+  lastTransitionKey = "";
+  sameTransitionRepeats = 0;
+}
 
 // Mixed into the existing store: actions share its reactive state and Pinia binding.
 export const boardActions = {
+  clearFeedSnapshot() {
+    this.feed = [];
+    this.feedPreparations = [];
+    this.feedGeneratedAt = null;
+    this.feedBoardDate = null;
+    this.feedLoadError = "";
+    this.feedUsingCache = false;
+  },
   async bootstrapStudent({promptForSelection = true} = {}) {
     this.studentLoading = true;
     this.studentError = "";
@@ -218,18 +236,18 @@ export const boardActions = {
     const requestId = ++feedRequest;
     if (this.selectedWorkspaceIds.length === 0) {
       if (this.feedAudience === "student") {
-        this.feed = []; this.feedPreparations = [];
-        this.feedGeneratedAt = null;
-        this.feedLoadError = "";
-        this.feedUsingCache = false;
+        this.clearFeedSnapshot();
       }
       return;
+    }
+    const boardDate = this.boardDate;
+    if (this.feedBoardDate !== boardDate) {
+      this.clearFeedSnapshot();
     }
     this.feedLoading = true;
     this.feedLoadError = "";
     this.feedUsingCache = false;
     this.studentError = "";
-    const boardDate = this.boardDate;
     let selectionSnapshot = JSON.stringify(this.selection);
     const current = () => requestId === feedRequest && this.feedAudience === "student" && isCurrent()
       && this.boardDate === boardDate && JSON.stringify(this.selection) === selectionSnapshot;
@@ -266,11 +284,14 @@ export const boardActions = {
       if (!current()) return;
       this.feed = result.items || []; this.feedPreparations = result.preparations || [];
       this.feedGeneratedAt = result.generatedAt;
-      this.scheduleFeedTransition(result.nextTransitionAt);
+      this.feedBoardDate = boardDate;
+      feedServerClock.record(result.generatedAt);
+      this.scheduleFeedTransition(result.nextTransitionAt, {generatedAt: result.generatedAt, online: true});
     } catch (error) {
       if (current()) {
         this.feed = []; this.feedPreparations = [];
         this.feedGeneratedAt = null;
+        this.feedBoardDate = null;
         this.feedLoadError = describeApiError(error, "加载作业失败");
       }
     } finally {
@@ -290,6 +311,9 @@ export const boardActions = {
     const current = () => requestId === feedRequest && this.feedAudience === "screen" && isCurrent()
       && this.screenSession?.binding?.id === bindingId && this.boardDate === boardDate
       && getClassroomScreenToken() === token && workspaceScope() === workspaceIds;
+    if (this.feedBoardDate !== boardDate) {
+      this.clearFeedSnapshot();
+    }
     this.feedLoading = true;
     this.feedLoadError = "";
     this.feedUsingCache = false;
@@ -298,24 +322,33 @@ export const boardActions = {
       if (!current()) return;
       this.feed = result.items || []; this.feedPreparations = result.preparations || [];
       this.feedGeneratedAt = result.generatedAt;
+      this.feedBoardDate = boardDate;
+      feedServerClock.record(result.generatedAt);
       saveCachedScreenFeed(bindingId, boardDate, result, undefined, feedScope);
-      this.scheduleFeedTransition(result.nextTransitionAt);
+      this.scheduleFeedTransition(result.nextTransitionAt, {generatedAt: result.generatedAt, online: true});
       return true;
     } catch (error) {
       if (!current()) return;
+      const offlineOffset = readCachedScreenTimeOffset(bindingId, boardDate);
+      if (offlineOffset) {
+        feedServerClock.restoreOfflineOffset(offlineOffset.serverOffsetMs, offlineOffset.savedAt);
+      }
+      const offlineNow = feedServerClock.nowMs({online: false});
       const cached = isTransientScreenRequestError(error)
-        ? loadCachedScreenFeed(bindingId, boardDate, undefined, feedScope)
+        ? loadCachedScreenFeed(bindingId, boardDate, undefined, feedScope, {nowMs: offlineNow})
         : null;
       if (cached) {
         this.feed = cached.items || []; this.feedPreparations = cached.preparations || [];
         this.feedGeneratedAt = cached.generatedAt;
+        this.feedBoardDate = boardDate;
         this.feedUsingCache = true;
         this.feedLoadError = "当前无法连接服务器，正在显示这台大屏上次同步的内容";
-        this.scheduleFeedTransition(cached.nextTransitionAt);
+        this.scheduleFeedTransition(cached.nextTransitionAt, {online: false});
         return;
       }
       this.feed = []; this.feedPreparations = [];
       this.feedGeneratedAt = null;
+      this.feedBoardDate = null;
       this.feedLoadError = describeApiError(error, "加载大屏作业失败");
       if ([401, 409].includes(error.response?.status)) {
         const oldWorkspaceIds = this.activeWorkspaceIds;
@@ -325,9 +358,9 @@ export const boardActions = {
         clearCachedScreenFeeds(bindingId);
         this.screenSession = null;
         this.feedAudience = "student";
-        this.feed = []; this.feedPreparations = [];
-        this.feedLoadError = "";
-        this.feedUsingCache = false;
+        this.clearFeedSnapshot();
+        resetTransitionTracking();
+        feedServerClock.reset();
         joinWorkspaces(this.realtimeWorkspaceIds);
       }
     } finally {
@@ -344,6 +377,8 @@ export const boardActions = {
   async setBoardDate(value) {
     const nextDate = sanitizeBoardDate(value, this.boardDate);
     if (nextDate === this.boardDate) return;
+    resetTransitionTracking();
+    this.clearFeedSnapshot();
     this.boardDate = nextDate;
     await this.loadActiveFeed();
   },
@@ -353,6 +388,10 @@ export const boardActions = {
     this.screenError = "";
     try {
       const result = await classworksV2Api.copyClassroomScreenBoard(this.boardDate, targetBoardDate);
+      if (targetBoardDate !== this.boardDate) {
+        resetTransitionTracking();
+        this.clearFeedSnapshot();
+      }
       this.boardDate = targetBoardDate;
       await this.loadScreenFeed();
       return result;
@@ -368,18 +407,37 @@ export const boardActions = {
     const oldWorkspaceIds = this.activeWorkspaceIds;
     leaveWorkspaces(oldWorkspaceIds);
     this.feedAudience = nextAudience;
-    this.feed = []; this.feedPreparations = [];
-    this.feedLoadError = "";
-    this.feedUsingCache = false;
+    resetTransitionTracking();
+    this.clearFeedSnapshot();
     joinWorkspaces(this.realtimeWorkspaceIds);
     return this.loadActiveFeed();
   },
 
-  scheduleFeedTransition(nextTransitionAt) {
+  scheduleFeedTransition(nextTransitionAt, {generatedAt = null, online = true} = {}) {
     clearTimeout(transitionTimer);
     transitionTimer = null;
-    const delay = publicationTransitionDelay(nextTransitionAt);
-    if (delay === null) return;
+    if (!nextTransitionAt) {
+      resetTransitionTracking();
+      return;
+    }
+    const transitionKey = `${this.feedAudience}:${this.boardDate}:${nextTransitionAt}`;
+    if (transitionKey === lastTransitionKey) {
+      sameTransitionRepeats += 1;
+    } else {
+      lastTransitionKey = transitionKey;
+      sameTransitionRepeats = 0;
+    }
+    const serverMs = online && generatedAt ? feedServerClock.record(generatedAt) : null;
+    const referenceNow = online
+      ? (serverMs ?? feedServerClock.nowMs({online: true}) ?? Date.now())
+      : (feedServerClock.nowMs({online: false}) ?? Date.now());
+    const delay = publicationTransitionDelay(nextTransitionAt, referenceNow, {
+      repeatCount: sameTransitionRepeats,
+    });
+    if (delay === null) {
+      resetTransitionTracking();
+      return;
+    }
     transitionTimer = setTimeout(() => this.loadActiveFeed(), delay);
   },
 
@@ -470,5 +528,6 @@ export const boardActions = {
     transitionTimer = null;
     clearInterval(fallbackTimer);
     fallbackTimer = null;
+    resetTransitionTracking();
   },
 };

@@ -756,8 +756,11 @@ export const classworksV2Api = {
   async teacherTargetPreferences() {
     return unwrap(await client.get("/accounts/preferences/teacher-targets"));
   },
-  async saveTeacherTargetPreferences(preferences) {
-    return unwrap(await client.put("/accounts/preferences/teacher-targets", {preferences}));
+  async saveTeacherTargetPreferences(preferences, {expectedRevision} = {}) {
+    const payload = Number.isSafeInteger(expectedRevision)
+      ? {preferences, expectedRevision}
+      : {preferences};
+    return unwrap(await client.put("/accounts/preferences/teacher-targets", payload));
   },
   async myWorkspaces() {
     return readList(await client.get("/api/v2/me/workspaces"), "任课空间列表",

@@ -49,6 +49,7 @@ defineProps({compact: Boolean, attentionOnly: Boolean, hideWhenAttention: Boolea
 const expanded = ref(false);
 const store = useClassworksV2Store();
 const rows = computed(() => {
+  if (!store.isFeedForCurrentDate) return [];
   const allowed = new Set(store.activeWorkspaceIds);
   const workspaces = store.feedAudience === "screen" ? store.screenWorkspaces : [
     ...store.administrativeClasses.map(item => ({...item, subjectRules: item.id === store.courseOptions?.administrativeClass?.id
