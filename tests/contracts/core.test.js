@@ -167,6 +167,7 @@ test("the actual course-options producer supplies every selected streamed subjec
   store.courseOptions = catalog;
   store.studentSubjects = [subjects[0], {id: "chinese", name: "语文"}];
   store.boardDate = "2026-09-10";
+  store.feedBoardDate = "2026-09-10";
   const {default: component} = await vite.ssrLoadModule("/src/components/v2/HomeworkSubjectStatus.vue");
   let state;
   const renderer = createRenderer({createComment: () => ({}), insert() {}, remove() {}, parentNode: () => null, nextSibling: () => null});
