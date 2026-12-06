@@ -126,3 +126,49 @@ test("an old response cannot stop a newer refresh; unchanged scope still updates
     assert.deepEqual(cached.value.items, [{id: "work-1"}]);
   } finally { gates.forEach(gate => gate.resolve()); await Promise.all([old, current]); }
 });
+
+test("after a session accepts a new course group on the same binding, a 503 feed failure never restores old-group cache", async () => {
+  const store = h.newStore({screen: true});
+  const oldSession = {
+    binding: {id: "screen-a", credentialVersion: 1, npepBindingRevision: 1, administrativeClassId: "class-a"},
+    workspaces: [{id: "class-a"}, {id: "group-old"}],
+    subjects: [{id: "math", name: "数学"}],
+  };
+  const newSession = {
+    binding: {id: "screen-a", credentialVersion: 1, npepBindingRevision: 2, administrativeClassId: "class-a"},
+    workspaces: [{id: "class-a"}, {id: "group-new"}],
+    subjects: [{id: "math", name: "数学"}],
+  };
+  let activeSession = oldSession;
+  let feedStatus = 200;
+  let feedItems = [{id: "old-group-notice", type: "NOTICE", content: "旧走班通知"}];
+  h.routes.set("GET /api/v2/classroom-screens/session", (_req, reply) => reply(activeSession));
+  h.routes.set(endpoint, (_req, reply) => {
+    if (feedStatus >= 400) return reply({message: "temporarily unavailable"}, feedStatus);
+    return reply({items: feedItems, generatedAt: "2026-12-06T08:00:00Z"});
+  });
+
+  await store.bootstrapClassroomScreen();
+  await store.loadScreenFeed();
+  assert.deepEqual(store.feed.map(item => item.id), ["old-group-notice"]);
+
+  // School updates course group assignment; session refreshes to group-new, then first feed load fails with 503.
+  activeSession = newSession;
+  feedStatus = 503;
+  await store.bootstrapClassroomScreen();
+  await store.loadScreenFeed();
+  assert.deepEqual(store.feed, []);
+  assert.equal(store.feedUsingCache, false);
+  assert.equal(store.feedGeneratedAt, null);
+
+  // Network recovers: only new-group content appears and subsequent transient 503 can use the new-group cache.
+  feedStatus = 200;
+  feedItems = [{id: "new-group-work", type: "ASSIGNMENT", content: "新走班作业"}];
+  await store.loadScreenFeed();
+  assert.deepEqual(store.feed.map(item => item.id), ["new-group-work"]);
+
+  feedStatus = 503;
+  await store.loadScreenFeed();
+  assert.equal(store.feedUsingCache, true);
+  assert.deepEqual(store.feed.map(item => item.id), ["new-group-work"]);
+});

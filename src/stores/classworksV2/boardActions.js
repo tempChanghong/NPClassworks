@@ -2,7 +2,13 @@ import {classworksV2Api, clearClassroomScreenToken, describeApiError, getClassro
 import {joinWorkspaces, leaveWorkspaces, on as socketOn, onConnect} from "@/utils/socketClient";
 import {publicationTransitionDelay, sanitizeCourseGroupIds} from "@/utils/classworksSelection";
 import {sanitizeBoardDate, todayBoardDate} from "@/utils/boardDate";
-import {clearCachedScreenSession, loadCachedScreenFeed, saveCachedScreenFeed} from "@/utils/screenOfflineCache";
+import {
+  clearCachedScreenFeeds,
+  clearCachedScreenSession,
+  loadCachedScreenFeed,
+  normalizeScreenFeedScope,
+  saveCachedScreenFeed,
+} from "@/utils/screenOfflineCache";
 import {SELECTION_KEY, saveSelection} from "./studentSelection";
 import {isTransientScreenRequestError} from "./screenRequestError";
 
@@ -278,6 +284,7 @@ export const boardActions = {
     const bindingId = this.screenSession.binding.id;
     const boardDate = this.boardDate;
     const token = getClassroomScreenToken();
+    const feedScope = normalizeScreenFeedScope(this.screenSession);
     const workspaceScope = () => JSON.stringify([...this.activeWorkspaceIds].sort());
     const workspaceIds = workspaceScope();
     const current = () => requestId === feedRequest && this.feedAudience === "screen" && isCurrent()
@@ -291,13 +298,13 @@ export const boardActions = {
       if (!current()) return;
       this.feed = result.items || []; this.feedPreparations = result.preparations || [];
       this.feedGeneratedAt = result.generatedAt;
-      saveCachedScreenFeed(bindingId, boardDate, result);
+      saveCachedScreenFeed(bindingId, boardDate, result, undefined, feedScope);
       this.scheduleFeedTransition(result.nextTransitionAt);
       return true;
     } catch (error) {
       if (!current()) return;
       const cached = isTransientScreenRequestError(error)
-        ? loadCachedScreenFeed(bindingId, boardDate)
+        ? loadCachedScreenFeed(bindingId, boardDate, undefined, feedScope)
         : null;
       if (cached) {
         this.feed = cached.items || []; this.feedPreparations = cached.preparations || [];
@@ -315,6 +322,7 @@ export const boardActions = {
         leaveWorkspaces(oldWorkspaceIds);
         clearClassroomScreenToken();
         clearCachedScreenSession();
+        clearCachedScreenFeeds(bindingId);
         this.screenSession = null;
         this.feedAudience = "student";
         this.feed = []; this.feedPreparations = [];

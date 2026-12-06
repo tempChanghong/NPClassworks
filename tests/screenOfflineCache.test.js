@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  clearCachedScreenFeeds,
   loadCachedScreenFeed,
   loadCachedScreenSession,
+  normalizeScreenFeedScope,
   saveCachedScreenFeed,
   saveCachedScreenSession,
   screenFeedCacheKey,
+  screenFeedScopeMatches,
   SCREEN_FEED_CACHE_MAX_ENTRIES,
   SCREEN_FEED_CACHE_MAX_BYTES,
 } from "../src/utils/screenOfflineCache.js";
@@ -123,4 +126,43 @@ test("storage access and removal failures do not interrupt online use or offline
   assert.equal(saveCachedScreenFeed("screen", "date", feed, storage), feed);
   assert.equal(loadCachedScreenSession(storage), null);
   assert.equal(loadCachedScreenFeed("screen", "date", storage), null);
+});
+
+test("scoped feed caches reject mismatched course groups, credentials, revisions, or unscoped legacy entries", () => {
+  const storage = fakeStorage();
+  const scopeA = {
+    binding: {id: "screen-a", credentialVersion: 1, npepBindingRevision: 2, administrativeClassId: "class-a"},
+    workspaces: [{id: "group-old"}, {id: "class-a"}],
+  };
+  const scopeASameOrderDifferent = {
+    binding: {id: "screen-a", credentialVersion: 1, npepBindingRevision: 2, administrativeClassId: "class-a"},
+    workspaces: [{id: "class-a"}, {id: "group-old"}],
+  };
+  assert.equal(screenFeedScopeMatches(normalizeScreenFeedScope(scopeA), normalizeScreenFeedScope(scopeASameOrderDifferent)), true);
+
+  saveCachedScreenFeed("screen-a", "2026-12-06", {items: [{id: "old-group-work"}]}, storage, scopeA);
+  assert.equal(loadCachedScreenFeed("screen-a", "2026-12-06", storage, scopeASameOrderDifferent).items[0].id, "old-group-work");
+
+  const scopeB = {
+    binding: {id: "screen-a", credentialVersion: 1, npepBindingRevision: 2, administrativeClassId: "class-a"},
+    workspaces: [{id: "class-a"}, {id: "group-new"}],
+  };
+  assert.equal(loadCachedScreenFeed("screen-a", "2026-12-06", storage, scopeB), null);
+  assert.equal(storage.getItem(screenFeedCacheKey("screen-a", "2026-12-06")), null);
+
+  // Legacy unscoped entry is rejected when an expected scope is enforced.
+  saveCachedScreenFeed("screen-a", "2026-12-06", {items: [{id: "legacy"}]}, storage);
+  assert.equal(loadCachedScreenFeed("screen-a", "2026-12-06", storage, scopeB), null);
+
+  // clearCachedScreenFeeds removes mismatched dates for a binding while preserving matching-scope entries.
+  saveCachedScreenFeed("screen-a", "2026-12-05", {items: [{id: "stale-date"}]}, storage, scopeA);
+  saveCachedScreenFeed("screen-a", "2026-12-06", {items: [{id: "fresh-date"}]}, storage, scopeB);
+  saveCachedScreenFeed("screen-other", "2026-12-05", {items: [{id: "other-binding"}]}, storage, {
+    binding: {id: "screen-other"},
+    workspaces: [{id: "class-b"}],
+  });
+  clearCachedScreenFeeds("screen-a", storage, scopeB);
+  assert.equal(loadCachedScreenFeed("screen-a", "2026-12-05", storage, scopeB), null);
+  assert.equal(loadCachedScreenFeed("screen-a", "2026-12-06", storage, scopeB).items[0].id, "fresh-date");
+  assert.equal(loadCachedScreenFeed("screen-other", "2026-12-05", storage).items[0].id, "other-binding");
 });

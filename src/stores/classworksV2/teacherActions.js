@@ -19,6 +19,12 @@ import {
   saveTeacherTargetPreferences,
   toggleFavoriteTeacherTargets,
 } from "@/utils/teacherTargetPreferences";
+import {
+  clearPendingTeacherCreateRequest,
+  isAmbiguousPublishError,
+  markTeacherCreateRequestAttempted,
+  prepareTeacherCreateRequest,
+} from "@/utils/teacherPublicationRequest";
 
 const teacherTargetSyncTasks = new WeakMap();
 
@@ -191,12 +197,41 @@ export const teacherActions = {
 
   async publish(input) {
     this.teacherError = "";
+    const accountId = this.account?.id || "";
+    const prepared = accountId && !input?.clientRequestId
+      ? prepareTeacherCreateRequest(accountId, input)
+      : null;
+    const clientRequestId = input?.clientRequestId || prepared?.clientRequestId || "";
+    const payload = clientRequestId ? {...input, clientRequestId} : input;
     try {
-      const publication = await classworksV2Api.createPublication(input);
+      if (prepared?.isRetry) {
+        try {
+          const receipt = await classworksV2Api.publicationReceipt(clientRequestId);
+          if (receipt?.publication) {
+            clearPendingTeacherCreateRequest(accountId, clientRequestId);
+            await this.refreshTeacherPublications();
+            if (input.status === "PUBLISHED") await this.loadActiveFeed();
+            return receipt.publication;
+          }
+        } catch (receiptError) {
+          if (receiptError?.response?.status !== 404) {
+            throw receiptError;
+          }
+        }
+      }
+      if (prepared) markTeacherCreateRequestAttempted(accountId, clientRequestId);
+      const publication = await classworksV2Api.createPublication(payload);
+      if (prepared) clearPendingTeacherCreateRequest(accountId, clientRequestId);
       await this.refreshTeacherPublications();
       if (input.status === "PUBLISHED") await this.loadActiveFeed();
       return publication;
     } catch (error) {
+      if (prepared) {
+        const code = error?.response?.data?.code;
+        if (code !== "DUPLICATE_ASSIGNMENT_SUSPECTED" && !isAmbiguousPublishError(error)) {
+          clearPendingTeacherCreateRequest(accountId, clientRequestId);
+        }
+      }
       this.teacherError = describeApiError(error, "发布失败");
       throw error;
     }

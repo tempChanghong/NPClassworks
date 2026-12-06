@@ -340,3 +340,81 @@ test("teacher publication reaches an independent screen store through invalidati
     await eventually(() => assert.equal(screen.feed.length, 0));
   } finally { screen.stopRealtime(); }
 });
+
+test("teacher notice retry recovers the original receipt after a dropped response without duplicate creation", async () => {
+  const teacher = h.newStore();
+  h.api.saveAccountTokens({accessToken: "teacher-a"});
+  await teacher.bootstrapTeacher();
+
+  const noticeInput = {
+    type: "NOTICE",
+    status: "PUBLISHED",
+    title: "调课通知",
+    content: "下午改为自习",
+    targetWorkspaceIds: ["class-a"],
+  };
+  let postCount = 0;
+  let firstRequestId = "";
+  h.routes.set("POST /api/v2/publications", (req, reply) => {
+    postCount++;
+    assert.ok(req.body.clientRequestId);
+    if (!firstRequestId) firstRequestId = req.body.clientRequestId;
+    const created = {
+      ...req.body,
+      id: `pub-${postCount}`,
+      revision: 1,
+      targets: (req.body.targetWorkspaceIds || []).map(workspaceId => ({workspaceId})),
+    };
+    h.publications.push(created);
+    h.routes.set(`GET /api/v2/publications/receipts/${req.body.clientRequestId}`, (_getReq, getReply) => {
+      getReply({clientRequestId: req.body.clientRequestId, publicationId: created.id, publication: created});
+    });
+    // Simulate a committed DB write whose HTTP response was dropped before reaching the browser.
+    if (postCount === 1) return reply({message: "upstream response lost"}, 502);
+    return reply(created, 201);
+  });
+
+  await assert.rejects(teacher.publish(noticeInput));
+  assert.equal(postCount, 1);
+
+  const recovered = await teacher.publish(noticeInput);
+  assert.equal(recovered.id, "pub-1");
+  assert.equal(postCount, 1);
+  assert.equal(h.publications.length, 1);
+
+  // When the first POST failed before committing (receipt returns 404), retry reuses the same clientRequestId.
+  const uncommittedInput = {...noticeInput, content: "未落库的重试通知"};
+  let uncommittedCount = 0;
+  const seenIds = [];
+  h.routes.set("POST /api/v2/publications", (req, reply) => {
+    uncommittedCount++;
+    seenIds.push(req.body.clientRequestId);
+    if (uncommittedCount === 1) {
+      h.routes.set(`GET /api/v2/publications/receipts/${req.body.clientRequestId}`, (_getReq, getReply) => {
+        getReply({code: "PUBLICATION_RECEIPT_NOT_FOUND", message: "未查到该原提交回执"}, 404);
+      });
+      return reply({message: "gateway timeout"}, 504);
+    }
+    const created = {...req.body, id: "pub-uncommitted-ok", revision: 1, targets: [{workspaceId: "class-a"}]};
+    h.publications.push(created);
+    return reply(created, 201);
+  });
+
+  await assert.rejects(teacher.publish(uncommittedInput));
+  const retried = await teacher.publish(uncommittedInput);
+  assert.equal(retried.id, "pub-uncommitted-ok");
+  assert.equal(seenIds.length, 2);
+  assert.equal(seenIds[0], seenIds[1]);
+
+  // A second teacher account starts with an independent clientRequestId.
+  await teacher.signOutTeacher();
+  h.api.saveAccountTokens({accessToken: "teacher-b"});
+  await teacher.bootstrapTeacher();
+  const seenB = [];
+  h.routes.set("POST /api/v2/publications", (req, reply) => {
+    seenB.push(req.body.clientRequestId);
+    reply({...req.body, id: "pub-b", revision: 1, targets: [{workspaceId: "class-a"}]}, 201);
+  });
+  await teacher.publish(noticeInput);
+  assert.notEqual(seenB[0], firstRequestId);
+});
