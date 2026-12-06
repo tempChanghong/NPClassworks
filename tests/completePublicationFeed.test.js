@@ -56,3 +56,23 @@ test("scope changes stop draining and expiry during pagination is removed before
   ], nextAfterId: null}));
   assert.deepEqual(result.items.map(item => item.id), [rows[1].id]);
 });
+
+test("fast client wall clock does not drop a notice valid under server generatedAt", async t => {
+  const server0800 = "2026-12-06T08:00:00.000Z";
+  const expires0810 = "2026-12-06T08:10:00.000Z";
+  const client0820 = Date.parse("2026-12-06T08:20:00.000Z");
+  t.mock.method(Date, "now", () => client0820);
+
+  let mono = 500;
+  const result = await completePublicationFeed(async () => ({
+    generatedAt: server0800,
+    nextTransitionAt: expires0810,
+    nextAfterId: null,
+    items: [
+      {id: "active-under-server", type: "NOTICE", revision: 1, expiresAt: expires0810, publishAt: server0800},
+      {id: "already-expired", type: "NOTICE", revision: 1, expiresAt: "2026-12-06T07:59:59.000Z", publishAt: server0800},
+    ],
+  }), {monotonicNow: () => mono});
+
+  assert.deepEqual(result.items.map(item => item.id), ["active-under-server"]);
+});

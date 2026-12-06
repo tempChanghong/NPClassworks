@@ -21,6 +21,8 @@ export function startTestBackend(port = apiPort, {site = origin, createHttpServe
   let commands = [];
   let commandAcknowledgements = [];
   let serveSchoolsHtml = false;
+  let fakeNow = null;
+  const nowIso = () => new Date(fakeNow ?? Date.now()).toISOString();
   const server = createHttpServer(async (req, res) => {
     res.setHeader("Access-Control-Allow-Origin", site);
     res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization,X-Classworks-Screen-Token,If-Match");
@@ -42,8 +44,12 @@ export function startTestBackend(port = apiPort, {site = origin, createHttpServe
       uploadsAvailable = true; uploadRequests = [];
       screenFeedRequests = 0;
       historyRows = []; historyRequests = [];
-      commands = []; commandAcknowledgements = []; serveSchoolsHtml = false;
+      commands = []; commandAcknowledgements = []; serveSchoolsHtml = false; fakeNow = null;
       return reply({});
+    }
+    if (path === "/__test/clock" && req.method === "POST") {
+      fakeNow = body.time ? Date.parse(body.time) : null;
+      return reply({now: nowIso()});
     }
     if (path === "/__test/state") return reply({items, versionChecks, roomJoins, socketEvents, uploadRequests, historyRequests,
       screenFeedRequests, commandAcknowledgements, connections: io.of("/").sockets.size,
@@ -157,7 +163,7 @@ export function startTestBackend(port = apiPort, {site = origin, createHttpServe
         const skip = Number(query.get("skip") || 0), limit = Number(query.get("limit") || 100);
         return reply({items: selected.slice(skip, skip + limit), total: selected.length, weekStart, weekView});
       }
-      return reply({items, generatedAt: new Date().toISOString()});
+      return reply({items, generatedAt: nowIso()});
     }
     if (["/api/v2/publications", "/api/v2/classroom-screens/publications"].includes(path)) {
       if (req.method === "GET") return reply({items});
@@ -165,7 +171,7 @@ export function startTestBackend(port = apiPort, {site = origin, createHttpServe
       if (!uploadsAvailable) return reply({message: "Upload service temporarily unavailable"}, 503);
       const existing = body.clientRequestId && items.find((item) => item.clientRequestId === body.clientRequestId);
       if (existing) return reply(existing);
-      const now = new Date().toISOString();
+      const now = nowIso();
       const publication = {...body, id: `pub-${items.length + 1}`, type: body.type || "ASSIGNMENT", status: "PUBLISHED", revision: 1,
         isCertified: path === "/api/v2/publications", author: account, subject, priority: body.priority || "NORMAL",
         publishAt: body.publishAt || now, updatedAt: now, createdAt: now,

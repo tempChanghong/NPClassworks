@@ -225,6 +225,7 @@ test("unacknowledged notification popup survives offline PWA reload and confirma
 
 test("offline notice expiry survives reload and continues removing later popups without reconnecting", async ({browser, request}) => {
   const now = Date.parse("2026-09-09T04:00:00Z");
+  expect((await request.post(`${api}/__test/clock`, {data: {time: new Date(now).toISOString()}})).ok()).toBe(true);
   for (const [content, delay] of [["先到期通知", 3600000], ["后到期通知", 7200000]]) {
     await request.post(`${api}/api/v2/publications`, {data: {type: "NOTICE", content,
       expiresAt: new Date(now + delay).toISOString()}});

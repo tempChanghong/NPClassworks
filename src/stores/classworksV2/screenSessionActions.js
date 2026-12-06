@@ -6,7 +6,13 @@ import {
   getClassroomScreenToken,
 } from "@/utils/classworksV2Client";
 import {withScreenPublicationRequestId} from "@/utils/screenPublicationQueue";
-import {clearCachedScreenSession, loadCachedScreenSession, saveCachedScreenSession} from "@/utils/screenOfflineCache";
+import {
+  clearCachedScreenFeeds,
+  clearCachedScreenSession,
+  loadCachedScreenSession,
+  normalizeScreenFeedScope,
+  saveCachedScreenSession,
+} from "@/utils/screenOfflineCache";
 import {isTransientScreenRequestError} from "./screenRequestError";
 
 const bootstrapRequests = new WeakMap();
@@ -50,8 +56,13 @@ export const screenSessionActions = {
       }
       if (!current()) return;
       applied = true;
+      const previousBindingId = initialSession?.binding?.id || loadCachedScreenSession()?.binding?.id || "";
       this.screenSession = session;
       saveCachedScreenSession(this.screenSession);
+      if (previousBindingId && previousBindingId !== session.binding?.id) {
+        clearCachedScreenFeeds(previousBindingId);
+      }
+      clearCachedScreenFeeds(session.binding?.id, undefined, normalizeScreenFeedScope(session));
       return true;
     } catch (error) {
       if (!current()) return;

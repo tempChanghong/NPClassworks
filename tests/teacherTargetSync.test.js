@@ -193,3 +193,62 @@ test("failed reinitialization does not leave an abandoned preference task blocki
   await s.store.syncTeacherTargetPreferences();
   assert.equal(s.store.teacherTargetPreferencesSynced, true);
 });
+
+test("two devices concurrently adding and deleting favorites converge without losing either edit", async () => {
+  const s = setup();
+  let revision = 1;
+  let serverPrefs = {favorites: [combination("a")], recent: []};
+
+  h.routes.set("GET /accounts/preferences/teacher-targets", (_req, reply) => {
+    reply({preferences: globalThis.structuredClone(serverPrefs), revision});
+  });
+  h.routes.set("PUT /accounts/preferences/teacher-targets", (req, reply) => {
+    const {preferences, expectedRevision} = req.body;
+    if (expectedRevision !== revision) {
+      return reply({
+        success: false,
+        code: "TEACHER_TARGET_PREFERENCES_CONFLICT",
+        message: "冲突",
+        data: {preferences: globalThis.structuredClone(serverPrefs), revision},
+      }, 409, true);
+    }
+    revision += 1;
+    serverPrefs = globalThis.structuredClone(preferences);
+    reply({preferences: globalThis.structuredClone(serverPrefs), revision});
+  });
+
+  // Device B starts syncing its local removal of "a" + addition of "fav-b".
+  // Intercept Device B's first PUT so Device A commits "fav-a" in between.
+  const putStarted = deferred();
+  const putRelease = deferred();
+  const origPut = h.routes.get("PUT /accounts/preferences/teacher-targets");
+  let putCalls = 0;
+  h.routes.set("PUT /accounts/preferences/teacher-targets", async (req, reply) => {
+    putCalls += 1;
+    if (putCalls === 1) {
+      putStarted.resolve();
+      await putRelease.promise;
+    }
+    origPut(req, reply);
+  });
+
+  s.store.teacherTargetPreferences = toggleFavoriteTeacherTargets("teacher-a", combination("a"));
+  s.store.toggleTeacherTargetFavorite(combination("fav-b"));
+  await putStarted.promise;
+
+  // Device A saves "fav-a" at revision 1 -> server advances to revision 2.
+  serverPrefs = {
+    favorites: [combination("a"), combination("fav-a")],
+    recent: [],
+  };
+  revision = 2;
+
+  putRelease.resolve();
+  await eventually(() => assert.equal(s.store.teacherTargetPreferencesSyncing, false));
+
+  assert.equal(putCalls, 2, "stale expectedRevision=1 receives 409 and retries cleanly against revision=2");
+  assert.equal(revision, 3);
+  assert.deepEqual(ids(serverPrefs), ["fav-a", "fav-b"]);
+  assert.deepEqual(ids(s.store.teacherTargetPreferences), ["fav-a", "fav-b"]);
+  assert.equal(loadTeacherTargetSyncState("teacher-a").dirty, false);
+});

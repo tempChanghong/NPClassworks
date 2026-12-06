@@ -19,6 +19,12 @@ import {
   saveTeacherTargetPreferences,
   toggleFavoriteTeacherTargets,
 } from "@/utils/teacherTargetPreferences";
+import {
+  clearPendingTeacherCreateRequest,
+  isAmbiguousPublishError,
+  markTeacherCreateRequestAttempted,
+  prepareTeacherCreateRequest,
+} from "@/utils/teacherPublicationRequest";
 
 const teacherTargetSyncTasks = new WeakMap();
 
@@ -129,22 +135,48 @@ export const teacherActions = {
           // list, preserving favorites added on another device while offline.
           const remoteResult = await classworksV2Api.teacherTargetPreferences();
           if (!isCurrent()) return;
-          const remote = sanitizeTeacherTargetPreferences(remoteResult.preferences);
-          // Read AFTER GET: edits made while the fetch was pending must participate.
-          const local = loadTeacherTargetPreferences(accountId);
-          const syncState = loadTeacherTargetSyncState(accountId);
-          const remoteEmpty = !remote.favorites.length && !remote.recent.length;
-          const migrateLocal = !syncState.lastSyncedAt && remoteEmpty && (local.favorites.length || local.recent.length);
-          const next = syncState.dirty || migrateLocal
-            ? reconcileTeacherTargetPreferences(local, remote, syncState)
-            : remote;
-          let saved = next;
-          if (!hydrate || syncState.dirty || migrateLocal) {
-            const result = await classworksV2Api.saveTeacherTargetPreferences(next);
-            if (!isCurrent()) return;
-            saved = result.preferences;
+          let remote = sanitizeTeacherTargetPreferences(remoteResult.preferences);
+          let remoteRevision = Number.isSafeInteger(remoteResult?.revision) ? remoteResult.revision : undefined;
+          let saved = remote;
+          let lastSyncRevision = 0;
+          const MAX_CONFLICT_RETRIES = 4;
+          for (let attempt = 0; attempt <= MAX_CONFLICT_RETRIES; attempt++) {
+            // Read AFTER GET/409: edits made while the request was pending must participate.
+            const local = loadTeacherTargetPreferences(accountId);
+            const syncState = loadTeacherTargetSyncState(accountId);
+            lastSyncRevision = syncState.revision;
+            const remoteEmpty = !remote.favorites.length && !remote.recent.length;
+            const migrateLocal = !syncState.lastSyncedAt && remoteEmpty && (local.favorites.length || local.recent.length);
+            const next = syncState.dirty || migrateLocal
+              ? reconcileTeacherTargetPreferences(local, remote, syncState)
+              : remote;
+            if (hydrate && !syncState.dirty && !migrateLocal) {
+              saved = next;
+              break;
+            }
+            try {
+              const result = await classworksV2Api.saveTeacherTargetPreferences(next, {expectedRevision: remoteRevision});
+              if (!isCurrent()) return;
+              saved = result.preferences;
+              break;
+            } catch (saveError) {
+              if (!isCurrent()) return;
+              const isConflict = saveError?.response?.status === 409
+                || saveError?.response?.data?.code === "TEACHER_TARGET_PREFERENCES_CONFLICT";
+              if (!isConflict || attempt === MAX_CONFLICT_RETRIES) throw saveError;
+              const conflictData = saveError?.response?.data?.data;
+              if (conflictData && typeof conflictData === "object" && conflictData.preferences) {
+                remote = sanitizeTeacherTargetPreferences(conflictData.preferences);
+                remoteRevision = Number.isSafeInteger(conflictData.revision) ? conflictData.revision : remoteRevision;
+              } else {
+                const latest = await classworksV2Api.teacherTargetPreferences();
+                if (!isCurrent()) return;
+                remote = sanitizeTeacherTargetPreferences(latest.preferences);
+                remoteRevision = Number.isSafeInteger(latest?.revision) ? latest.revision : undefined;
+              }
+            }
           }
-          if (loadTeacherTargetSyncState(accountId).revision !== syncState.revision) {
+          if (loadTeacherTargetSyncState(accountId).revision !== lastSyncRevision) {
             // A late response may acknowledge only its own snapshot. Keep newer
             // edits and removal records until the following request succeeds.
             this.teacherTargetPreferencesSyncPending = true;
@@ -191,12 +223,41 @@ export const teacherActions = {
 
   async publish(input) {
     this.teacherError = "";
+    const accountId = this.account?.id || "";
+    const prepared = accountId && !input?.clientRequestId
+      ? prepareTeacherCreateRequest(accountId, input)
+      : null;
+    const clientRequestId = input?.clientRequestId || prepared?.clientRequestId || "";
+    const payload = clientRequestId ? {...input, clientRequestId} : input;
     try {
-      const publication = await classworksV2Api.createPublication(input);
+      if (prepared?.isRetry) {
+        try {
+          const receipt = await classworksV2Api.publicationReceipt(clientRequestId);
+          if (receipt?.publication) {
+            clearPendingTeacherCreateRequest(accountId, clientRequestId);
+            await this.refreshTeacherPublications();
+            if (input.status === "PUBLISHED") await this.loadActiveFeed();
+            return receipt.publication;
+          }
+        } catch (receiptError) {
+          if (receiptError?.response?.status !== 404) {
+            throw receiptError;
+          }
+        }
+      }
+      if (prepared) markTeacherCreateRequestAttempted(accountId, clientRequestId);
+      const publication = await classworksV2Api.createPublication(payload);
+      if (prepared) clearPendingTeacherCreateRequest(accountId, clientRequestId);
       await this.refreshTeacherPublications();
       if (input.status === "PUBLISHED") await this.loadActiveFeed();
       return publication;
     } catch (error) {
+      if (prepared) {
+        const code = error?.response?.data?.code;
+        if (code !== "DUPLICATE_ASSIGNMENT_SUSPECTED" && !isAmbiguousPublishError(error)) {
+          clearPendingTeacherCreateRequest(accountId, clientRequestId);
+        }
+      }
       this.teacherError = describeApiError(error, "发布失败");
       throw error;
     }

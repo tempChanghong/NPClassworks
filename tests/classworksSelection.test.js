@@ -42,3 +42,13 @@ test("scheduled feed refresh waits until just after the server boundary", () => 
   );
   assert.equal(publicationTransitionDelay(null), null);
 });
+
+test("repeated unadvanced transition boundary applies exponential backoff up to cap", () => {
+  const now = Date.parse("2026-12-06T08:00:05.000Z");
+  const pastTransition = "2026-12-06T08:00:00.000Z";
+  assert.equal(publicationTransitionDelay(pastTransition, now, {repeatCount: 0}), 250);
+  assert.equal(publicationTransitionDelay(pastTransition, now, {repeatCount: 1}), 1000);
+  assert.equal(publicationTransitionDelay(pastTransition, now, {repeatCount: 2}), 2000);
+  assert.equal(publicationTransitionDelay(pastTransition, now, {repeatCount: 3}), 4000);
+  assert.equal(publicationTransitionDelay(pastTransition, now, {repeatCount: 10, maxBackoffMs: 30_000}), 30_000);
+});

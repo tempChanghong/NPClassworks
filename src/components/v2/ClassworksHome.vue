@@ -312,7 +312,7 @@
       </v-alert>
 
       <v-skeleton-loader
-        v-if="store.studentLoading || (store.feedLoading && !store.feed.length)"
+        v-if="store.studentLoading"
         type="article, article"
       />
 
@@ -335,8 +335,13 @@
             compact
           />
         </div>
+        <v-skeleton-loader
+          v-if="store.feedLoading && (!store.isFeedForCurrentDate || !store.feed.length)"
+          class="mt-4"
+          type="article, article"
+        />
         <v-empty-state
-          v-if="store.feedLoadError && !store.feed.length"
+          v-else-if="store.feedLoadError && (!store.isFeedForCurrentDate || !store.feed.length)"
           class="student-empty-state rounded-xl"
           :headline="isCompactStudent ? undefined : '作业加载失败'"
           icon="mdi-cloud-alert-outline"
@@ -357,14 +362,14 @@
         </v-empty-state>
 
         <OrganizedHomeworkFeed
-          v-else-if="store.feed.length"
+          v-else-if="store.isFeedForCurrentDate && store.feed.length"
           :compact-controls="isCompactStudent"
           completion-enabled
           :publications="store.feed"
         />
 
         <v-empty-state
-          v-else-if="!store.feedLoading && !store.studentError"
+          v-else-if="store.isFeedForCurrentDate && !store.feedLoading && !store.studentError"
           class="student-empty-state rounded-xl"
           :headline="isCompactStudent ? undefined : `${boardDateLabel}尚未录入作业`"
           icon="mdi-check-circle-outline"

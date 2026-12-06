@@ -53,8 +53,10 @@ const expanded = ref(false);
 const store = useClassworksV2Store(), now = useNow({interval: 1000});
 const today = computed(() => preparationToday(now.value));
 const tomorrow = computed(() => shiftBoardDate(today.value, 1));
-const items = computed(() => preparationList(store.feedPreparations, store.activeWorkspaceIds,
-  [today.value, store.boardDate].sort().at(-1)));
+const items = computed(() => (store.isFeedForCurrentDate
+  ? preparationList(store.feedPreparations, store.activeWorkspaceIds,
+    [today.value, store.boardDate].sort().at(-1))
+  : []));
 </script>
 <style scoped>
 .preparation-board--compact { min-width: 0; }

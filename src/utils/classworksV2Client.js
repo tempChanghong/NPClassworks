@@ -5,7 +5,7 @@ import {splitPreparationFeed} from "./homeworkPreparation.js";
 import {getServerUrl, setSocketCredentialProvider, refreshSocketCredentials} from "@/utils/socketClient";
 import {recordDiagnosticEvent, sanitizeDiagnosticEndpoint} from "@/utils/localDiagnostics";
 import {endScreenTemporaryExit, readScreenTemporaryExit, screenAccountAccessAllowed, screenAccountContext} from "@/utils/screenTemporaryExit";
-import {clearCachedScreenSession, isScreenSession} from "./screenOfflineCache.js";
+import {clearCachedScreenFeeds, clearCachedScreenSession, isScreenSession} from "./screenOfflineCache.js";
 
 const ACCESS_TOKEN_KEY = "classworks-v2-access-token";
 const REFRESH_TOKEN_KEY = "classworks-v2-refresh-token";
@@ -158,6 +158,7 @@ export function saveClassroomScreenToken(token) {
     endScreenTemporaryExit();
     void endLocalAccountSession();
     clearCachedScreenSession();
+    clearCachedScreenFeeds();
     localStorage.setItem(SCREEN_TOKEN_KEY, token);
   }
 }
@@ -166,6 +167,7 @@ export function clearClassroomScreenToken() {
   endScreenTemporaryExit();
   void endLocalAccountSession();
   clearCachedScreenSession();
+  clearCachedScreenFeeds();
   localStorage.removeItem(SCREEN_TOKEN_KEY);
 }
 
@@ -754,8 +756,11 @@ export const classworksV2Api = {
   async teacherTargetPreferences() {
     return unwrap(await client.get("/accounts/preferences/teacher-targets"));
   },
-  async saveTeacherTargetPreferences(preferences) {
-    return unwrap(await client.put("/accounts/preferences/teacher-targets", {preferences}));
+  async saveTeacherTargetPreferences(preferences, {expectedRevision} = {}) {
+    const payload = Number.isSafeInteger(expectedRevision)
+      ? {preferences, expectedRevision}
+      : {preferences};
+    return unwrap(await client.put("/accounts/preferences/teacher-targets", payload));
   },
   async myWorkspaces() {
     return readList(await client.get("/api/v2/me/workspaces"), "任课空间列表",
@@ -1217,6 +1222,9 @@ export const classworksV2Api = {
   },
   async createPublication(input) {
     return unwrap(await client.post("/api/v2/publications", input));
+  },
+  async publicationReceipt(clientRequestId) {
+    return unwrap(await client.get(`/api/v2/publications/receipts/${encodeURIComponent(clientRequestId)}`));
   },
   async publication(id) {
     return unwrap(await client.get(`/api/v2/publications/${id}`));

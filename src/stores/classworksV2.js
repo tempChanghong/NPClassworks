@@ -20,6 +20,7 @@ export const useClassworksV2Store = defineStore("classworks-v2", {
     feed: [],
     feedPreparations: [],
     boardDate: todayBoardDate(),
+    feedBoardDate: null,
     feedGeneratedAt: null,
     feedAudience: "student",
     studentLoading: false,
@@ -117,6 +118,12 @@ export const useClassworksV2Store = defineStore("classworks-v2", {
     },
     screenPendingReviewCount(state) {
       return state.screenPendingUploads.filter((item) => item.status === "needs_review").length;
+    },
+    isFeedForCurrentDate(state) {
+      return Boolean(state.feedBoardDate && state.feedBoardDate === state.boardDate);
+    },
+    isBoardDateTransitioning(state) {
+      return state.feedLoading && state.feedBoardDate !== state.boardDate;
     },
     screenSyncState(state) {
       if (state.screenQueueReadError) return "pending";

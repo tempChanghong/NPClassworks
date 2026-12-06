@@ -282,3 +282,84 @@ test("foreground alerts play audio without creating a system notification", asyn
   await controller.alert([{id: "urgent-b", revision: 1}], {soundFile: "urgent.mp3"});
   assert.deepEqual(played, ["urgent.mp3"]);
 });
+
+test("revising, retracting, acknowledging, or disposing closes superseded OS notifications safely", async () => {
+  const storage = memoryStorage();
+  const created = [];
+  class TrackedNotification {
+    static permission = "granted";
+    constructor(title, options) {
+      this.title = title;
+      this.options = options;
+      this.closed = false;
+      this.onclose = null;
+      created.push(this);
+    }
+    close() {
+      if (!this.closed) {
+        this.closed = true;
+        this.onclose?.();
+      }
+    }
+  }
+
+  const controller = createNotificationAlertController({
+    scopeId: "screen-a",
+    storage,
+    documentRef: {hidden: true, hasFocus: () => false},
+    navigatorRef: {},
+    NotificationApi: TrackedNotification,
+    play: () => {},
+  });
+
+  // Revision 1 -> Revision 2 keeps stable tag per notice ID and closes old handle.
+  await controller.alert([{id: "n1", type: "NOTICE", revision: 1, title: "停课", content: "下午停课"}], {authoritative: true});
+  assert.equal(created.length, 1);
+  const firstTag = created[0].options.tag;
+  assert.equal(firstTag.includes(":1"), false);
+
+  await controller.alert([{id: "n1", type: "NOTICE", revision: 2, title: "通知更新", content: "恢复上课"}], {authoritative: true});
+  assert.equal(created.length, 2);
+  assert.equal(created[0].closed, true);
+  assert.equal(created[1].options.tag, firstTag);
+  assert.equal(created[1].closed, false);
+
+  // Non-authoritative empty list (e.g. loading/error) must NOT close active OS notifications.
+  assert.equal(controller.reconcile([], {authoritative: false}), 0);
+  assert.equal(created[1].closed, false);
+
+  // Authoritative empty list (retracted/expired) closes active OS notification.
+  await controller.alert([], {authoritative: true});
+  assert.equal(created[1].closed, true);
+
+  // Dispose also closes any still-active OS notification (e.g. binding change).
+  await controller.alert([{id: "n2", type: "NOTICE", revision: 1, title: "二号通知"}], {authoritative: true});
+  assert.equal(created[2].closed, false);
+  controller.dispose();
+  assert.equal(created[2].closed, true);
+
+  // Pending Web Lock callback aborted cleanly when retracted or disposed mid-wait.
+  let releaseLock;
+  const controller2 = createNotificationAlertController({
+    scopeId: "screen-lock",
+    storage: memoryStorage(),
+    documentRef: {hidden: true, hasFocus: () => false},
+    navigatorRef: {
+      locks: {
+        request: async (_name, _opts, cb) => {
+          await new Promise(resolve => { releaseLock = resolve; });
+          return cb({name: _name});
+        },
+      },
+    },
+    NotificationApi: TrackedNotification,
+    play: () => {},
+  });
+  const countBefore = created.length;
+  const pending = controller2.alert([{id: "n3", type: "NOTICE", revision: 1, title: "撤回中"}], {authoritative: true});
+  await Promise.resolve();
+  controller2.reconcile([], {authoritative: true});
+  releaseLock?.();
+  await pending;
+  assert.equal(created.length, countBefore, "retracted notice must not open a popup after lock resolves");
+});

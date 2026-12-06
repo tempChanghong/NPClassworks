@@ -47,7 +47,7 @@
         <ClassroomTimeCard inline />
         <div class="screen-toolbar-actions">
           <v-btn
-            :disabled="!store.feed.some(item => item.type === 'ASSIGNMENT')"
+            :disabled="!store.isFeedForCurrentDate || !store.feed.some(item => item.type === 'ASSIGNMENT')"
             prepend-icon="mdi-book-open-page-variant"
             variant="tonal"
             @click="copyModeOpen = true"
@@ -160,7 +160,7 @@
     </v-alert>
 
     <v-alert
-      v-if="store.feedLoadError && store.feed.length"
+      v-if="store.feedLoadError && store.isFeedForCurrentDate && store.feed.length"
       class="mt-3"
       color="warning"
       icon="mdi-cloud-alert-outline"
@@ -223,13 +223,13 @@
     />
 
     <v-skeleton-loader
-      v-if="store.feedLoading && !store.feed.length && !store.feedGeneratedAt"
+      v-if="store.feedLoading && (!store.isFeedForCurrentDate || (!store.feed.length && !store.feedGeneratedAt))"
       class="mt-4"
       type="article, article"
     />
 
     <div
-      v-else-if="store.feed.length"
+      v-else-if="store.isFeedForCurrentDate && store.feed.length"
       class="screen-feed-region"
     >
       <OrganizedHomeworkFeed
@@ -484,7 +484,9 @@ function pauseNotificationDelivery() {
 }
 
 const bindingId = computed(() => store.screenSession?.binding?.id || "");
-const activeNotices = computed(() => store.feed.filter((publication) => publication.type === "NOTICE"));
+const activeNotices = computed(() => (store.isFeedForCurrentDate
+  ? store.feed.filter((publication) => publication.type === "NOTICE")
+  : []));
 const pendingNoticeCount = computed(() => activeNotices.value.filter((notice) =>
   !acknowledgedNoticeKeys.value.has(notificationAlertKey(notice))).length);
 watch(notificationCenterOpen, (open) => {
@@ -503,6 +505,11 @@ function syncAcknowledgedNotices(event) {
     const keys = readAcknowledgedNotificationKeys(bindingId.value, localStorage, activeNotices.value);
     acknowledgedNoticeKeys.value = new Set([...acknowledgedNoticeKeys.value, ...keys]);
     keys.forEach(key => noticeConfirmationErrors.value.delete(key));
+    for (const notice of activeNotices.value) {
+      if (acknowledgedNoticeKeys.value.has(notificationAlertKey(notice))) {
+        notificationAlertController.closeNotice(notice.id);
+      }
+    }
   } catch { /* Keep the current UI when local storage cannot be read. */ }
 }
 const className = computed(() => store.screenSession?.binding?.administrativeClass?.name || "班级大屏");
@@ -537,17 +544,18 @@ watch([bindingId, () => store.screenSession?.binding?.credentialVersion], ([id])
   confirmingNoticeKeys.value = new Set();
   noticeConfirmationErrors.value = new Map();
   notificationCenterOpen.value = false;
+  notificationAlertController?.dispose?.();
   notificationAlertController = createNotificationAlertController({scopeId: id});
   retryNotificationDelivery();
 }, {immediate: true});
 
 watch(() => settings.value.performanceMode, updatePerformanceClass);
 
-watch(() => `${bindingId.value}:` + store.feed.filter((publication) => publication.type === "NOTICE")
+watch(() => `${bindingId.value}:` + activeNotices.value
   .map((publication) => `${publication.id}:${publication.revision}`).join(","), () => {
   const acknowledged = readAcknowledgedNotificationKeys(bindingId.value, localStorage, activeNotices.value);
   acknowledgedNoticeKeys.value = acknowledged;
-  const items = store.feed.filter((publication) => publication.type === "NOTICE").map((publication) => ({
+  const items = activeNotices.value.map((publication) => ({
     publicationId: publication.id,
     revision: publication.revision,
     displayed: true,
@@ -557,18 +565,38 @@ watch(() => `${bindingId.value}:` + store.feed.filter((publication) => publicati
   notificationDeliveryQueue.enqueue(items);
 }, {immediate: true});
 
-watch(() => `${bindingId.value}:${activeNotices.value
-  .map((publication) => `${publication.id}:${publication.revision}`)
-  .join(",")}`, () => {
-  void notificationAlertController.alert(alertableScreenNotifications(activeNotices.value), {
-    soundEnabled: settings.value.urgentNoticeSound,
-    soundProfile: (notice) => screenNotificationSoundProfile(notice, {
-      singleSound: getSetting("notification.singleSound"),
-      urgentSound: getSetting("notification.urgentSound"),
-    }),
-    systemNotificationEnabled: settings.value.backgroundSystemNotification,
-  });
-}, {immediate: true});
+const activeNoticesKey = computed(() => `${bindingId.value}:${activeNotices.value
+  .map((publication) => `${publication.id}:${publication.revision}:${screenNotificationPopupEnabled(publication) ? 1 : 0}`)
+  .join(",")}`);
+
+watch(
+  [
+    bindingId,
+    () => store.feedLoading,
+    () => store.feedLoadError,
+    () => store.feedGeneratedAt,
+    () => store.feedBoardDate,
+    () => store.boardDate,
+    activeNoticesKey,
+  ],
+  () => {
+    const notices = alertableScreenNotifications(activeNotices.value);
+    const authoritative = !store.feedLoading
+      && !store.feedLoadError
+      && store.isFeedForCurrentDate
+      && Boolean(store.feedGeneratedAt);
+    void notificationAlertController.alert(notices, {
+      authoritative,
+      soundEnabled: settings.value.urgentNoticeSound,
+      soundProfile: (notice) => screenNotificationSoundProfile(notice, {
+        singleSound: getSetting("notification.singleSound"),
+        urgentSound: getSetting("notification.urgentSound"),
+      }),
+      systemNotificationEnabled: settings.value.backgroundSystemNotification,
+    });
+  },
+  {immediate: true},
+);
 
 function acknowledgeNotice(publication) {
   if (!publication?.id || !store.screenSession) return;
@@ -586,7 +614,10 @@ async function acknowledgeNotices(publications) {
   keys.forEach(key => { confirmingNoticeKeys.value.add(key); noticeConfirmationErrors.value.delete(key); });
   try {
     // Keep local confirmation durable even if navigation interrupts the lock wait.
-    for (const publication of valid) rememberAcknowledgedNotification(publication, bindingId.value);
+    for (const publication of valid) {
+      rememberAcknowledgedNotification(publication, bindingId.value);
+      notificationAlertController.closeNotice(publication.id);
+    }
     const saved = await queue.enqueue(valid.map((publication) => ({
       publicationId: publication.id,
       revision: publication.revision,
@@ -648,6 +679,7 @@ onUnmounted(() => {
   window.removeEventListener("offline", pauseNotificationDelivery);
   window.removeEventListener("storage", syncAcknowledgedNotices);
   notificationDeliveryQueue.dispose();
+  notificationAlertController?.dispose?.();
   window.clearInterval(burnInTimer);
 });
 </script>
