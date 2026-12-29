@@ -392,7 +392,8 @@
     <template v-else-if="mode === 'screen'">
       <ClassroomScreenView
         v-if="store.screenSession"
-        :scheduled-display-blocked="screenOobePending || screenTemporarilyUnlocked || screenComposerDialog || historyDialog || classroomToolsDialog || screenExitDialog || publicationResultDialog || notificationDeliveryDialog || changePinDialog || store.selectionDialog"
+        :scheduled-display-blocked="screenOobePending || screenTemporarilyUnlocked || screenComposerDialog || trashOpen || historyDialog || classroomToolsDialog || screenExitDialog || publicationResultDialog || notificationDeliveryDialog || changePinDialog || store.selectionDialog"
+        @trash="openTrash"
         @create="openScreenComposer()"
         @edit="openScreenComposer"
         @history="openHistory($event, 'screen')"
@@ -647,8 +648,10 @@
             lg="5"
           >
             <TeacherPublicationManager
+              :trash-enabled="store.teacherTrashEnabled"
               :loading="store.teacherPublicationsLoading"
               :publications="store.teacherPublications"
+              @trash="openTrash"
               @certify="certifyPublication"
               @clone="clonePublication"
               @edit="openTeacherEditor"
@@ -671,10 +674,17 @@
     v-model="classroomToolsDialog"
     :initial-tool="classroomToolsInitialTool"
   />
+  <HomeworkTrashDialog
+    ref="trashDialog"
+    :mode="mode"
+    @visibility="trashOpen = $event"
+    @deleted="closeDeletedEditor"
+  />
   <screen-homework-dialog
     v-if="screenComposerDialog"
     v-model="screenComposerDialog"
     :publication="screenEditingPublication"
+    @trash="openTrash"
     @saved="showScreenSavedMessage"
   />
   <publication-history-dialog
@@ -825,6 +835,7 @@ import {
 import ClassSelectionDialog from "@/components/v2/ClassSelectionDialog.vue";
 import ScreenAccountLogin from "@/components/v2/ScreenAccountLogin.vue";
 import ClassroomTimeCard from "@/components/v2/ClassroomTimeCard.vue";
+import HomeworkTrashDialog from "@/components/v2/HomeworkTrashDialog.vue";
 import ClassroomScreenView from "@/components/v2/ClassroomScreenView.vue";
 import HomeworkSubjectStatus from "@/components/v2/HomeworkSubjectStatus.vue";
 import HomeworkWeekButton from "@/components/v2/HomeworkWeekButton.vue";
@@ -920,6 +931,14 @@ const changePinDialog = ref(false);
 const changePinBusy = ref(false);
 const currentPin = ref("");
 const newPin = ref("");
+const trashDialog = ref(null);
+const trashOpen = ref(false);
+function openTrash(item) { trashDialog.value.open(item); }
+function closeDeletedEditor(id) {
+  if (screenEditingPublication.value?.id !== id) return;
+  screenComposerDialog.value = false;
+  screenEditingPublication.value = null;
+}
 const screenComposerDialog = ref(false);
 const screenEditingPublication = ref(null);
 const historyDialog = ref(false);

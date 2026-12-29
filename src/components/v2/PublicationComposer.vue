@@ -645,6 +645,7 @@ const props = defineProps({
   },
   confirmAfterSave: Boolean,
   reuseDraft: {type: Object, default: null},
+  validateReuse: {type: Function, default: null},
 });
 const emit = defineEmits(["published", "cancel", "reload-latest"]);
 const store = useClassworksV2Store();
@@ -1089,6 +1090,10 @@ async function submit(status, allowDuplicate = false) {
   submittedFormSnapshot.value = edit.serialized;
   flag.value = true;
   try {
+    if (props.reuseDraft && props.validateReuse) {
+      await props.validateReuse();
+      if (!edit.unchanged()) return;
+    }
     const operation = edit.base ? "updated" : "created";
     const input = {...publicationDraftInput(form, originalContentJson, status, correctionEligible.value),
       ...(allowDuplicate ? {allowDuplicate: true} : {})};

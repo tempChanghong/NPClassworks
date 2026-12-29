@@ -6,6 +6,7 @@ import {createServerClock} from "@/utils/serverClock";
 import {
   clearCachedScreenFeeds,
   clearCachedScreenSession,
+  invalidateTrashCache,
   loadCachedScreenFeed,
   normalizeScreenFeedScope,
   readCachedScreenTimeOffset,
@@ -368,6 +369,30 @@ export const boardActions = {
     }
   },
 
+  async refreshAfterTrash(op) {
+    const bindingId = this.screenSession?.binding.id;
+    const isScreen = this.feedAudience === "screen" && bindingId;
+    if (isScreen) invalidateTrashCache(bindingId, op);
+    if (op.action === "TRASH") {
+      const keep = item => item.id !== op.publicationId || item.revision > op.revision ||
+        !item.targets?.some(t => t.workspaceId === op.workspaceId);
+      this.feed = this.feed.filter(keep);
+      this.feedPreparations = this.feedPreparations.filter(keep);
+    }
+    const active = this.loadActiveFeed();
+    if (isScreen && op.boardDate !== this.boardDate) {
+      const version = feedRequest, token = getClassroomScreenToken();
+      const scope = normalizeScreenFeedScope(this.screenSession);
+      const current = () => version === feedRequest && this.screenSession?.binding.id === bindingId &&
+        getClassroomScreenToken() === token && this.feedAudience === "screen";
+      try {
+        const result = await classworksV2Api.classroomScreenFeed(op.boardDate, {isCurrent: current});
+        if (current()) saveCachedScreenFeed(bindingId, op.boardDate, result, undefined, scope);
+      } catch { /* Keep the invalidated snapshot absent until a successful read. */ }
+    }
+    await active;
+  },
+
   async loadActiveFeed(options) {
     return this.feedAudience === "screen"
       ? this.loadScreenFeed(options)
@@ -484,6 +509,15 @@ export const boardActions = {
       refreshTimer = setTimeout(drain, 250);
     };
     const refresh = () => requestRefresh();
+    const publicationChanged = () => {
+      // A read begun before this event must not repopulate the screen cache
+      // while the debounced replacement is waiting for earlier reads to drain.
+      if (!disposed && this.feedAudience === "screen" && this.screenSession?.publicationTrash) {
+        feedRequest++;
+        this.feedLoading = false;
+      }
+      refresh();
+    };
     for (const event of [
       "publication.feed.changed",
       "publication.created",
@@ -492,7 +526,7 @@ export const boardActions = {
       "publication.certified",
       "publication.restored",
     ]) {
-      realtimeCleanup.push(socketOn(event, refresh));
+      realtimeCleanup.push(socketOn(event, publicationChanged));
     }
     realtimeCleanup.push(onConnect(() => {
       joinWorkspaces(this.realtimeWorkspaceIds);

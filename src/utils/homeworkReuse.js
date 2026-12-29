@@ -6,6 +6,7 @@ export const HOMEWORK_REUSE_LIMIT = 20;
 
 export function canReuseHomework(publication, now = Date.now()) {
   return Boolean(publication?.id && publication.type === "ASSIGNMENT" && publication.subjectId
+    && (!Array.isArray(publication.targets) || publication.targets.length > 0)
     && ["PUBLISHED", "WITHDRAWN"].includes(publication.status)
     && Number.isFinite(Date.parse(publication.publishAt)) && Date.parse(publication.publishAt) <= now);
 }

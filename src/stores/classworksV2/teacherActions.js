@@ -57,7 +57,10 @@ export const teacherActions = {
       if (sessionVersion !== this.teacherSessionVersion) return;
       this.account = account;
       this.memberships = memberships;
-      if (publications && publicationsCurrent()) this.teacherPublications = publications.items;
+      if (publications && publicationsCurrent()) {
+        this.teacherPublications = publications.items;
+        this.teacherTrashEnabled = publications.publicationTrash === true;
+      }
       if (actionCenter && actionsCurrent()) this.teacherActionCenter = actionCenter;
       this.schoolMemberships = schoolMemberships;
       joinWorkspaces(this.realtimeWorkspaceIds);
@@ -312,6 +315,7 @@ export const teacherActions = {
       const result = await completeTeacherCollection(params => classworksV2Api.publications(params), {isCurrent});
       if (!result || !isCurrent()) return;
       this.teacherPublications = result.items;
+      this.teacherTrashEnabled = result.publicationTrash === true;
     } catch (error) {
       if (!isCurrent()) return;
       this.teacherError = describeApiError(error, "刷新发布记录失败");
@@ -391,6 +395,7 @@ export const teacherActions = {
     this.teacherSubjects = [];
     this.teacherHomeworkSettingsBySchool = {};
     this.teacherPublications = [];
+    this.teacherTrashEnabled = false;
     this.teacherActionCenter = {
       items: [],
       total: 0,

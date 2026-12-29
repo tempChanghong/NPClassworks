@@ -112,10 +112,18 @@
           >
             {{ currentResult.id ? currentResult.status === 'DRAFT' ? '本项已保存为草稿。' : '本项已发布（定时作业将在设定时间显示）。' : '本项已跳过。' }}
           </v-alert>
+          <v-alert
+            v-else-if="sourceChanged"
+            type="warning"
+            variant="tonal"
+          >
+            原作业已删除或发生变化。请跳过这项，重新选择最新版本。
+          </v-alert>
           <PublicationComposer
-            v-else
+            v-if="!currentResult"
             ref="composer"
             :key="index"
+            :validate-reuse="validateReuse"
             :reuse-draft="current.draft"
             @published="saved"
           />
@@ -170,6 +178,17 @@ const busy = computed(() => preparing.value || Boolean(composer.value?.requestBu
 const candidates = computed(() => sources.value.filter(item => String(item.boardDate).slice(0, 10) === sourceDate.value));
 const selectableIds = computed(() => new Set(candidates.value.filter(eligible).map(item => item.id)));
 const current = computed(() => queue.value[index.value]);
+// A fresh detail can legitimately be ahead of the debounced list.
+const sourceChanged = computed(() => !sources.value.some(item =>
+  item.id === current.value?.sourceId && (item.revision ?? 0) <= (current.value?.revision ?? 0)));
+async function validateReuse() {
+  const row = current.value, scope = loginScope();
+  const latest = await store.latestPublication(row.sourceId);
+  if (!mounted || row !== current.value || loginScope() !== scope || !canReuseHomework(latest)
+    || latest.id !== row.sourceId || latest.revision !== row.revision || !eligible(latest)) {
+    throw new Error("原作业已删除或发生变化，请重新选择。当前输入仍然保留。");
+  }
+}
 const currentResult = computed(() => results.value[index.value]);
 const pending = computed(() => preparing.value || queue.value.length > results.value.length);
 let mounted = true, generation = 0;
@@ -223,7 +242,10 @@ async function prepare() {
         throw new Error("所选作业的历史日期已变化，请刷新后重新选择。");
       }
       if (!eligible(item)) throw new Error("部分历史作业的科目或发布权限已变化，请刷新后重新选择。");
-      next.push({title: sourceTitle(item), draft: homeworkReuseDraft(item, date)});
+      if (!sources.value.some(source => source.id === id && (source.revision ?? 0) <= (item.revision ?? 0))) {
+        throw new Error("原作业已更新，请刷新后重新选择。");
+      }
+      next.push({sourceId: id, revision: item.revision, title: sourceTitle(item), draft: homeworkReuseDraft(item, date)});
     }
     if (ids.some(id => !selected.value.includes(id))) throw new Error("历史作业列表已变化，请重新核对选择。");
     queue.value = next;

@@ -177,6 +177,21 @@ export function clearCachedScreenFeeds(bindingId = null, storage = null, keepSco
   }
 }
 
+export function invalidateTrashCache(bindingId, op, storage = null) {
+  if (!bindingId) return;
+  try {
+    const target = storageOrNull(storage);
+    const prefix = screenFeedCacheKey(bindingId, "");
+    for (let i = target.length - 1; i >= 0; i--) {
+      const key = target.key(i);
+      if (!key?.startsWith(prefix)) continue;
+      if (key === prefix + op.boardDate || target.getItem(key)?.includes(JSON.stringify(op.publicationId))) {
+        target.removeItem(key);
+      }
+    }
+  } catch { /* Storage may be disabled. */ }
+}
+
 export function screenFeedCacheKey(bindingId, boardDate) {
   return `${FEED_PREFIX}${bindingId || "unbound"}:${boardDate}`;
 }

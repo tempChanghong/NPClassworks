@@ -52,3 +52,16 @@ test("an invalidated earlier selection prevents a partially read batch from ente
   assert.match(s.error.value, /列表已变化/);
   assert.equal(s.preparing.value, false);
 });
+
+test("a removed reuse source blocks submit without discarding the local input", async () => {
+  const {store, state: s} = await dialog();
+  s.selected.value = ["A"];
+  store.latestPublication = async () => ({...source("A"), revision: 1});
+  await s.prepare();
+  s.queue.value[0].draft.content = "尚未提交的本机输入";
+  await s.validateReuse();
+  store.latestPublication = async () => ({...source("A"), status: "WITHDRAWN", revision: 2, targets: []});
+  await assert.rejects(s.validateReuse(), /原作业已删除或发生变化/);
+  assert.equal(s.queue.value[0].draft.content, "尚未提交的本机输入");
+  assert.equal(h.requests.filter(req => req.method !== "GET").length, 0);
+});

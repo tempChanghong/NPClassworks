@@ -447,6 +447,9 @@ client.interceptors.response.use((response) => {
 });
 
 export function describeApiError(error, fallback = "请求失败") {
+  if (error?.response?.data?.code === "HOMEWORK_TRASH_HISTORY") {
+    return "旧版本包含已删除的班组，无法直接恢复。请在作业回收站核对该班组。";
+  }
   const data = error?.response?.data;
   const validation = data?.details?.errors?.[0];
   return validation?.message || data?.message || error?.message || fallback;
@@ -680,7 +683,31 @@ export async function startOAuthLogin(provider, returnPath = "/") {
   );
 }
 
+function trashEndpoint(mode) {
+  return mode === "screen" ? "/api/v2/classroom-screens/publications" : "/api/v2/publications";
+}
+
 export const classworksV2Api = {
+  async trashList(mode, workspaceId) {
+    return unwrap(await client.get(trashEndpoint(mode) + "/trash", {
+      headers: mode === "screen" ? screenHeaders() : {}, params: {workspaceId},
+    }));
+  },
+  async trashReceipt(mode, requestId) {
+    return unwrap(await client.get(trashEndpoint(mode) + "/trash-requests/" + encodeURIComponent(requestId), {
+      headers: mode === "screen" ? screenHeaders() : {},
+    }));
+  },
+  async changeTrash(mode, operation, reviewToken) {
+    const {action, publicationId, trashId, subjectId, boardDate, workspaceId, clientRequestId, revision} = operation;
+    const remove = action === "TRASH";
+    const route = remove ? "/" + encodeURIComponent(publicationId) + "/trash"
+      : "/trash/" + encodeURIComponent(trashId) + "/restore";
+    const headers = {"If-Match": JSON.stringify(String(revision))};
+    return unwrap(await client.post(trashEndpoint(mode) + route, {
+      workspaceId, clientRequestId, ...(remove ? {subjectId, boardDate} : {reviewToken}),
+    }, {headers: mode === "screen" ? screenHeaders(headers) : headers}));
+  },
   async schools({signal} = {}) {
     return readList(await client.get("/api/v2/catalog/schools", {signal}), "学校列表");
   },

@@ -17,6 +17,14 @@
       </v-chip>
       <v-spacer />
       <v-btn
+        v-if="trashEnabled"
+        prepend-icon="mdi-delete-restore"
+        variant="tonal"
+        @click="$emit('trash')"
+      >
+        作业回收站
+      </v-btn>
+      <v-btn
         prepend-icon="mdi-content-copy"
         variant="tonal"
         @click="reuseOpen = true"
@@ -224,6 +232,7 @@
                   <v-btn
                     v-bind="menuProps"
                     icon="mdi-dots-vertical"
+                    aria-label="发布操作"
                     size="small"
                     variant="text"
                   />
@@ -252,6 +261,13 @@
                     prepend-icon="mdi-pencil-outline"
                     title="编辑"
                     @click="$emit('edit', publication)"
+                  />
+                  <v-list-item
+                    v-if="trashEnabled && publication.type === 'ASSIGNMENT' && publication.status === 'PUBLISHED' && Date.parse(publication.publishAt) <= now.getTime()"
+                    class="text-error"
+                    prepend-icon="mdi-trash-can-outline"
+                    title="删除作业"
+                    @click="$emit('trash', publication)"
                   />
                   <v-list-item
                     v-if="publication.status !== 'WITHDRAWN'"
@@ -345,10 +361,11 @@ import {
 import {PUBLICATION_STATUS, PUBLICATION_STATUS_TABLE} from "@/utils/publicationStatus";
 
 const props = defineProps({
+  trashEnabled: Boolean,
   publications: {type: Array, default: () => []},
   loading: Boolean,
 });
-defineEmits(["refresh", "certify", "history", "edit", "clone", "withdraw", "delivery"]);
+defineEmits(["trash", "refresh", "certify", "history", "edit", "clone", "withdraw", "delivery"]);
 
 const query = ref("");
 const reuseOpen = ref(false);
