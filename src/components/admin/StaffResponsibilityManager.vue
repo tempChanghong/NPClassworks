@@ -365,7 +365,7 @@
               />
               <v-empty-state
                 v-if="!selectedPermissionPerson"
-                icon="mdi-shield-search-outline"
+                icon="mdi-shield-search"
                 text="选择账号，查看当前学期的职责和教学权限。"
                 title="有效权限检查器"
               />

@@ -73,7 +73,7 @@
       v-if="screenTemporarilyUnlocked"
       class="mb-4 screen-temporary-unlock"
       color="warning"
-      icon="mdi-monitor-unlock"
+      icon="mdi-lock-open-outline"
       variant="tonal"
     >
       <div class="d-flex align-center flex-wrap ga-3">
@@ -1539,7 +1539,7 @@ function openNotificationDelivery(publication) {
 
 async function openTeacherEditor(publication, {certifyAfterSave = false} = {}) {
   if (teacherComposer.value?.requestBusy && !teacherComposer.value?.canSwitchDuringSave) {
-    showFeedback({title: "请等待当前保存完成", color: "warning", icon: "mdi-content-save-clock-outline"});
+    showFeedback({title: "请等待当前保存完成", color: "warning", icon: "mdi-file-clock-outline"});
     return;
   }
   if (teacherComposer.value?.hasUnsavedChanges && !teacherComposer.value?.canSwitchDuringSave) {
@@ -1564,7 +1564,7 @@ async function openTeacherEditor(publication, {certifyAfterSave = false} = {}) {
       title: "已进入修改并确认流程",
       detail: "内容已载入编辑区；保存后系统会继续确认刚保存的新版本",
       color: "info",
-      icon: "mdi-pencil-check-outline",
+      icon: "mdi-file-check-outline",
     });
   }
 }
@@ -1681,7 +1681,7 @@ async function showPublishedMessage(publication, context = {}) {
       showFeedback({
         title: "修改已保存并通过教师确认",
         detail: `版本 ${certified.revision || publication.revision} · 待处理事项已完成`,
-        icon: "mdi-pencil-check-outline",
+        icon: "mdi-file-check-outline",
       });
       publicationResult.value = certified;
       publicationResultDialog.value = context.clearEditor !== false;

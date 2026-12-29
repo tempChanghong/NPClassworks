@@ -693,7 +693,7 @@
 
 <script setup>
 import {computed, onMounted, onUnmounted, reactive, ref, watch} from "vue";
-import {requestAppReload} from "@/utils/appReloadProtection";
+import {appReloadBlockReason, requestAppReload} from "@/utils/appReloadProtection";
 import {useRoute, useRouter} from "vue-router";
 import {useClassworksV2Store} from "@/stores/classworksV2";
 import ClassSelectionDialog from "@/components/v2/ClassSelectionDialog.vue";
@@ -931,13 +931,19 @@ function restartOobe() {
 }
 
 async function clearResourceCaches() {
+  const blocked = () => appReloadBlockReason() ||
+    (navigator.onLine === false ? "当前处于离线状态，请联网后再清理缓存。" : "");
+  const reason = blocked();
+  if (reason) return notify(reason);
   if (!await confirmAction({
     title: "清理页面资源缓存",
-    message: "下次访问时会重新下载页面所需文件。选班、登录、草稿和大屏绑定都会保留。",
+    message: "下次使用时会重新下载按需资源。离线启动文件、选班、登录、草稿和大屏绑定都会保留。",
     confirmText: "清理缓存",
     color: "warning",
   })) return;
-  await clearApplicationResourceCaches();
+  const afterConfirm = blocked();
+  if (afterConfirm) return notify(afterConfirm);
+  await clearApplicationResourceCaches(window.caches, {keepPrecache: true});
   notify("资源缓存已清理，下次访问会重新下载必要文件");
   if (navigator.storage?.estimate) storageEstimate.value = await navigator.storage.estimate();
 }

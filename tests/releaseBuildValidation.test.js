@@ -53,6 +53,18 @@ test('PWA validator rejects missing worker in the selected output', t => {
   assert.match(result.stderr, /sw\.js.*不存在/);
 });
 
+test('PWA validator rejects a reintroduced admin bundle and full icon font', t => {
+  const {directory, output} = fixture(t);
+  const files = ['index.html', 'assets/LegacySchoolManagement-xyz.js', 'assets/materialdesignicons-webfont-xyz.woff2'];
+  for (const file of files.slice(1)) writeFileSync(join(output, file), new Uint8Array(70000));
+  writeFileSync(join(output, 'sw.js'), 'importScripts("sw-cache-manager.js");precacheAndRoute([' +
+    files.map(file => '{url:"' + file + '"}').join(',') + '],{});');
+  const result = run(directory, ['--dist', output]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /学校管理模块应按需加载/);
+  assert.match(result.stderr, /图标字体超过/);
+});
+
 test('PWA validator still rejects bundled analytics when disabled', t => {
   const {directory, output} = fixture(t);
   writeFileSync(join(output, 'assets', 'tracker.js'), 'fetch("https://clarity.ms/collect");');

@@ -23,6 +23,10 @@ test("清理资源缓存时保留其他缓存", async () => {
   const cleared = await clearApplicationResourceCaches(cacheStorage);
   assert.deepEqual(cleared, ["workbox-precache-v2", "other-resources"]);
   assert.deepEqual(deleted, cleared);
+  deleted.length = 0;
+  await clearApplicationResourceCaches(cacheStorage, {keepPrecache: true});
+  assert.deepEqual(deleted, ["other-resources"]);
+  assert.equal(isApplicationResourceCache("other-app-workbox-precache-v2"), false);
 });
 test("an offline recovery preserves the running PWA's resources and does not reload", async t => {
   t.after(dismissAppRecovery);

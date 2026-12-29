@@ -786,9 +786,84 @@ test("offline resource recovery leaves the active PWA and its screen binding ava
     const recovery = screen.page.getByRole("dialog").filter({hasText: "新版页面资源载入失败"});
     await recovery.getByRole("button", {name: "清理缓存并重新加载"}).click();
     await expect(screen.page.getByText("离线时暂不能清理资源", {exact: true})).toBeVisible();
+    await screen.page.getByRole("button", {name: "暂时关闭"}).click();
+    await expect(screen.page.getByText("离线时暂不能清理资源", {exact: true})).toBeHidden();
     expect(await cacheNames()).toEqual(before);
     expect(await screen.page.evaluate(() => localStorage.getItem("classworks-v2-screen-token"))).toBe("screen-token");
   } finally { await screen.context.close(); }
+});
+
+test("PWA old tab keeps its draft when the next release retires an unopened async panel", async ({browser, request}) => {
+  const {page, context} = await openRole(browser, "teacher");
+  try {
+    const input = page.getByRole("textbox", {name: "正文 正文", exact: true});
+    await input.fill("仍在上个版本中编辑");
+    await activateNextRelease(page, request);
+    await context.setOffline(true);
+    await page.getByRole("button", {name: "复用历史作业"}).click();
+    const recovery = page.getByRole("dialog").filter({hasText: "新版页面资源载入失败"});
+    await expect(recovery).toBeVisible();
+    await recovery.getByRole("button", {name: "重新加载", exact: true}).click();
+    await expect(page.getByRole("dialog").getByText(/教师编辑器中有未保存的内容/)).toBeVisible();
+    await page.getByRole("button", {name: "暂时关闭"}).click();
+    await expect(input).toHaveValue("仍在上个版本中编辑");
+    await expect(page.locator("html")).toHaveAttribute("data-e2e-release", "previous");
+  } finally { await context.close(); }
+});
+
+test("PWA keeps core pages offline and downloads legacy management only on demand", async ({browser}) => {
+  const {page, context} = await openRole(browser, "teacher");
+  try {
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    const cached = () => page.evaluate(async () => {
+      const keys = await Promise.all((await caches.keys()).map(async name => (await caches.open(name)).keys()));
+      return keys.flat().map(request => new URL(request.url).pathname);
+    });
+    const before = await cached();
+    expect(before.some(path => path.includes("LegacySchoolManagement"))).toBe(false);
+    expect(before.some(path => path.endsWith(".woff2"))).toBe(true);
+    await context.setOffline(true);
+    await page.goto("/settings?section=device");
+    const icon = page.locator(".mdi-cached").first();
+    await expect(icon).toBeVisible();
+    expect(await icon.evaluate(async element => {
+      const glyph = window.getComputedStyle(element, "::before").content;
+      const fonts = await document.fonts.load('24px "Material Design Icons"', glyph.slice(1, -1));
+      return glyph !== "none" && fonts.some(font => font.status === "loaded");
+    })).toBe(true);
+    await page.getByRole("button", {name: "清理缓存", exact: true}).click();
+    await expect(page.getByText(/请联网后再清理缓存/)).toBeVisible();
+    expect((await cached()).sort()).toEqual(before.sort());
+    await page.goto("/classworks-admin?access=1");
+    const recovery = page.getByRole("dialog").filter({hasText: "新版页面资源载入失败"});
+    await expect(recovery).toBeVisible();
+    await context.setOffline(false);
+    await Promise.all([page.waitForNavigation(), recovery.getByRole("button", {name: "重新加载", exact: true}).click()]);
+    await expect.poll(async () => (await cached()).some(path => /LegacySchoolManagement-.*\.js$/.test(path))).toBe(true);
+    expect((await cached()).some(path => path.includes("/api/"))).toBe(false);
+  } finally { await context.close(); }
+});
+
+test("PWA sign-out never restores teacher publications from worker caches", async ({browser, request}) => {
+  await request.post(api + "/api/v2/publications", {data: {title: "退出前的记录", content: "仅供教师查看", boardDate: "2026-10-03"}});
+  const {page, context} = await openRole(browser, "teacher");
+  try {
+    await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
+    await expect(page.getByText("退出前的记录", {exact: true}).first()).toBeVisible();
+    await page.getByRole("button", {name: "账号", exact: true}).first().click();
+    await page.getByText("退出教师账号", {exact: true}).click();
+    await expect(page.getByText("退出前的记录", {exact: true})).toHaveCount(0);
+    await context.setOffline(true);
+    await page.reload();
+    await expect(page.getByText("登录教师工作台", {exact: true}).first()).toBeVisible();
+    await expect(page.getByText("退出前的记录", {exact: true})).toHaveCount(0);
+    expect(await page.evaluate(async () => {
+      for (const name of await caches.keys()) {
+        if ((await (await caches.open(name)).keys()).some(request => new URL(request.url).pathname.startsWith("/api/"))) return true;
+      }
+      return false;
+    })).toBe(false);
+  } finally { await context.close(); }
 });
 
 test("PWA upgrade preserves pending homework through worker activation and offline reload before uploading once", async ({browser, request}) => {

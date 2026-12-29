@@ -26,7 +26,7 @@
         v-if="isEditing && confirmAfterSave"
         class="mb-5"
         color="success"
-        icon="mdi-pencil-check-outline"
+        icon="mdi-file-check-outline"
         variant="tonal"
       >
         保存修改后，系统将立即确认刚保存的新版本。

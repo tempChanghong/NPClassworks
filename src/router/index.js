@@ -17,7 +17,7 @@ import {
   SETUP_STATUS_TIMEOUT_MS,
 } from '@/utils/setupStatusCache'
 import {recordDiagnosticEvent} from '@/utils/localDiagnostics'
-import {showAppRecovery} from '@/utils/appRecovery'
+import {showResourceRecovery} from '@/utils/appRecovery'
 import {readScreenTemporaryExit} from '@/utils/screenTemporaryExit'
 
 const router = createRouter({
@@ -61,12 +61,7 @@ router.onError((err, to) => {
       message,
       context: {route: to?.path || ''},
     })
-    showAppRecovery({
-      kind: 'resource',
-      title: '新版页面资源载入失败',
-      message: '页面模块没有完整载入，可以清理资源缓存后重新加载。',
-      detail: message,
-    })
+    showResourceRecovery(message)
   }
   console.error(err)
 })

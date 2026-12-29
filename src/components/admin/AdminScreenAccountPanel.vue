@@ -13,7 +13,7 @@
         <v-spacer />
         <v-btn
           color="primary"
-          prepend-icon="mdi-monitor-plus"
+          prepend-icon="mdi-plus-box-outline"
           variant="flat"
           @click="screenCreateDialog = true"
         >
@@ -282,7 +282,7 @@
         <v-btn
           color="primary"
           :loading="screenBusy"
-          prepend-icon="mdi-monitor-plus"
+          prepend-icon="mdi-plus-box-outline"
           @click="submitScreenCreate"
         >
           创建账号

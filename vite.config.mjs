@@ -14,6 +14,7 @@ import { defineConfig, loadEnv } from 'vite'
 import { fileURLToPath, URL } from 'node:url'
 import vueDevTools from 'vite-plugin-vue-devtools'
 import {handwritingAssets} from './scripts/handwriting-assets.js'
+import {mdiSubset} from './scripts/mdi-subset.js'
 import {deploymentDeclaration} from './scripts/deployment-declaration.js'
 
 // The anonymous diagnostic must work before the PWA is installed and without external fonts.
@@ -55,6 +56,7 @@ export default defineConfig(({ mode }) => {
   // This is a single-page app. Test builds and documentation HTML are not entries.
   optimizeDeps: { entries: ['index.html'] },
   plugins: [
+    mdiSubset(),
     handwritingAssets(),
     deploymentDeclaration(),
     {
@@ -101,24 +103,21 @@ export default defineConfig(({ mode }) => {
           '**/*.{js,css,html,ico,png,svg,webmanifest,txt,json,woff2}',
         ],
         // The retained legacy banner is not used by the app or current share metadata.
-        globIgnores: ['sounds/**', 'backgrounds/**', 'banner.png', 'handwriting/**', 'downloads/npeduconsole/**', 'connection-check.html', '.well-known/npclassworks-deployment.json'],
+        globIgnores: [
+          'sounds/**', 'backgrounds/**', 'banner.png', 'handwriting/**', 'downloads/npeduconsole/**',
+          'connection-check.html', '.well-known/npclassworks-deployment.json',
+          // Keep the management entry and shared dependencies offline. Only
+          // the opt-in legacy console and its device panels load on demand.
+          'assets/LegacySchoolManagement-*.{css,js}',
+          'assets/Npep{DeviceManager,EquipmentSettings,SeatingSettings,StudyPhotos,StudyReports,StudySettings}-*.{css,js}',
+        ],
         navigateFallback: 'index.html',
         navigateFallbackDenylist: [
           /^\/connection-check\.html$/,
           /^\/downloads\/npeduconsole\//,
           /^\/\.well-known\//,
           /\/handwriting\//,
-          /^\/api\//,
-          /^\/accounts\//,
-          /^\/kv\//,
-          /^\/apps\//,
-          /^\/devices\//,
-          /^\/auth\//,
-          /^\/auto-auth\//,
-          /^\/socket\.io\//,
-          /^\/metrics(?:\/|$)/,
-          /^\/check(?:\/|$)/,
-          /^\/ready(?:\/|$)/,
+          /\/(?:api|accounts|kv|apps|devices|auth|auto-auth|socket\.io|metrics|check|ready)(?:[/?]|$)/,
         ],
         runtimeCaching: [
           {
@@ -145,8 +144,6 @@ export default defineConfig(({ mode }) => {
           {
             // 后端接口和 Socket.IO 必须始终走网络。此规则不能限制为
             // sameOrigin：生产环境允许把前端和 API 分别部署到不同域名。
-            // 否则跨域 API 会落入下方 external-resources 缓存，造成权限
-            // 响应陈旧，甚至在同一浏览器切换账号时串用认证数据。
             urlPattern: ({ url }) => {
               return [
                 '/api/',
@@ -180,7 +177,7 @@ export default defineConfig(({ mode }) => {
           },
           {
             urlPattern: ({ url, sameOrigin }) => {
-              return sameOrigin && url.pathname.startsWith('/assets/');
+              return sameOrigin && url.href.startsWith(new self.URL('assets/', self.registration.scope).href);
             },
             handler: 'CacheFirst',
             options: {
@@ -190,7 +187,7 @@ export default defineConfig(({ mode }) => {
                 maxAgeSeconds: 60 * 60 * 24 * 60 // 60 天
               },
               cacheableResponse: {
-                statuses: [0, 200]
+                statuses: [200]
               }
             }
           },
@@ -226,47 +223,8 @@ export default defineConfig(({ mode }) => {
               }
             }
           },
-          {
-            // 匹配当前域名下除了上述规则外的所有请求
-            urlPattern: ({ url, sameOrigin }) => {
-              if (!sameOrigin) return false;
-              const path = url.pathname;
-              const backendPrefixes = [
-                '/api/',
-                '/accounts/',
-                '/kv/',
-                '/apps/',
-                '/devices/',
-                '/auth/',
-                '/auto-auth/',
-                '/socket.io/',
-              ];
-              if (
-                backendPrefixes.some((prefix) => path.startsWith(prefix)) ||
-                path === '/metrics' ||
-                path === '/check' ||
-                path === '/ready'
-              ) return false;
-              // 排除已经由其他规则处理的路径
-              return !(
-                path.includes('/assets/') ||
-                path.includes('/pwa/') ||
-                path.includes('/sounds/')
-              );
-            },
-            handler: 'NetworkFirst',
-            options: {
-              cacheName: 'other-resources',
-              expiration: {
-                maxEntries: 100,
-                maxAgeSeconds: 60 * 60 * 24 // 1 天
-              },
-              networkTimeoutSeconds: 10,
-              cacheableResponse: {
-                statuses: [0, 200]
-              }
-            }
-          },
+          // Unclassified requests go directly to the network. Only explicitly
+          // named static resources above are eligible for runtime storage.
         ],
         additionalManifestEntries: [],
         clientsClaim: true,

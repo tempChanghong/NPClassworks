@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import {gzipSync} from 'node:zlib';
 
 // Keep the default for CI/store builds, while allowing isolated local outputs.
 const args = process.argv.slice(2);
@@ -148,6 +149,23 @@ if (!fs.existsSync(serviceWorkerPath)) {
   if (/url:\s*["'](?:\.\/)?handwriting\//.test(precacheManifest)) {
     fail('手写模型和运行库不应进入 precache，应在用户识别时按需准备。');
   }
+  const paths = new Set([...precacheManifest.matchAll(/url:\s*["'](?:\.\/)?([^"']+)["']/g)].map(match => match[1]));
+  if (!paths.has('index.html')) fail('预缓存缺少离线入口 index.html。');
+  let raw = 0, compressed = 0;
+  for (const name of paths) {
+    if (/^assets\/(?:LegacySchoolManagement|Npep[A-Z]\w*)-/.test(name)) fail('学校管理模块应按需加载 ' + name);
+    const file = path.resolve(distDir, name);
+    if (!file.startsWith(distDir + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+      fail('预缓存文件无效 ' + name);
+      continue;
+    }
+    const bytes = fs.readFileSync(file);
+    raw += bytes.length;
+    compressed += /\.(js|css|html|svg|webmanifest|json|txt)$/.test(name) ? gzipSync(bytes).length : bytes.length;
+    if (/materialdesignicons.*\.woff2$/.test(name) && bytes.length > 64 * 1024) fail('图标字体超过 64 KiB，请检查字体子集。');
+  }
+  console.log('预缓存文件数 %d，原始 %d B，按文件 gzip 估算 %d B', paths.size, raw, compressed);
+  if (raw > 2.5 * 1024 * 1024 || compressed > 1024 * 1024) fail('预缓存超过 2.5 MiB 原始或 1 MiB 压缩预算。');
 }
 
 if (!fs.existsSync(path.join(distDir, 'sw-cache-manager.js'))) {

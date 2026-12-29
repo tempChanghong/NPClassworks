@@ -172,7 +172,7 @@
                   确认此版本
                 </v-btn>
                 <v-btn
-                  prepend-icon="mdi-pencil-check-outline"
+                  prepend-icon="mdi-file-check-outline"
                   size="small"
                   variant="tonal"
                   @click="$emit('edit', item.publication)"

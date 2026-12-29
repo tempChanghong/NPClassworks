@@ -1,5 +1,6 @@
 <template>
   <v-snackbar
+    v-if="!updateVisible"
     v-model="installVisible"
     color="surface"
     location="bottom"
@@ -36,6 +37,12 @@
   >
     {{ reloadError || "新版本已经准备好，刷新后立即使用。" }}
     <template #actions>
+      <v-btn
+        variant="text"
+        @click="updateVisible = false"
+      >
+        稍后
+      </v-btn>
       <v-btn
         variant="text"
         @click="reload"
@@ -89,7 +96,10 @@ function installed() {
 }
 
 function controllerChanged() {
-  if (hadController) updateVisible.value = true;
+  if (hadController && navigator.serviceWorker.controller) {
+    reloadError.value = "";
+    updateVisible.value = true;
+  }
   hadController = true;
 }
 

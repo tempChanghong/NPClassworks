@@ -76,7 +76,7 @@ export function teacherPublicationSaveFeedback(publication = {}, context = {}) {
     title: context.operation === "updated" ? `${priority}${kind}修改已保存` : `${priority}${kind}已发布`,
     detail: `当前状态：${state.label} · 版本 ${publication.revision || "—"} · 已写入 ${target}`,
     color: state.color,
-    icon: kind === "通知" ? "mdi-bullhorn-check-outline" : "mdi-check-decagram-outline",
+    icon: kind === "通知" ? "mdi-bullhorn-outline" : "mdi-check-decagram-outline",
   };
 }
 
