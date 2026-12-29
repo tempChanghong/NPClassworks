@@ -59,7 +59,7 @@
         >
           {{ deliveryWarning }}
         </v-alert>
-        <template v-else>
+        <template v-if="credentialEntries.length">
           <v-table class="credential-table rounded-lg">
             <thead><tr><th>类型 / 名称</th><th>账号</th><th>初始凭据</th><th>用途</th><th /></tr></thead>
             <tbody>

@@ -18,15 +18,15 @@ async function create(classroom, request) {
 
 test("weekly overview shows submission and preparation details in both date views", async ({classroom, request}, testInfo) => {
   const {metadata} = await create(classroom, request);
-  const screen = await classroom.open("screen");
-  await expect(screen.page.locator(".submission-details")).toContainText(metadata.submission);
-  await expect(screen.page.locator(".preparation-board")).toContainText(metadata.preparation.text);
-  await screen.page.getByTitle("更多", {exact: true}).click();
-  const response = screen.page.waitForResponse(r => r.url().includes("weekStart=") && r.request().method() === "GET");
-  await screen.page.getByText("一周总览", {exact: true}).click();
+  const student = await classroom.open("student");
+  await expect(student.page.locator(".submission-details")).toContainText(metadata.submission);
+  await expect(student.page.locator(".preparation-board")).toContainText(metadata.preparation.text);
+  await student.page.getByRole("button", {name: "更多", exact: true}).click();
+  const response = student.page.waitForResponse(r => r.url().includes("weekStart=") && r.request().method() === "GET");
+  await student.page.getByText("一周总览", {exact: true}).click();
   const data = (await (await response).json()).data;
   expect(data.items[0].contentJson).toEqual(metadata);
-  const week = screen.page.locator(".homework-week-dialog");
+  const week = student.page.locator(".homework-week-dialog");
   await expect(week.locator(".week-assignment")).toHaveCount(1);
   await expect(week).toContainText("完成第一至五题");
   const checkDetails = async () => {
@@ -36,12 +36,12 @@ test("weekly overview shows submission and preparation details in both date view
   };
   await checkDetails();
   await week.locator(".v-select").filter({hasText: "查看方式"}).click();
-  await screen.page.getByRole("option", {name: "按截止日期", exact: true}).click();
+  await student.page.getByRole("option", {name: "按截止日期", exact: true}).click();
   await expect(week.locator(".week-assignment")).toHaveCount(1);
   await expect(week).toContainText(`作业板日期：${preparationToday()}`);
   await checkDetails();
-  await screen.page.screenshot({path: testInfo.outputPath("weekly-complete-details.png")});
-  expect(screen.errors).toEqual([]);
+  await student.page.screenshot({path: testInfo.outputPath("weekly-complete-details.png")});
+  expect(student.errors).toEqual([]);
 });
 
 test("stale certification shows a conflict while same-version confirmation stays idempotent", async ({classroom, request}, testInfo) => {
@@ -106,9 +106,11 @@ test("applying cleared template fields removes old editor requirements before pu
   await composer.getByRole("combobox", {name: "发布到 发布到", exact: true}).click();
   await teacher.page.getByRole("option", {name: /高一一班/}).click();
   await teacher.page.keyboard.press("Escape");
+  await composer.locator(".composer-tools summary").filter({hasText: "需带与提交说明"}).click();
   await composer.getByLabel("提交说明（可选）", {exact: true}).fill("旧上交方式");
   await composer.getByLabel("需带物品（可选）", {exact: true}).fill("旧物品");
   await composer.getByLabel("携带日期", {exact: true}).fill(shiftBoardDate(preparationToday(), 1));
+  await composer.locator(".composer-tools summary").filter({hasText: "手写"}).click();
   await composer.getByRole("button", {name: "个人作业模板", exact: true}).click();
   const templates = teacher.page.locator(".homework-templates");
   await templates.getByRole("button", {name: "编辑", exact: true}).click();
@@ -129,7 +131,8 @@ test("applying cleared template fields removes old editor requirements before pu
   await expect(composer.getByLabel("需带物品（可选）", {exact: true})).toHaveValue("");
   await expect(composer.getByLabel("携带日期", {exact: true})).toHaveValue("");
   await teacher.page.screenshot({path: testInfo.outputPath("template-cleared-fields.png")});
-  await composer.getByRole("button", {name: "正式发布", exact: true}).click();
+  await composer.getByRole("button", {name: "核对并发布", exact: true}).click();
+  await composer.page().locator(".publication-preview").getByRole("button", {name: "正式发布", exact: true}).click();
   await expect.poll(async () => (await classroom.rows()).length).toBe(1);
   const [saved] = await classroom.rows();
   expect(saved.content).toBe("口头复习");

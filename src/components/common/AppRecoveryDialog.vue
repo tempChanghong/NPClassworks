@@ -51,7 +51,7 @@
           :disabled="busy"
           prepend-icon="mdi-refresh"
           variant="tonal"
-          @click="reloadApplication"
+          @click="reloadApplication()"
         >
           重新加载
         </v-btn>
@@ -104,6 +104,8 @@ async function clearAndReload() {
     await clearResourcesAndReload();
   } catch {
     reloadApplication();
+  } finally {
+    busy.value = false;
   }
 }
 </script>

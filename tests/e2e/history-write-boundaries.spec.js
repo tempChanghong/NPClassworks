@@ -37,8 +37,8 @@ for (const status of ["DRAFT", "WITHDRAWN"]) {
   });
 }
 
-for (const operation of ["restore", "certify"]) {
-  test(`history ${operation} serializes writes and blocks reload until a rejected request settles`, async ({browser, request}) => {
+for (const [operation, status] of [["restore", 503], ["certify", 503], ["restore", 400]]) {
+  test(`history ${operation} serializes writes and blocks reload until HTTP ${status} settles`, async ({browser, request}) => {
     const s = await openHistory(browser, request);
     let release, started = false, writes = 0;
     const gate = new Promise(resolve => { release = resolve; });
@@ -50,7 +50,7 @@ for (const operation of ["restore", "certify"]) {
       expect(await reloadPrevented()).toBe(false);
       await s.page.route(`${api}/api/v2/publications/pub-1/${operation}`, async route => {
         writes++; started = true; await gate;
-        return route.fulfill({status: 503, json: {message: "历史写入暂时失败"}});
+        return route.fulfill({status, json: {message: "历史写入暂时失败"}});
       });
       const restores = s.dialog.getByRole("button", {name: "恢复此版本", exact: true});
       const certify = s.dialog.getByRole("button", {name: "教师确认当前版本", exact: true});
@@ -63,7 +63,7 @@ for (const operation of ["restore", "certify"]) {
       await s.page.keyboard.press("Escape");
       await expect(s.dialog).toBeVisible();
       release();
-      await expect(s.dialog).toContainText("历史写入暂时失败");
+      await expect(s.dialog).toContainText(status === 503 ? "暂时无法确认提交结果，请先核对发布记录" : "历史写入暂时失败");
       await expect(restores.nth(1)).toBeEnabled();
       await expect(certify).toBeEnabled();
       expect(await reloadPrevented()).toBe(false);

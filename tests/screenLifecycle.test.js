@@ -36,7 +36,7 @@ for (const stop of [false, true]) {
   });
 }
 
-test("refresh batches wait for slow teacher requests even when another request fails", async (t) => {
+test("teacher refresh batches wait for slow requests without refreshing the hidden screen", async (t) => {
   const screen = h.newStore({screen: true});
   h.unlockScreen();
   screen.account = {id: "teacher"};
@@ -49,16 +49,16 @@ test("refresh batches wait for slow teacher requests even when another request f
     if (actionReads === 1) await response.promise;
   });
   const reads = () => h.requests.filter(req => req.path === "/api/v2/classroom-screens/feed").length;
-  screen.startRealtime();
+  screen.startRealtime({activeRole: () => "teacher"});
   try {
     h.realtime.emitServerEvent("publication.updated");
-    await eventually(() => { assert.equal(actionReads, 1); assert.equal(reads(), 1); });
+    await eventually(() => { assert.equal(actionReads, 1); assert.equal(reads(), 0); });
     for (let i = 0; i < 10; i++) h.realtime.emitServerEvent("publication.updated");
     await new Promise(resolve => setTimeout(resolve, 350));
-    assert.equal(reads(), 1);
+    assert.equal(reads(), 0);
     assert.equal(publications.mock.callCount(), 1);
     response.resolve();
-    await eventually(() => { assert.equal(actionReads, 2); assert.equal(reads(), 2); });
+    await eventually(() => { assert.equal(actionReads, 2); assert.equal(reads(), 0); });
     assert.equal(publications.mock.callCount(), 2);
   } finally { response.resolve(); screen.stopRealtime(); }
 });

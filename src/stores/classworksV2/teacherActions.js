@@ -4,12 +4,12 @@ import {
   consumeOAuthError,
   describeApiError,
   getAccountTokens,
-  getOAuthProviders,
   endLocalAccountSession,
 } from "@/utils/classworksV2Client";
-import {joinWorkspaces, leaveWorkspaces} from "@/utils/socketClient";
+import {getServerUrl, joinWorkspaces, leaveWorkspaces} from "@/utils/socketClient";
+import {isTransientScreenRequestError} from "./screenRequestError";
 import {todayBoardDate} from "@/utils/boardDate";
-import {completeTeacherCollection} from "@/utils/completeTeacherCollection";
+import {teacherPage} from "@/utils/completeTeacherCollection";
 import {
   loadTeacherTargetPreferences,
   loadTeacherTargetSyncState,
@@ -26,6 +26,8 @@ import {
   prepareTeacherCreateRequest,
 } from "@/utils/teacherPublicationRequest";
 
+import {joinBeforeRead, sharedRead} from "./workspaceReads";
+
 const teacherTargetSyncTasks = new WeakMap();
 
 function collectionRequest(store, key) {
@@ -34,35 +36,86 @@ function collectionRequest(store, key) {
   return () => sessionVersion === store.teacherSessionVersion && version === store[key];
 }
 
+function teacherSessionExpired(store, error) {
+  if (error.response?.status !== 401 && getAccountTokens().accessToken) return false;
+  if (error.response?.status === 401) clearAccountTokens();
+  store.clearTeacherSessionState();
+  store.teacherError = "登录已失效，请重新登录。";
+  return true;
+}
+
+async function confirmedCreate(clientRequestId) {
+  try {
+    const receipt = await classworksV2Api.publicationReceipt(clientRequestId);
+    if (receipt?.clientRequestId !== clientRequestId || !receipt.publicationId || !Number.isSafeInteger(receipt.publication?.revision) ||
+        receipt.publicationId !== receipt.publication?.id) throw new Error("回执不匹配");
+    return receipt.publication;
+  } catch (error) {
+    if (error.response?.status === 404 && error.response.data?.code === "PUBLICATION_RECEIPT_NOT_FOUND") return null;
+    throw error;
+  }
+}
+
+// A write is complete at the server response. List availability is reported
+// separately, and stale reads started before the write cannot replace it.
+async function teacherWrite(store, write, fallback) {
+  const session = store.teacherSessionVersion;
+  const accountId = store.account?.id;
+  const server = getServerUrl();
+  const identity = () => {
+    const {refreshToken, accessToken} = getAccountTokens();
+    return refreshToken || accessToken;
+  };
+  const login = identity();
+  const current = () => session === store.teacherSessionVersion && store.account?.id === accountId &&
+    server === getServerUrl() && login === identity();
+  store.teacherError = "";
+  try {
+    const result = await write(current);
+    if (current()) void store.refreshTeacherLists();
+    return result;
+  } catch (error) {
+    if (current()) {
+      if (isAmbiguousPublishError(error) || error.receiptUnknown) {
+        error.receiptUnknown = true;
+        store.teacherError = "暂时无法确认提交结果，请先核对发布记录。";
+        void store.refreshTeacherLists();
+      } else {
+        store.teacherError = describeApiError(error, fallback);
+      }
+    }
+    throw error;
+  }
+}
+
 // Mixed into the existing store: actions share its reactive state and Pinia binding.
 export const teacherActions = {
   async bootstrapTeacher() {
     const sessionVersion = ++this.teacherSessionVersion;
-    const publicationsCurrent = collectionRequest(this, "teacherPublicationsRequestVersion");
-    const actionsCurrent = collectionRequest(this, "teacherActionCenterRequestVersion");
     this.teacherLoading = true;
+    this.teacherRulesLoading = true;
     this.teacherError = consumeOAuthError();
     try {
-      const providers = await getOAuthProviders();
-      if (sessionVersion !== this.teacherSessionVersion) return;
-      this.oauthProviders = providers;
-      if (!getAccountTokens().accessToken) return;
-      const [account, memberships, publications, actionCenter, schoolMemberships] = await Promise.all([
+      if (!getAccountTokens().accessToken) {
+        this.teacherRecovery = false;
+        return;
+      }
+      // Only identity and permissions determine whether this is a teacher session.
+      const [account, memberships, schoolMemberships] = await Promise.all([
         classworksV2Api.profile(),
         classworksV2Api.myWorkspaces(),
-        completeTeacherCollection(params => classworksV2Api.publications(params), {isCurrent: publicationsCurrent}),
-        completeTeacherCollection(params => classworksV2Api.actionRequiredPublications(params), {isCurrent: actionsCurrent}),
         classworksV2Api.mySchools(),
       ]);
-      if (sessionVersion !== this.teacherSessionVersion) return;
+      if (sessionVersion !== this.teacherSessionVersion || !getAccountTokens().accessToken) return;
       this.account = account;
       this.memberships = memberships;
-      if (publications && publicationsCurrent()) this.teacherPublications = publications.items;
-      if (actionCenter && actionsCurrent()) this.teacherActionCenter = actionCenter;
       this.schoolMemberships = schoolMemberships;
-      joinWorkspaces(this.realtimeWorkspaceIds);
-      await this.hydrateTeacherTargetPreferences();
-      if (sessionVersion !== this.teacherSessionVersion) return;
+      const lists = Promise.all([
+        Promise.resolve(joinBeforeRead(this)).then(() => {
+          if (sessionVersion === this.teacherSessionVersion) return this.refreshTeacherLists();
+        }),
+        this.hydrateTeacherTargetPreferences(),
+      ]);
       const schoolIds = [...new Set(
         memberships.map((membership) => membership.workspace.term.school.id),
       )];
@@ -76,15 +129,24 @@ export const teacherActions = {
       if (sessionVersion !== this.teacherSessionVersion) return;
       this.teacherSubjects = subjectLists.flat();
       this.teacherHomeworkSettingsBySchool = Object.fromEntries(homeworkSettings);
+      this.teacherRecovery = false;
+      // Writes depend on permissions and rules, not on historical pages or
+      // target preferences. Keep the full completion contract for callers.
+      this.teacherRulesLoading = false;
+      await lists;
     } catch (error) {
       if (sessionVersion !== this.teacherSessionVersion) return;
       this.teacherError = describeApiError(error, "加载教师工作台失败");
-      if (error.response?.status === 401) {
-        clearAccountTokens();
-        this.account = null;
+      this.teacherRecovery = Boolean(getAccountTokens().accessToken && (this.account || isTransientScreenRequestError(error)));
+      if ([401, 403].includes(error.response?.status)) {
+        if (error.response.status === 401) clearAccountTokens();
+        this.clearTeacherSessionState();
       }
     } finally {
-      if (sessionVersion === this.teacherSessionVersion) this.teacherLoading = false;
+      if (sessionVersion === this.teacherSessionVersion) {
+        this.teacherLoading = false;
+        this.teacherRulesLoading = false;
+      }
     }
   },
 
@@ -222,45 +284,48 @@ export const teacherActions = {
   },
 
   async publish(input) {
-    this.teacherError = "";
     const accountId = this.account?.id || "";
     const prepared = accountId && !input?.clientRequestId
       ? prepareTeacherCreateRequest(accountId, input)
       : null;
     const clientRequestId = input?.clientRequestId || prepared?.clientRequestId || "";
     const payload = clientRequestId ? {...input, clientRequestId} : input;
-    try {
+    return teacherWrite(this, async current => {
       if (prepared?.isRetry) {
+        let found;
         try {
-          const receipt = await classworksV2Api.publicationReceipt(clientRequestId);
-          if (receipt?.publication) {
-            clearPendingTeacherCreateRequest(accountId, clientRequestId);
-            await this.refreshTeacherPublications();
-            if (input.status === "PUBLISHED") await this.loadActiveFeed();
-            return receipt.publication;
-          }
-        } catch (receiptError) {
-          if (receiptError?.response?.status !== 404) {
-            throw receiptError;
-          }
+          found = await confirmedCreate(clientRequestId);
+        } catch (error) {
+          error.receiptUnknown = true;
+          throw error;
         }
+        if (found) {
+          clearPendingTeacherCreateRequest(accountId, clientRequestId);
+          return found;
+        }
+        if (!current() || !this.isTeacherSignedIn) throw new Error("登录状态已变化");
       }
       if (prepared) markTeacherCreateRequestAttempted(accountId, clientRequestId);
-      const publication = await classworksV2Api.createPublication(payload);
-      if (prepared) clearPendingTeacherCreateRequest(accountId, clientRequestId);
-      await this.refreshTeacherPublications();
-      if (input.status === "PUBLISHED") await this.loadActiveFeed();
-      return publication;
-    } catch (error) {
-      if (prepared) {
-        const code = error?.response?.data?.code;
-        if (code !== "DUPLICATE_ASSIGNMENT_SUSPECTED" && !isAmbiguousPublishError(error)) {
+      let publication;
+      try {
+        publication = await classworksV2Api.createPublication(payload);
+        if (!publication?.id || !Number.isSafeInteger(publication.revision)) throw new Error("缺少发布回执");
+      } catch (error) {
+        if (!prepared) throw error;
+        if (!isAmbiguousPublishError(error)) {
           clearPendingTeacherCreateRequest(accountId, clientRequestId);
+          throw error;
         }
+        // Only GET on uncertain delivery. A second POST requires an explicit
+        // retry and an authoritative missing receipt for the same request ID.
+        if (current() && this.isTeacherSignedIn) {
+          publication = await confirmedCreate(clientRequestId).catch(() => null);
+        } else throw error;
+        if (!publication) throw error;
       }
-      this.teacherError = describeApiError(error, "发布失败");
-      throw error;
-    }
+      if (prepared) clearPendingTeacherCreateRequest(accountId, clientRequestId);
+      return publication;
+    }, "发布失败");
   },
 
   async publicationRevisions(publication, mode = "teacher", page) {
@@ -275,122 +340,141 @@ export const teacherActions = {
       : classworksV2Api.publication(publicationId);
   },
 
-  async certify(publication) {
-    try {
-      const certified = await classworksV2Api.certifyPublication(publication);
-      await Promise.all([this.refreshTeacherPublications(), this.refreshTeacherActionCenter()]);
-      await this.loadActiveFeed();
-      return certified;
-    } catch (error) {
-      this.teacherError = describeApiError(error, "教师确认失败");
-      throw error;
-    }
+  certify(publication) {
+    return teacherWrite(this, () => classworksV2Api.certifyPublication(publication), "教师确认失败");
   },
 
   async restoreRevision(publication, sourceRevision, mode = "teacher") {
+    if (mode !== "screen") {
+      return teacherWrite(this, () => classworksV2Api.restorePublication(publication, sourceRevision), "恢复版本失败");
+    }
     try {
-      const restored = mode === "screen"
-        ? await classworksV2Api.restoreScreenPublication(publication, sourceRevision)
-        : await classworksV2Api.restorePublication(publication, sourceRevision);
-      if (this.isTeacherSignedIn) {
-        await Promise.all([this.refreshTeacherPublications(), this.refreshTeacherActionCenter()]);
-      }
+      const restored = await classworksV2Api.restoreScreenPublication(publication, sourceRevision);
       await this.loadActiveFeed();
       return restored;
     } catch (error) {
-      const message = describeApiError(error, "恢复版本失败");
-      if (mode === "screen") this.screenError = message;
-      else this.teacherError = message;
+      this.screenError = describeApiError(error, "恢复版本失败");
       throw error;
     }
   },
 
-  async refreshTeacherPublications() {
-    const isCurrent = collectionRequest(this, "teacherPublicationsRequestVersion");
-    this.teacherPublicationsLoading = true;
-    try {
-      const result = await completeTeacherCollection(params => classworksV2Api.publications(params), {isCurrent});
-      if (!result || !isCurrent()) return;
-      this.teacherPublications = result.items;
-    } catch (error) {
-      if (!isCurrent()) return;
-      this.teacherError = describeApiError(error, "刷新发布记录失败");
-    } finally {
-      if (isCurrent()) this.teacherPublicationsLoading = false;
-    }
+  refreshTeacherLists() {
+    const options = {force: true, initial: true};
+    return Promise.allSettled([
+      this.refreshTeacherPublications(options),
+      this.refreshTeacherActionCenter(options),
+    ]);
   },
 
-  async refreshTeacherActionCenter() {
+  async refreshTeacherPublications({initial = false, force = false, filters, skip = 0, cursor} = {}) {
     if (!this.isTeacherSignedIn) return;
-    const isCurrent = collectionRequest(this, "teacherActionCenterRequestVersion");
-    this.teacherActionCenterLoading = true;
-    try {
-      const result = await completeTeacherCollection(params => classworksV2Api.actionRequiredPublications(params), {isCurrent});
-      if (!result || !isCurrent()) return;
-      this.teacherActionCenter = result;
-    } catch (error) {
-      if (!isCurrent()) return;
-      this.teacherError = describeApiError(error, "刷新待处理事项失败");
-    } finally {
-      if (isCurrent()) this.teacherActionCenterLoading = false;
-    }
+    if (filters) this.teacherHistoryQuery = {filters, skip};
+    const query = this.teacherHistoryQuery;
+    const scope = JSON.stringify([this.teacherSessionVersion, query]);
+    return sharedRead(this, "history", scope, force, async track => {
+      const isCurrent = collectionRequest(this, "teacherPublicationsRequestVersion");
+      track(isCurrent);
+      this.teacherPublicationsLoading = true;
+      try {
+        const result = await teacherPage(params => classworksV2Api.publications(params), {...query, cursor, isCurrent});
+        if (!result || !isCurrent()) return;
+        const {items, ...metadata} = result;
+        this.teacherHistoryPage = result.view === "teacher" ? metadata : null;
+        this.teacherHistoryQuery = this.teacherHistoryPage ? {filters: result.filters, skip: result.skip} : {};
+        this.teacherPublications = items;
+        this.teacherTrashEnabled = result.publicationTrash === true;
+        if (this.teacherError === this.teacherHistoryError) this.teacherError = "";
+        this.teacherHistoryError = "";
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (teacherSessionExpired(this, error)) return;
+        if (!isTransientScreenRequestError(error)) {
+          this.teacherPublications = []; this.teacherTrashEnabled = false;
+          this.teacherHistoryPage = null;
+          this.teacherHistoryQuery = {};
+        }
+        this.teacherHistoryError = describeApiError(error, "刷新发布记录失败");
+        if (!initial) this.teacherError = this.teacherHistoryError;
+      } finally {
+        if (isCurrent()) this.teacherPublicationsLoading = false;
+      }
+    });
   },
 
-  async updatePublication(publication, input) {
-    this.teacherError = "";
-    try {
-      const updated = await classworksV2Api.updatePublication(
-        publication.id,
-        publication.revision,
-        input,
-      );
-      await Promise.all([this.refreshTeacherPublications(), this.refreshTeacherActionCenter()]);
-      await this.loadActiveFeed();
-      return updated;
-    } catch (error) {
-      this.teacherError = describeApiError(error, "更新失败");
-      throw error;
+  async refreshTeacherActionCenter({initial = false, force = false, reason, skip = 0} = {}) {
+    if (!this.isTeacherSignedIn) return;
+    const boardDate = todayBoardDate();
+    if (reason !== undefined || this.teacherActionQuery?.filters?.boardDate !== boardDate) {
+      this.teacherActionQuery = {filters: {boardDate, ...(reason && {reason})}, skip};
     }
+    const query = this.teacherActionQuery;
+    return sharedRead(this, "actions", JSON.stringify([this.teacherSessionVersion, query]), force, async track => {
+      const isCurrent = collectionRequest(this, "teacherActionCenterRequestVersion");
+      track(isCurrent);
+      this.teacherActionCenterLoading = true;
+      try {
+        const result = await teacherPage(params => classworksV2Api.actionRequiredPublications(params), {...query, actions: true, isCurrent});
+        if (!result || !isCurrent()) return;
+        this.teacherActionQuery = {filters: query.filters, skip: result.skip};
+        this.teacherActionCenter = result;
+        if (this.teacherError === this.teacherActionsError) this.teacherError = "";
+        this.teacherActionsError = "";
+      } catch (error) {
+        if (!isCurrent()) return;
+        if (teacherSessionExpired(this, error)) return;
+        if (!isTransientScreenRequestError(error)) {
+          this.teacherActionCenter = {items: [], total: 0, summary: {total: 0}};
+        }
+        this.teacherActionsError = describeApiError(error, "刷新待处理事项失败");
+        if (!initial) this.teacherError = this.teacherActionsError;
+      } finally {
+        if (isCurrent()) this.teacherActionCenterLoading = false;
+      }
+    });
   },
 
-  async withdraw(publication) {
-    try {
-      await classworksV2Api.withdrawPublication(publication.id, publication.revision);
-      await Promise.all([this.refreshTeacherPublications(), this.refreshTeacherActionCenter()]);
-      await this.loadActiveFeed();
-    } catch (error) {
-      this.teacherError = describeApiError(error, "撤回失败");
-      throw error;
-    }
+  updatePublication(publication, input) {
+    return teacherWrite(this, () => classworksV2Api.updatePublication(
+      publication.id, publication.revision, input,
+    ), "更新失败");
   },
 
-  async clone(publication) {
-    try {
-      await classworksV2Api.clonePublication(publication.id, {
-        boardDate: publication.type === "ASSIGNMENT" ? todayBoardDate() : null,
-        dueAt: null,
-      });
-      await this.refreshTeacherPublications();
-    } catch (error) {
-      this.teacherError = describeApiError(error, "复制失败");
-      throw error;
-    }
+  withdraw(publication) {
+    return teacherWrite(this, () => classworksV2Api.withdrawPublication(
+      publication.id, publication.revision,
+    ), "撤回失败");
+  },
+
+  clone(publication) {
+    return teacherWrite(this, () => classworksV2Api.clonePublication(publication.id, {
+      boardDate: publication.type === "ASSIGNMENT" ? todayBoardDate() : null,
+      dueAt: null,
+    }), "复制失败");
   },
 
   async signOutTeacher() {
     const pending = endLocalAccountSession();
     this.clearTeacherSessionState();
+    this.teacherError = "";
     await pending;
   },
 
   clearTeacherSessionState() {
     this.teacherSessionVersion += 1;
+    this.teacherRulesLoading = false;
+    this.teacherRecovery = false;
+    this.teacherHistoryError = "";
+    this.teacherActionsError = "";
     const teacherWorkspaceIds = this.teacherWorkspaces.map((workspace) => workspace.id);
     this.account = null;
     this.memberships = [];
     this.teacherSubjects = [];
     this.teacherHomeworkSettingsBySchool = {};
     this.teacherPublications = [];
+    this.teacherHistoryPage = null;
+    this.teacherHistoryQuery = {};
+    this.teacherActionQuery = {};
+    this.teacherTrashEnabled = false;
     this.teacherActionCenter = {
       items: [],
       total: 0,

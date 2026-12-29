@@ -1,11 +1,12 @@
 import {classworksV2Api, clearClassroomScreenToken, describeApiError, getClassroomScreenToken} from "@/utils/classworksV2Client";
-import {joinWorkspaces, leaveWorkspaces, on as socketOn, onConnect} from "@/utils/socketClient";
+import {getServerUrl, joinWorkspaces, leaveWorkspaces, on as socketOn, onConnect} from "@/utils/socketClient";
 import {publicationTransitionDelay, sanitizeCourseGroupIds} from "@/utils/classworksSelection";
 import {sanitizeBoardDate, todayBoardDate} from "@/utils/boardDate";
 import {createServerClock} from "@/utils/serverClock";
 import {
   clearCachedScreenFeeds,
   clearCachedScreenSession,
+  invalidateTrashCache,
   loadCachedScreenFeed,
   normalizeScreenFeedScope,
   readCachedScreenTimeOffset,
@@ -13,6 +14,10 @@ import {
 } from "@/utils/screenOfflineCache";
 import {SELECTION_KEY, saveSelection} from "./studentSelection";
 import {isTransientScreenRequestError} from "./screenRequestError";
+import {organizePublicationFeed} from "@/utils/publicationFeed";
+import {resolveStudentPage, STUDENT_PAGE_SIZE, studentPageItems} from "@/utils/studentFeedPage";
+
+import {activeReads, sharedRead, connectBeforeRead, joinBeforeRead, joinedAfterRead} from "./workspaceReads";
 
 let realtimeCleanup = [];
 let refreshTimer = null;
@@ -24,6 +29,36 @@ const feedServerClock = createServerClock();
 let lastTransitionKey = "";
 let sameTransitionRepeats = 0;
 
+// Never reuse data across dates, terms, sites or classroom selections.
+// confirmedAt changes on revalidation even when the actual scope is identical.
+function studentFeedScope(store) {
+  const {schoolId, termId, administrativeClassId, courseGroupIds, declinedSubjectIds} = store.selection;
+  return JSON.stringify([getServerUrl(), store.feedAudience, store.boardDate, schoolId, termId, store.term?.id,
+    administrativeClassId, Object.entries(courseGroupIds || {}).sort(), [...(declinedSubjectIds || [])].sort()]);
+}
+
+function temporaryCatalogFailure(error) {
+  return (error.response || error.isAxiosError) && isTransientScreenRequestError(error);
+}
+
+// A catalog refresh is authoritative for this page even if the device cannot
+// update its saved copy. Explicit class changes still require a successful write.
+function persistRefreshedSelection(store) {
+  try {
+    if (store.selection.schoolId) saveSelection(store.selection);
+    else localStorage.removeItem(SELECTION_KEY);
+    store.selectionStorageFailed = false;
+  } catch {
+    store.selectionStorageFailed = true;
+  }
+}
+
+// A parallel request can fail before a prerequisite proves it is needed.
+// Observe rejection immediately, then handle errors in dependency order.
+function pendingResult(promise) {
+  return promise.then(value => ({value}), error => ({error}));
+}
+
 function resetTransitionTracking() {
   lastTransitionKey = "";
   sameTransitionRepeats = 0;
@@ -32,6 +67,8 @@ function resetTransitionTracking() {
 // Mixed into the existing store: actions share its reactive state and Pinia binding.
 export const boardActions = {
   clearFeedSnapshot() {
+    this.studentFeedScope = "";
+    this.studentFeedReadAt = null;
     this.feed = [];
     this.feedPreparations = [];
     this.feedGeneratedAt = null;
@@ -40,77 +77,116 @@ export const boardActions = {
     this.feedUsingCache = false;
   },
   async bootstrapStudent({promptForSelection = true} = {}) {
+    const version = ++this.studentBootstrapVersion;
+    const current = () => version === this.studentBootstrapVersion;
     this.studentLoading = true;
+    this.studentScopePending = true;
+    this.studentRecovery = "";
     this.studentError = "";
     try {
-      this.schools = await classworksV2Api.schools();
+      const saved = this.selection;
+      const candidate = saved.administrativeClassId;
+      const classId = typeof candidate === "string" && !/[/\\?#%]/.test(candidate) &&
+        !/^\.{1,2}$/.test(candidate) ? candidate : "";
+      const schoolsRequest = classworksV2Api.schools();
+      // Saved IDs are hints for validation only. Do not join rooms or fetch
+      // homework until the current term, active class and course options agree.
+      const catalogRequest = saved.schoolId && pendingResult(this.fetchSchoolCatalog(saved.schoolId));
+      const optionsRequest = classId && pendingResult(classworksV2Api.courseOptions(classId));
+      const validationRequest = classId && pendingResult(classworksV2Api.validateStudentSelection(classId, {
+        courseGroupIds: saved.courseGroupIds || {},
+        declinedSubjectIds: saved.declinedSubjectIds || [],
+      }));
+      const schools = await schoolsRequest;
+      if (!current()) return;
+      this.schools = schools;
       const savedSchoolExists = this.schools.some((school) => school.id === this.selection.schoolId);
       if (this.selection.schoolId && !savedSchoolExists) {
+        if (this.feedAudience === "student") this.clearFeedSnapshot();
         this.selection = {};
         this.courseOptions = null;
         this.studentNotice = "学校配置已经更新，请重新选择行政班和走班。";
-        localStorage.removeItem(SELECTION_KEY);
+        persistRefreshedSelection(this);
       }
       const schoolId = (savedSchoolExists ? this.selection.schoolId : "")
         || (this.schools.length === 1 ? this.schools[0].id : "");
       if (!schoolId) {
-        this.selectionDialog = promptForSelection;
+        if (promptForSelection) this.selectionDialog = true;
         return;
       }
-      await this.loadSchool(schoolId, {preserveSelection: true});
-      if (this.selection.administrativeClassId) {
-        const exists = this.administrativeClasses.some(
-          (workspace) => workspace.id === this.selection.administrativeClassId,
-        );
-        if (exists) {
-          this.courseOptions = await classworksV2Api.courseOptions(
-            this.selection.administrativeClassId,
-          );
-          const sanitized = sanitizeCourseGroupIds(
-            this.courseOptions,
-            this.selection.courseGroupIds,
-          );
-          if (JSON.stringify(sanitized) !== JSON.stringify(this.selection.courseGroupIds || {})) {
-            this.selection = {...this.selection, courseGroupIds: sanitized};
-            saveSelection(this.selection);
-            this.studentNotice = "班级配置已经更新，已移除失效的走班选择，请确认当前选班。";
-          }
-          try {
-            const validation = await classworksV2Api.validateStudentSelection(
-              this.selection.administrativeClassId,
-              {
-                courseGroupIds: this.selection.courseGroupIds || {},
-                declinedSubjectIds: this.selection.declinedSubjectIds || [],
-              },
-            );
-            this.selectionIssues = validation.issues || [];
-            this.selectionNeedsConfirmation = false;
-            this.selection = {
-              ...this.selection,
-              courseGroupIds: validation.normalized.courseGroupIds,
-              declinedSubjectIds: validation.normalized.declinedSubjectIds,
-              confirmedAt: validation.confirmedAt,
-            };
-            saveSelection(this.selection);
-          } catch (validationError) {
-            const validation = validationError.response?.data?.data;
-            this.selectionIssues = validation?.issues || [];
-            this.selectionNeedsConfirmation = true;
-            this.studentNotice = "请重新确认走班选择：每个走班科目都要选择教学班或明确标记为不修读。";
-            this.selectionDialog = promptForSelection;
-          }
-          if (this.feedAudience === "student") await this.loadStudentFeed();
-        } else {
-          this.clearStudentSelection();
-          this.selectionDialog = promptForSelection;
+      const catalog = savedSchoolExists && catalogRequest ? await catalogRequest
+        : await pendingResult(this.fetchSchoolCatalog(schoolId));
+      if (!current()) return;
+      if (catalog.error) throw catalog.error;
+      this.applySchoolCatalog(catalog.value);
+      if (this.feedAudience === "student" && this.studentFeedScope !== studentFeedScope(this)) this.clearFeedSnapshot();
+      const activeClass = this.administrativeClasses.find(item => item.id === classId);
+      if (!classId || !this.selection.administrativeClassId || !activeClass) {
+        if (this.selection.administrativeClassId) this.clearStudentSelection();
+        if (promptForSelection) this.selectionDialog = true;
+        return;
+      }
+
+      const options = await optionsRequest;
+      if (!current()) return;
+      if (options.error) throw options.error;
+      this.courseOptions = options.value;
+      const sanitized = sanitizeCourseGroupIds(this.courseOptions, saved.courseGroupIds);
+      if (JSON.stringify(sanitized) !== JSON.stringify(saved.courseGroupIds || {})) {
+        if (this.feedAudience === "student") this.clearFeedSnapshot();
+        this.selection = {...this.selection, courseGroupIds: sanitized};
+        persistRefreshedSelection(this);
+        this.studentNotice = "班级配置已经更新，已移除失效的走班选择，请确认当前选班。";
+      }
+      const {value: validation, error} = await validationRequest;
+      if (!current()) return;
+      if (!error) {
+        const groups = validation.normalized.courseGroupIds;
+        if ((validation.administrativeClass && validation.administrativeClass.id !== classId)
+          || Object.entries(groups).some(([subject, id]) => sanitized[subject] !== id)) {
+          this.studentRecovery = "选班配置刚刚发生变化，请重新核对。";
+          if (this.feedAudience === "student") this.clearFeedSnapshot();
+          return;
         }
-      } else {
-        this.selectionDialog = promptForSelection;
+        this.selectionIssues = validation.issues || [];
+        this.selectionNeedsConfirmation = false;
+        this.selection = {
+          ...this.selection,
+          administrativeClassName: activeClass.name || this.selection.administrativeClassName,
+          schoolName: schools.find(school => school.id === schoolId)?.name || this.selection.schoolName,
+          termId: this.term?.id,
+          courseGroupIds: groups,
+          declinedSubjectIds: validation.normalized.declinedSubjectIds,
+          confirmedAt: validation.confirmedAt,
+        };
+        persistRefreshedSelection(this);
+      } else if (error.response?.data?.code === "STUDENT_SELECTION_INVALID") {
+        this.selectionIssues = error.response.data.data?.issues || [];
+        this.selectionNeedsConfirmation = true;
+        this.studentNotice = "请重新确认走班选择：每个走班科目都要选择教学班或明确标记为不修读。";
+        if (promptForSelection) this.selectionDialog = true;
+      } else if (temporaryCatalogFailure(error)) {
+        this.studentRecovery = "暂时无法核对走班，已保留原选择。";
+      } else throw error;
+      this.studentScopePending = false;
+      if (this.feedAudience === "student") {
+        await joinBeforeRead(this);
+        await this.loadStudentFeed({isCurrent: current});
       }
     } catch (error) {
-      this.studentError = describeApiError(error, "加载学校和班级失败");
+      if (!current()) return;
+      if (error.response?.data?.code === "ADMIN_CLASS_NOT_FOUND") {
+        this.clearStudentSelection();
+        this.studentNotice = "原行政班已停用，请重新选择班级。";
+        if (promptForSelection) this.selectionDialog = true;
+      } else if (temporaryCatalogFailure(error)) {
+        this.studentRecovery = "暂时无法加载班级信息，联网后会重新核对。";
+      } else {
+        if (this.feedAudience === "student") this.clearFeedSnapshot();
+        this.studentError = describeApiError(error, "加载学校和班级失败");
+      }
     } finally {
-      this.studentLoading = false;
+      if (current()) this.studentLoading = false;
     }
   },
 
@@ -124,14 +200,13 @@ export const boardActions = {
     return {schoolId, term, grades, administrativeClasses, subjects};
   },
 
-  async loadSchool(schoolId, {preserveSelection = false} = {}) {
-    const catalog = await this.fetchSchoolCatalog(schoolId);
+  applySchoolCatalog(catalog) {
     this.term = catalog.term;
     this.grades = catalog.grades;
     this.administrativeClasses = catalog.administrativeClasses;
     this.studentSubjects = catalog.subjects;
-    if (!preserveSelection || this.selection.schoolId !== schoolId) {
-      this.selection = {schoolId, courseGroupIds: {}};
+    if (this.selection.schoolId !== catalog.schoolId) {
+      this.selection = {schoolId: catalog.schoolId, courseGroupIds: {}};
       this.courseOptions = null;
       this.selectionIssues = [];
       this.selectionNeedsConfirmation = false;
@@ -168,12 +243,11 @@ export const boardActions = {
       });
     } catch (error) {
       if (!isCurrent()) return;
+      if (error.response?.data?.code !== "STUDENT_SELECTION_INVALID") throw error;
       const issues = error.response?.data?.data?.issues || [];
       let refreshedOptions = options;
-      if (error.response?.data?.code === "STUDENT_SELECTION_INVALID") {
-        try { refreshedOptions = await classworksV2Api.courseOptions(administrativeClassId); }
-        catch { /* Retain the draft when its catalog cannot be read. */ }
-      }
+      try { refreshedOptions = await classworksV2Api.courseOptions(administrativeClassId); }
+      catch { /* Retain the draft when its catalog cannot be read. */ }
       if (!isCurrent()) return;
       if (onInvalid) onInvalid(issues, refreshedOptions);
       else {
@@ -184,6 +258,23 @@ export const boardActions = {
       throw error;
     }
     if (!isCurrent()) return;
+    const selection = {
+      schoolId,
+      schoolName: school.name,
+      termId: (catalog ? catalog.term : this.term)?.id,
+      administrativeClassId,
+      administrativeClassName: administrativeClass.name,
+      courseGroupIds: validation.normalized.courseGroupIds,
+      declinedSubjectIds: validation.normalized.declinedSubjectIds,
+      confirmedAt: validation.confirmedAt,
+    };
+    // A refused storage write must leave the current board and draft intact.
+    saveSelection(selection);
+    this.selectionStorageFailed = false;
+    const version = ++this.studentBootstrapVersion;
+    this.studentScopePending = false;
+    this.studentLoading = false;
+    this.studentRecovery = "";
     const oldWorkspaceIds = this.selectedWorkspaceIds;
     if (catalog) {
       this.term = catalog.term;
@@ -192,111 +283,131 @@ export const boardActions = {
       this.studentSubjects = catalog.subjects;
     }
     this.courseOptions = options;
-    const sanitizedCourseGroupIds = validation.normalized.courseGroupIds;
-    this.selection = {
-      schoolId,
-      schoolName: school.name,
-      termId: this.term?.id,
-      administrativeClassId,
-      administrativeClassName: administrativeClass.name,
-      courseGroupIds: sanitizedCourseGroupIds,
-      declinedSubjectIds: validation.normalized.declinedSubjectIds,
-      confirmedAt: validation.confirmedAt,
-    };
+    this.selection = selection;
     this.selectionIssues = validation.issues || [];
     this.selectionNeedsConfirmation = false;
-    saveSelection(this.selection);
-    if (this.feedAudience === "student") {
-      leaveWorkspaces(oldWorkspaceIds);
-      joinWorkspaces(this.realtimeWorkspaceIds);
-    }
+    this.studentError = "";
+    this.studentNotice = "";
     this.selectionDialog = false;
+    if (this.feedAudience === "student") {
+      if (this.studentFeedScope !== studentFeedScope(this)) this.clearFeedSnapshot();
+      leaveWorkspaces(oldWorkspaceIds);
+      await joinBeforeRead(this);
+    }
+    if (version !== this.studentBootstrapVersion) return;
     if (this.feedAudience === "student") await this.loadStudentFeed();
   },
 
   clearStudentSelection() {
+    this.studentBootstrapVersion++;
+    this.studentScopePending = false;
+    this.studentLoading = false;
+    this.studentRecovery = "";
     if (this.feedAudience === "student") leaveWorkspaces(this.selectedWorkspaceIds);
     this.selection = {};
     this.courseOptions = null;
-    this.feed = []; this.feedPreparations = [];
-    this.feedLoadError = "";
-    this.feedUsingCache = false;
+    if (this.feedAudience === "student") {
+      this.clearFeedSnapshot();
+      this.feedLoading = false;
+      feedRequest += 1;
+      clearTimeout(transitionTimer);
+      transitionTimer = null;
+    }
     this.studentNotice = "";
     this.selectionIssues = [];
     this.selectionNeedsConfirmation = false;
-    feedRequest += 1;
-    clearTimeout(transitionTimer);
-    transitionTimer = null;
-    localStorage.removeItem(SELECTION_KEY);
+    persistRefreshedSelection(this);
     joinWorkspaces(this.realtimeWorkspaceIds);
   },
 
-  async loadStudentFeed({isCurrent = () => true} = {}) {
-    if (!isCurrent()) return;
-    const requestId = ++feedRequest;
-    if (this.selectedWorkspaceIds.length === 0) {
-      if (this.feedAudience === "student") {
+  async loadStudentFeed({isCurrent = () => true, force = false} = {}) {
+    if (!isCurrent() || this.studentScopePending || this.feedAudience !== "student") return;
+    return sharedRead(this, "student", studentFeedScope(this), force, async track => {
+      const requestId = ++feedRequest;
+      if (this.selectedWorkspaceIds.length === 0) {
+        this.clearFeedSnapshot();
+        this.feedLoading = false;
+        return;
+      }
+      const boardDate = this.boardDate;
+      let scope = studentFeedScope(this);
+      if (this.studentFeedScope !== scope) {
         this.clearFeedSnapshot();
       }
-      return;
-    }
-    const boardDate = this.boardDate;
-    if (this.feedBoardDate !== boardDate) {
-      this.clearFeedSnapshot();
-    }
-    this.feedLoading = true;
-    this.feedLoadError = "";
-    this.feedUsingCache = false;
-    this.studentError = "";
-    let selectionSnapshot = JSON.stringify(this.selection);
-    const current = () => requestId === feedRequest && this.feedAudience === "student" && isCurrent()
-      && this.boardDate === boardDate && JSON.stringify(this.selection) === selectionSnapshot;
-    try {
-      let result;
+      this.feedLoading = true;
+      if (!this.studentFeedReadAt) this.feedLoadError = "";
+      this.feedUsingCache = false;
+      let selectionSnapshot = JSON.stringify(this.selection);
+      const current = () => requestId === feedRequest && !this.studentScopePending && this.feedAudience === "student" && isCurrent()
+        && studentFeedScope(this) === scope && JSON.stringify(this.selection) === selectionSnapshot;
+      track(current);
       try {
-        result = await classworksV2Api.feed(this.selectedWorkspaceIds, boardDate, {isCurrent: current});
-      } catch (error) {
-        if (!current()) return;
-        if (error.response?.data?.code !== "WORKSPACE_NOT_FOUND" || !this.selection.administrativeClassId) throw error;
-        const optionsRequest = courseOptionsRequest;
-        let options;
+        let result;
         try {
-          options = await classworksV2Api.courseOptions(this.selection.administrativeClassId);
-        } catch { throw error; }
-        if (!current() || optionsRequest !== courseOptionsRequest) return;
-        if (options?.administrativeClass?.id !== this.selection.administrativeClassId) throw error;
-        const sanitized = sanitizeCourseGroupIds(options, this.selection.courseGroupIds);
-        if (JSON.stringify(sanitized) === JSON.stringify(this.selection.courseGroupIds || {})) throw error;
-        const oldWorkspaceIds = this.selectedWorkspaceIds;
-        this.selection = {...this.selection, courseGroupIds: sanitized, confirmedAt: null};
-        selectionSnapshot = JSON.stringify(this.selection);
-        saveSelection(this.selection);
-        this.courseOptions = options;
-        this.selectionNeedsConfirmation = true;
-        this.selectionIssues = [];
-        this.studentNotice = "班级配置已经更新，已移除失效的走班选择；其他班级作业仍可查看，请重新确认选班。";
-        this.selectionDialog = true;
-        leaveWorkspaces(oldWorkspaceIds);
-        joinWorkspaces(this.realtimeWorkspaceIds);
-        // Retry once with the remaining valid spaces; never loop on catalog/feed disagreement.
-        result = await classworksV2Api.feed(this.selectedWorkspaceIds, boardDate, {isCurrent: current});
+          result = await classworksV2Api.feed(this.selectedWorkspaceIds, boardDate, {isCurrent: current, studentIndex: true});
+        } catch (error) {
+          if (!current()) return;
+          if (error.response?.data?.code !== "WORKSPACE_NOT_FOUND" || !this.selection.administrativeClassId) throw error;
+          this.clearFeedSnapshot();
+          const optionsRequest = courseOptionsRequest;
+          let options;
+          try {
+            options = await classworksV2Api.courseOptions(this.selection.administrativeClassId);
+          } catch { throw error; }
+          if (!current() || optionsRequest !== courseOptionsRequest) return;
+          if (options?.administrativeClass?.id !== this.selection.administrativeClassId) throw error;
+          const sanitized = sanitizeCourseGroupIds(options, this.selection.courseGroupIds);
+          if (JSON.stringify(sanitized) === JSON.stringify(this.selection.courseGroupIds || {})) throw error;
+          const oldWorkspaceIds = this.selectedWorkspaceIds;
+          this.selection = {...this.selection, courseGroupIds: sanitized, confirmedAt: null};
+          scope = studentFeedScope(this);
+          selectionSnapshot = JSON.stringify(this.selection);
+          persistRefreshedSelection(this);
+          this.courseOptions = options;
+          this.selectionNeedsConfirmation = true;
+          this.selectionIssues = [];
+          this.studentNotice = "班级配置已经更新，已移除失效的走班选择；其他班级作业仍可查看，请重新确认选班。";
+          this.selectionDialog = true;
+          leaveWorkspaces(oldWorkspaceIds);
+          await joinBeforeRead(this);
+          if (!current()) return;
+          // Retry once with the remaining valid spaces; never loop on catalog/feed disagreement.
+          result = await classworksV2Api.feed(this.selectedWorkspaceIds, boardDate, {isCurrent: current, studentIndex: true});
+        }
+        if (!current()) return;
+        if (result.items?.some(row => row.summaryOnly)) {
+          const first = studentPageItems(organizePublicationFeed(result.items), STUDENT_PAGE_SIZE);
+          const details = await resolveStudentPage(first,
+            ids => classworksV2Api.studentFeedDetails(this.selectedWorkspaceIds, boardDate, ids), current);
+          if (!current()) return;
+          const byId = new Map(details.map(row => [row.id, row]));
+          result.items = result.items.map(row => byId.get(row.id) || row);
+        }
+        this.studentFeedScope = scope;
+        this.studentFeedReadAt = Date.now();
+        this.feedLoadError = "";
+        this.feed = result.items || []; this.feedPreparations = result.preparations || [];
+        this.feedGeneratedAt = result.generatedAt;
+        this.feedBoardDate = boardDate;
+        feedServerClock.record(result.generatedAt);
+        this.scheduleFeedTransition(result.nextTransitionAt, {generatedAt: result.generatedAt, online: true});
+      } catch (error) {
+        if (current()) {
+          if (!isTransientScreenRequestError(error) || this.studentFeedScope !== scope) this.clearFeedSnapshot();
+          this.feedLoadError = describeApiError(error, "加载作业失败");
+        }
+      } finally {
+        if (requestId === feedRequest) this.feedLoading = false;
       }
-      if (!current()) return;
-      this.feed = result.items || []; this.feedPreparations = result.preparations || [];
-      this.feedGeneratedAt = result.generatedAt;
-      this.feedBoardDate = boardDate;
-      feedServerClock.record(result.generatedAt);
-      this.scheduleFeedTransition(result.nextTransitionAt, {generatedAt: result.generatedAt, online: true});
-    } catch (error) {
-      if (current()) {
-        this.feed = []; this.feedPreparations = [];
-        this.feedGeneratedAt = null;
-        this.feedBoardDate = null;
-        this.feedLoadError = describeApiError(error, "加载作业失败");
-      }
-    } finally {
-      if (requestId === feedRequest) this.feedLoading = false;
-    }
+    });
+  },
+
+  async loadStudentDetails(items, signal) {
+    const feed = this.feed;
+    const scope = this.studentFeedScope;
+    return resolveStudentPage(items,
+      ids => classworksV2Api.studentFeedDetails(this.selectedWorkspaceIds, this.boardDate, ids, signal),
+      () => !signal?.aborted && this.feed === feed && scope === studentFeedScope(this) && this.feedAudience === "student");
   },
 
   async loadScreenFeed({isCurrent = () => true} = {}) {
@@ -368,6 +479,39 @@ export const boardActions = {
     }
   },
 
+  async refreshAfterTrash(op, {confirmed = true} = {}) {
+    const bindingId = this.screenSession?.binding.id;
+    const isScreen = this.feedAudience === "screen" && bindingId;
+    if (isScreen) invalidateTrashCache(bindingId, op);
+    if (confirmed && op.action === "TRASH") {
+      const removeTarget = item => {
+        if (item.id !== op.publicationId || item.revision > op.revision ||
+            !item.targets?.some(t => t.workspaceId === op.workspaceId)) return [item];
+        const targets = item.targets.filter(t => t.workspaceId !== op.workspaceId);
+        return targets.length ? [{...item, targets}] : [];
+      };
+      if (!op.boardDate || op.boardDate === this.boardDate) {
+        this.feed = this.feed.flatMap(removeTarget);
+        this.feedPreparations = this.feedPreparations.flatMap(removeTarget);
+      }
+      if (this.feedAudience === "teacher") {
+        this.teacherPublications = this.teacherPublications.flatMap(removeTarget);
+      }
+    }
+    const active = this.loadActiveFeed({force: true});
+    if (isScreen && op.boardDate !== this.boardDate) {
+      const version = feedRequest, token = getClassroomScreenToken();
+      const scope = normalizeScreenFeedScope(this.screenSession);
+      const current = () => version === feedRequest && this.screenSession?.binding.id === bindingId &&
+        getClassroomScreenToken() === token && this.feedAudience === "screen";
+      try {
+        const result = await classworksV2Api.classroomScreenFeed(op.boardDate, {isCurrent: current});
+        if (current()) saveCachedScreenFeed(bindingId, op.boardDate, result, undefined, scope);
+      } catch { /* Keep the invalidated snapshot absent until a successful read. */ }
+    }
+    await active;
+  },
+
   async loadActiveFeed(options) {
     return this.feedAudience === "screen"
       ? this.loadScreenFeed(options)
@@ -402,15 +546,21 @@ export const boardActions = {
   },
 
   async setFeedAudience(audience) {
-    const nextAudience = audience === "screen" && this.screenSession ? "screen" : "student";
-    if (nextAudience === this.feedAudience) return this.loadActiveFeed();
-    const oldWorkspaceIds = this.activeWorkspaceIds;
-    leaveWorkspaces(oldWorkspaceIds);
-    this.feedAudience = nextAudience;
-    resetTransitionTracking();
-    this.clearFeedSnapshot();
-    joinWorkspaces(this.realtimeWorkspaceIds);
-    return this.loadActiveFeed();
+    if (this.feedAudience !== audience) {
+      leaveWorkspaces(this.activeWorkspaceIds);
+      this.studentBootstrapVersion++;
+      this.studentLoading = false;
+      this.feedLoading = false;
+      feedRequest++;
+      this.feedAudience = audience;
+      resetTransitionTracking();
+      this.clearFeedSnapshot();
+    }
+    if (audience === "student") return this.bootstrapStudent({promptForSelection: false});
+    if (audience === "screen" && this.screenSession) {
+      joinWorkspaces(this.realtimeWorkspaceIds);
+      return this.loadScreenFeed();
+    }
   },
 
   scheduleFeedTransition(nextTransitionAt, {generatedAt = null, online = true} = {}) {
@@ -438,10 +588,10 @@ export const boardActions = {
       resetTransitionTracking();
       return;
     }
-    transitionTimer = setTimeout(() => this.loadActiveFeed(), delay);
+    transitionTimer = setTimeout(() => this.loadActiveFeed({force: true}), delay);
   },
 
-  startRealtime() {
+  startRealtime({activeRole = () => this.feedAudience, startup} = {}) {
     realtimeCleanup.forEach((cleanup) => cleanup?.());
     realtimeCleanup = [];
     clearTimeout(refreshTimer);
@@ -450,23 +600,54 @@ export const boardActions = {
     fallbackTimer = null;
     let disposed = false;
     let running = null;
+    let starting = Boolean(startup);
     let pending = false;
-    let pendingPublications = false;
-    realtimeCleanup.push(() => { disposed = true; pending = false; });
+    let pendingResume = false;
+    let retryTimer = null;
+    let retryCount = 0;
+    const needsRecovery = () => (activeRole() === "student" && this.studentRecovery) ||
+      (activeRole() === "teacher" && this.teacherRecovery);
+    realtimeCleanup.push(() => { disposed = true; pending = false; clearTimeout(retryTimer); });
+    // A socket can reconnect before HTTP is healthy. Bound retries per wakeup.
+    const retryAfterResume = () => {
+      clearTimeout(retryTimer);
+      if (!needsRecovery()) { retryCount = 0; return; }
+      if (disposed || retryCount >= 3 || navigator.onLine === false || document.visibilityState === "hidden") return;
+      retryTimer = setTimeout(() => {
+        if (needsRecovery()) resume();
+      }, 1000 * 2 ** retryCount++);
+    };
+    const visible = () => activeRole() === "screen" || document.visibilityState !== "hidden";
     const drain = () => {
-      if (disposed || running) return running;
+      if (disposed || running || !visible()) return running;
       running = (async () => {
-        while (pending && !disposed) {
-          const publications = pendingPublications;
+        while (pending && !disposed && visible()) {
+          // Include manual and bootstrap reads. Arrivals while waiting collapse
+          // into the same trailing pass, never into the pre-event response.
+          const reads = activeReads(this, activeRole());
+          if (reads.length) {
+            await Promise.allSettled(reads);
+            continue;
+          }
+          const resume = pendingResume;
+          pendingResume = false;
           pending = false;
-          pendingPublications = false;
           // Wait for every request, even if one fails, before draining new events.
-          const tasks = [() => this.loadActiveFeed({isCurrent: () => !disposed})];
-          if (this.isTeacherSignedIn) {
-            if (publications) tasks.push(() => this.refreshTeacherPublications());
-            tasks.push(() => this.refreshTeacherActionCenter());
+          const recoverStudent = resume && this.studentRecovery && activeRole() === "student";
+          const tasks = [];
+          if (recoverStudent) {
+            if (!this.studentLoading) tasks.push(() => this.bootstrapStudent({promptForSelection: false}));
+          } else if (activeRole() !== "teacher") {
+            tasks.push(() => this.loadActiveFeed({isCurrent: () => !disposed}));
+          }
+          if (resume && this.teacherRecovery && activeRole() === "teacher") {
+            if (!this.teacherLoading) tasks.push(() => this.bootstrapTeacher());
+          } else if (activeRole() === "teacher" && this.isTeacherSignedIn) {
+            tasks.push(() => this.refreshTeacherPublications({initial: true}));
+            tasks.push(() => this.refreshTeacherActionCenter({initial: true}));
           }
           await Promise.allSettled(tasks.map(task => Promise.resolve().then(task)));
+          if (resume) retryAfterResume();
         }
       })().finally(() => {
         running = null;
@@ -474,16 +655,31 @@ export const boardActions = {
       });
       return running;
     };
-    const requestRefresh = ({immediate = false, publications = true} = {}) => {
+    const requestRefresh = ({immediate = false, resume = false} = {}) => {
       if (disposed) return;
+      pendingResume ||= resume;
       pending = true;
-      pendingPublications ||= publications;
       if (running) return running;
-      clearTimeout(refreshTimer);
-      if (immediate) return drain();
-      refreshTimer = setTimeout(drain, 250);
+      if (immediate) {
+        clearTimeout(refreshTimer);
+        refreshTimer = null;
+        return drain();
+      }
+      refreshTimer ??= setTimeout(() => {
+        refreshTimer = null;
+        drain();
+      }, 250);
     };
     const refresh = () => requestRefresh();
+    const publicationChanged = () => {
+      // A read begun before this event must not repopulate the screen cache
+      // while the debounced replacement is waiting for earlier reads to drain.
+      if (!disposed && this.feedAudience === "screen" && this.screenSession?.publicationTrash) {
+        feedRequest++;
+        this.feedLoading = false;
+      }
+      refresh();
+    };
     for (const event of [
       "publication.feed.changed",
       "publication.created",
@@ -492,28 +688,63 @@ export const boardActions = {
       "publication.certified",
       "publication.restored",
     ]) {
-      realtimeCleanup.push(socketOn(event, refresh));
+      realtimeCleanup.push(socketOn(event, publicationChanged));
     }
-    realtimeCleanup.push(onConnect(() => {
-      joinWorkspaces(this.realtimeWorkspaceIds);
-      // Socket events missed during a disconnect are not replayed by the server.
-      refresh();
+    let joinRetries = 0, rejoinTimer;
+    realtimeCleanup.push(() => clearTimeout(rejoinTimer));
+    realtimeCleanup.push(socketOn("workspaces-joined", result => {
+      if (joinedAfterRead(this, result)) refresh();
     }));
-    const resume = () => {
-      if (navigator.onLine !== false && document.visibilityState !== "hidden") refresh();
+    realtimeCleanup.push(socketOn("workspaces-join-error", () => {
+      if (disposed || rejoinTimer || joinRetries >= 3) return;
+      rejoinTimer = setTimeout(() => {
+        rejoinTimer = null;
+        joinWorkspaces(this.realtimeWorkspaceIds, {connectedOnly: true});
+        refresh();
+      }, 1000 * 2 ** joinRetries++);
+    }));
+    realtimeCleanup.push(onConnect(async () => {
+      joinRetries = 0;
+      clearTimeout(rejoinTimer);
+      rejoinTimer = null;
+      // During initial discovery there are no reads to reconcile yet. Each
+      // role will join its rooms and read after verifying the selection/account.
+      if (starting && ((activeRole() === "student" && this.studentScopePending) ||
+        (activeRole() === "teacher" && !this.account && this.teacherLoading))) return;
+      if (connectBeforeRead(this)) return;
+      await joinBeforeRead(this);
+      // Socket events missed during a disconnect are not replayed by the server.
+      requestRefresh({resume: true});
+    }));
+    const resume = (event) => {
+      if (event) retryCount = 0;
+      if (navigator.onLine !== false && document.visibilityState !== "hidden") requestRefresh({resume: true});
     };
-    const pageShown = (event) => { if (event.persisted) resume(); };
+    const pageShown = (event) => { if (event.persisted) resume(event); };
     window.addEventListener("online", resume);
     window.addEventListener("visibilitychange", resume);
     window.addEventListener("pageshow", pageShown);
     realtimeCleanup.push(() => window.removeEventListener("online", resume));
     realtimeCleanup.push(() => window.removeEventListener("visibilitychange", resume));
     realtimeCleanup.push(() => window.removeEventListener("pageshow", pageShown));
-    joinWorkspaces(this.realtimeWorkspaceIds);
+    // Subscribe before the first read settles. Coalesce invalidations received
+    // during that read, but never let an old role refresh the new one.
+    if (startup) {
+      running = Promise.allSettled([startup]).then(() => {
+        starting = false;
+        running = null;
+        if (disposed) return;
+        if (pending) return drain();
+        retryAfterResume();
+      });
+    } else {
+      joinWorkspaces(this.realtimeWorkspaceIds);
+      retryAfterResume();
+    }
     fallbackTimer = setInterval(() => {
       if (document.visibilityState !== "hidden") {
-        if (this.activeWorkspaceIds.length > 0 || this.isTeacherSignedIn) {
-          return requestRefresh({immediate: true, publications: false});
+        if (this.activeWorkspaceIds.length > 0 || this.isTeacherSignedIn || this.teacherRecovery || this.studentRecovery) {
+          return requestRefresh({immediate: true, resume: true});
         }
       }
     }, 5 * 60 * 1000);

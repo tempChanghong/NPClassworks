@@ -11,7 +11,7 @@
           variant="tonal"
         >
           <v-icon
-            icon="mdi-monitor-check"
+            icon="mdi-monitor-account"
             size="34"
           />
         </v-avatar>

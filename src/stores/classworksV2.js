@@ -17,6 +17,7 @@ export const useClassworksV2Store = defineStore("classworks-v2", {
     courseOptions: null,
     studentSubjects: [],
     selection: loadSavedSelection(),
+    selectionStorageFailed: false,
     feed: [],
     feedPreparations: [],
     boardDate: todayBoardDate(),
@@ -24,6 +25,11 @@ export const useClassworksV2Store = defineStore("classworks-v2", {
     feedGeneratedAt: null,
     feedAudience: "student",
     studentLoading: false,
+    studentBootstrapVersion: 0,
+    studentScopePending: false,
+    studentRecovery: "",
+    studentFeedScope: "",
+    studentFeedReadAt: null,
     feedLoading: false,
     feedLoadError: "",
     feedUsingCache: false,
@@ -42,6 +48,10 @@ export const useClassworksV2Store = defineStore("classworks-v2", {
     teacherSubjects: [],
     teacherHomeworkSettingsBySchool: {},
     teacherPublications: [],
+    teacherHistoryPage: null,
+    teacherHistoryQuery: {},
+    teacherActionQuery: {},
+    teacherTrashEnabled: false,
     teacherActionCenter: {
       items: [],
       total: 0,
@@ -49,6 +59,10 @@ export const useClassworksV2Store = defineStore("classworks-v2", {
     },
     schoolMemberships: [],
     teacherLoading: false,
+    teacherRulesLoading: false,
+    teacherRecovery: false,
+    teacherHistoryError: "",
+    teacherActionsError: "",
     teacherPublicationsLoading: false,
     teacherActionCenterLoading: false,
     teacherError: "",
@@ -102,6 +116,7 @@ export const useClassworksV2Store = defineStore("classworks-v2", {
       return state.screenSession?.workspaces || [];
     },
     activeWorkspaceIds(state) {
+      if (state.feedAudience === "teacher" || (state.feedAudience === "student" && state.studentScopePending)) return [];
       if (state.feedAudience === "screen") {
         return (state.screenSession?.workspaces || []).map((workspace) => workspace.id);
       }

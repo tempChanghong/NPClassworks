@@ -8,9 +8,20 @@
       class="management-entry"
       aria-label="学校管理办理去向"
     >
-      <h1 class="text-h4 font-weight-bold">
-        学校管理
-      </h1>
+      <div class="d-flex flex-wrap align-center justify-space-between ga-2">
+        <h1 class="text-h4 font-weight-bold">
+          学校管理
+        </h1>
+        <v-btn
+          to="/"
+          replace
+          variant="text"
+          prepend-icon="mdi-arrow-left"
+          min-height="44"
+        >
+          返回作业板
+        </v-btn>
+      </div>
       <p>学校管理请使用 Windows 管理端 NPEduConsole。</p>
       <div
         v-if="requestedSchool !== undefined || requestedTerm !== undefined"
@@ -167,9 +178,20 @@
       variant="outlined"
     >
       <div class="management-entry">
-        <h1 class="text-h4 font-weight-bold">
-          学校管理
-        </h1>
+        <div class="d-flex flex-wrap align-center justify-space-between ga-2">
+          <h1 class="text-h4 font-weight-bold">
+            学校管理
+          </h1>
+          <v-btn
+            to="/"
+            replace
+            variant="text"
+            prepend-icon="mdi-arrow-left"
+            min-height="44"
+          >
+            返回作业板
+          </v-btn>
+        </div>
         <p
           v-if="checking"
           role="status"

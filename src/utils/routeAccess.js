@@ -11,6 +11,8 @@ const RETIRED_CLASSWORKS_PATHS = new Set([
   "/debug-init",
   "/debug-socket",
   "/list",
+  "/screen",
+  "/classroom-screen",
 ]);
 
 export function isDevelopmentOnlyPath(path) {

@@ -6,50 +6,28 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(Promise.all([
     caches.delete('external-resources'),
     caches.delete('uaf-cache'),
+    caches.delete('other-resources'),
   ]));
 });
 
-// 添加缓存管理消息处理
-self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'CACHE_KEYS') {
-    // 获取所有缓存键
-    caches.keys().then((cacheNames) => {
-      event.ports[0].postMessage({ cacheNames });
-    });
-  } else if (event.data && event.data.type === 'CACHE_CONTENT') {
-    // 获取特定缓存的内容
-    const cacheName = event.data.cacheName;
-    caches.open(cacheName).then((cache) => {
-      cache.keys().then((requests) => {
-        const urls = requests.map(request => request.url);
-        event.ports[0].postMessage({ cacheName, urls });
-      });
-    });
-  } else if (event.data && event.data.type === 'CLEAR_CACHE') {
-    // 清除特定缓存
-    const cacheName = event.data.cacheName;
-    caches.delete(cacheName).then((success) => {
-      event.ports[0].postMessage({ success, cacheName });
-    });
-  } else if (event.data && event.data.type === 'CLEAR_URL') {
-    // 清除特定URL的缓存
-    const cacheName = event.data.cacheName;
-    const url = event.data.url;
-    caches.open(cacheName).then((cache) => {
-      cache.delete(url).then((success) => {
-        event.ports[0].postMessage({ success, cacheName, url });
-      });
-    });
-  } else if (event.data && event.data.type === 'CLEAR_ALL_CACHES') {
-    // 清除所有缓存
-    caches.keys().then((cacheNames) => {
-      Promise.all(
-        cacheNames.map(name => caches.delete(name))
-      ).then(() => {
-        event.ports[0].postMessage({ success: true });
-      });
-    });
-  }
+// Older settings tabs can still send cleanup messages. Only manage
+// disposable runtime assets, never the app shell, prepared models or user data.
+const disposable = new Set(['assets-cache', 'sound-cache', 'pwa-cache', 'other-resources']);
+self.addEventListener('message', event => {
+  const port = event.ports?.[0];
+  const {type, cacheName, url} = event.data || {};
+  if (!port || !['CACHE_KEYS', 'CACHE_CONTENT', 'CLEAR_CACHE', 'CLEAR_URL', 'CLEAR_ALL_CACHES'].includes(type)) return;
+  event.waitUntil((async () => {
+    const cacheNames = (await caches.keys()).filter(name => disposable.has(name));
+    if (type === 'CACHE_KEYS') return port.postMessage({cacheNames});
+    if (type === 'CLEAR_ALL_CACHES') {
+      await Promise.all(cacheNames.map(name => caches.delete(name)));
+      return port.postMessage({success: true});
+    }
+    if (!cacheNames.includes(cacheName)) return port.postMessage({success: false, cacheName, urls: []});
+    if (type === 'CLEAR_CACHE') return port.postMessage({success: await caches.delete(cacheName), cacheName});
+    const cache = await caches.open(cacheName);
+    if (type === 'CLEAR_URL') return port.postMessage({success: await cache.delete(url), cacheName, url});
+    port.postMessage({cacheName, urls: (await cache.keys()).map(request => request.url)});
+  })().catch(() => port.postMessage({success: false})));
 });
-
-console.log('Cache Manager extension loaded');

@@ -3,6 +3,7 @@ import {readFileSync} from "node:fs";
 import test from "node:test";
 import {
   actionDialogState,
+  chooseAction,
   confirmAction,
   promptAction,
   settleActionDialog,
@@ -15,6 +16,18 @@ test("confirmAction resolves the selected action", async () => {
   settleActionDialog(true);
   assert.equal(await pending, true);
   assert.equal(actionDialogState.open, false);
+});
+
+test("choice dialogs distinguish cancel, discard and save without changing later confirmations", async () => {
+  for (const [confirm, alternative, expected] of [[false, false, null], [false, true, "alternative"], [true, false, "confirm"]]) {
+    const pending = chooseAction({alternativeText: "放弃修改"});
+    settleActionDialog(confirm, alternative);
+    assert.equal(await pending, expected);
+  }
+  const next = confirmAction();
+  assert.equal(actionDialogState.alternativeText, "");
+  settleActionDialog(false);
+  assert.equal(await next, false);
 });
 
 test("promptAction returns entered text and resets prior options", async () => {

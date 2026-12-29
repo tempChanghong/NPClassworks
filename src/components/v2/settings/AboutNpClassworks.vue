@@ -19,7 +19,7 @@
             NPClassworks
           </h2>
           <p class="about-hero__description text-medium-emphasis">
-            为学生、教师和班级大屏提供统一的作业与通知体验，并适配行政班、选科定班和走班教学并存的使用方式。
+            为学生和教师提供作业与通知服务，支持行政班、选科定班和走班教学。教室大屏请使用班笺。
           </p>
           <div class="d-flex flex-wrap ga-2 mt-4">
             <v-chip
@@ -27,7 +27,10 @@
               prepend-icon="mdi-tag-outline"
               variant="tonal"
             >
-              v{{ packageInfo.version }} · {{ packageInfo.codename }}（{{ packageInfo.codenameZh }}）
+              {{ packageInfo.releaseName }} · {{ packageInfo.codename }}（{{ packageInfo.codenameZh }}）
+            </v-chip>
+            <v-chip variant="tonal">
+              v{{ packageInfo.version }}
             </v-chip>
             <v-chip
               prepend-icon="mdi-web"
@@ -124,7 +127,7 @@
           星火动力由一群愿意把热爱变成作品的人共同建立。团队尊重每位创作者对作品的归属，也重视从想法、制作到长期维护的完整过程，希望让值得实现的创意获得持续成长的空间。
         </p>
         <p class="about-paragraph text-medium-emphasis mb-0">
-          NPClassworks 是星火动力在校园工具方向的一次实践：从班级里的实际使用出发，让作业发布、通知传达和大屏值守更清晰、更顺手，也更适合长期运行。
+          NPClassworks 是星火动力为校园设计的作业与通知工具。学生可以按班级查作业，教师可以发布、核对和修订作业。
         </p>
       </v-card-text>
     </v-card>
@@ -233,8 +236,8 @@ import classworksLogo from "@/assets/logo.svg";
 const features = [
   {
     icon: "mdi-account-group-outline",
-    title: "三种使用方式",
-    description: "分别面向学生、教师和班级大屏设计界面，让每种角色只看到当前真正需要的信息与操作。",
+    title: "两种使用方式",
+    description: "学生选班后查看作业，教师登录后管理自己负责的班级。",
   },
   {
     icon: "mdi-school-outline",
@@ -244,7 +247,7 @@ const features = [
   {
     icon: "mdi-history",
     title: "记录每次变化",
-    description: "通过教师确认、修订历史、离线队列和同步状态，让大屏录入既方便，也便于核对与恢复。",
+    description: "通过教师确认和修订历史，核对作业内容与变更记录。"
   },
 ];
 

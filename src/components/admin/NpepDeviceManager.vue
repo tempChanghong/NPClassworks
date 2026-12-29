@@ -116,13 +116,13 @@
             size="38"
           />
           <strong>当前没有已登记的互联设备。</strong>
-          <p>先开放对应班级大屏的网页配对，再由现场安装人员完成连接。</p>
+          <p>在教室电脑打开 NPEduTools 的「学校互联」，查找班级大屏后提交申请，或按学校设置使用班级管理口令。</p>
           <v-btn
             color="primary"
             variant="tonal"
             @click="openScreenConfiguration"
           >
-            前往班级大屏网页配对
+            查看班级大屏接入设置
           </v-btn>
         </div>
         <p
@@ -152,7 +152,7 @@
               </div>
               <div class="npep-device-badges">
                 <v-chip size="small">
-                  {{ npepStateName(effectiveState(device)) }}
+                  {{ effectiveState(device) !== device.state ? "授权时间待核对" : npepStateName(device.state) }}
                 </v-chip>
                 <v-chip
                   size="small"
@@ -259,7 +259,7 @@
             <h3 id="npep-configuration-title">
               连接与配置
             </h3>
-            <p>按实际任务展开设置。班级大屏网页配对和旧版桌面短码配对是两条不同流程。</p>
+            <p>找不到班级时，可在 NPEduTools 创建配对码，再由学校管理员审批。</p>
           </div>
         </div>
         <v-expansion-panels
@@ -269,7 +269,7 @@
         >
           <v-expansion-panel value="screen">
             <v-expansion-panel-title>
-              <div><strong>班级大屏网页配对</strong><span>开放现有大屏，现场由网页生成一次性码</span></div>
+              <div><strong>班级大屏接入设置</strong><span>管理班级口令与大屏预授权</span></div>
             </v-expansion-panel-title>
             <v-expansion-panel-text eager>
               <NpepPairingAccess
@@ -281,7 +281,7 @@
           </v-expansion-panel>
           <v-expansion-panel value="legacy">
             <v-expansion-panel-title>
-              <div><strong>旧版桌面短码配对</strong><span>仅用于从 NPEduTools 桌面端发起的配对申请</span></div>
+              <div><strong>桌面短码审批</strong><span>仅用于从 NPEduTools 桌面端发起的配对申请</span></div>
             </v-expansion-panel-title>
             <v-expansion-panel-text eager>
               <div
@@ -534,7 +534,7 @@
         <v-card-text>
           <p>{{ schoolName }} · {{ revoking.deviceName }} · {{ bindingName(revoking) }}</p>
           <p class="mt-3">
-            撤销后，这台 NPEduTools 不能继续上报状态，重新使用需要再次配对。网页大屏账号和 PIN 不受影响。
+            撤销后，这台 NPEduTools 不能继续上报状态，重新使用需要再次配对。班笺账号和 PIN 不受影响。
           </p>
         </v-card-text>
         <v-card-actions>

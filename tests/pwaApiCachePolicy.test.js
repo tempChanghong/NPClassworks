@@ -35,16 +35,25 @@ test("service worker keeps backend namespaces network-only across origins", () =
 
 test("service worker upgrade removes retired caches and preserves offline user data", async () => {
   const listeners = new Map();
-  const remaining = new Set(["external-resources", "uaf-cache", "sound-cache", "user-offline-data"]);
+  const remaining = new Set(["external-resources", "uaf-cache", "other-resources", "sound-cache", "user-offline-data"]);
   runInNewContext(cacheManager, {
     self: {addEventListener: (event, handler) => listeners.set(event, handler)},
-    caches: {delete: async (name) => remaining.delete(name)},
+    caches: {keys: async () => [...remaining], delete: async (name) => remaining.delete(name)},
     console: {log() {}},
   });
   let activation;
   listeners.get("activate")({waitUntil: (promise) => { activation = promise; }});
   await activation;
   assert.deepEqual([...remaining], ["sound-cache", "user-offline-data"]);
+  remaining.add("workbox-precache-v2");
+  remaining.add("npclassworks-handwriting-r19");
+  listeners.get("message")({data: {type: "CLEAR_ALL_CACHES"}, ports: []});
+  let reply;
+  listeners.get("message")({data: {type: "CLEAR_ALL_CACHES"}, ports: [{postMessage: message => { reply = message; }}],
+    waitUntil: promise => { activation = promise; }});
+  await activation;
+  assert.equal(reply.success, true);
+  assert.deepEqual([...remaining], ["user-offline-data", "workbox-precache-v2", "npclassworks-handwriting-r19"]);
 });
 
 test("school management permission discovery bypasses pre-upgrade caches", () => {

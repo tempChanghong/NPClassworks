@@ -1,6 +1,7 @@
 // Keep the full collection for refresh recovery; derive the current day's view
 // and every badge/count from the same items, including after midnight.
 export function todayActionCenter(center, boardDate) {
+  if (center?.view === "teacher" && center.filters.boardDate === boardDate) return center;
   const items = (center?.items || []).filter(item =>
     String(item.publication?.boardDate || "").slice(0, 10) === boardDate
     && item.publication?.isCertified !== true);

@@ -13,7 +13,7 @@
         <v-spacer />
         <v-btn
           color="primary"
-          prepend-icon="mdi-monitor-plus"
+          prepend-icon="mdi-plus-box-outline"
           variant="flat"
           @click="screenCreateDialog = true"
         >
@@ -96,7 +96,7 @@
           :items="screenStatusOptions"
           item-title="title"
           item-value="value"
-          label="值守状态"
+          label="大屏状态"
           variant="outlined"
         />
       </v-card-text>
@@ -127,6 +127,7 @@
                   {{ screenDutyName(screen.dutyState) }}
                 </v-chip>
                 <v-btn
+                  v-if="screen.dutyState !== 'NATIVE_LOGIN'"
                   :disabled="!['ONLINE', 'DEGRADED'].includes(screen.dutyState)"
                   size="small"
                   variant="text"
@@ -135,6 +136,7 @@
                   刷新数据
                 </v-btn>
                 <v-btn
+                  v-if="screen.dutyState !== 'NATIVE_LOGIN'"
                   :disabled="!['ONLINE', 'DEGRADED'].includes(screen.dutyState)"
                   size="small"
                   variant="text"
@@ -185,12 +187,14 @@
                   </template>
                   <v-list density="comfortable">
                     <v-list-item
+                      v-if="screen.dutyState !== 'NATIVE_LOGIN'"
                       :disabled="!['ONLINE', 'DEGRADED'].includes(screen.dutyState)"
                       prepend-icon="mdi-refresh"
                       title="刷新数据"
                       @click="issueScreenCommand(screen, 'REFRESH_DATA')"
                     />
                     <v-list-item
+                      v-if="screen.dutyState !== 'NATIVE_LOGIN'"
                       :disabled="!['ONLINE', 'DEGRADED'].includes(screen.dutyState)"
                       prepend-icon="mdi-reload"
                       title="重载页面"
@@ -282,7 +286,7 @@
         <v-btn
           color="primary"
           :loading="screenBusy"
-          prepend-icon="mdi-monitor-plus"
+          prepend-icon="mdi-plus-box-outline"
           @click="submitScreenCreate"
         >
           创建账号

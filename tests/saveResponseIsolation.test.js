@@ -12,6 +12,7 @@ const publication = id => ({id, revision: 1, type: "ASSIGNMENT", status: "PUBLIS
   targets: [{workspaceId: "class-a"}]});
 async function editor() {
   const store = h.newStore();
+  store.teacherSubjects = [{id: "math", name: "数学"}];
   store.eligibleTeacherWorkspaces = () => [h.workspace, {...h.workspace, id: "class-b"}];
   const component = await h.openComponent("/src/components/v2/PublicationComposer.vue", {editingPublication: publication("A")});
   await nextTick();
@@ -112,12 +113,22 @@ test("a late conflict detail response cannot reopen a conflict after switching e
 
 test("saving a conflict copy cannot mark later form edits as saved", async () => {
   const {store, state: s} = await editor();
-  s.conflictInput.value = {content: "冲突时输入", targetWorkspaceIds: ["class-a"]};
-  s.conflictFormSnapshot.value = JSON.stringify(s.form);
+  s.conflict.value = {status: "PUBLISHED", latestPublication: {...publication("A"), revision: 2}};
   s.form.content = "冲突提示后又改了";
-  store.publish = async input => ({...publication("copy"), ...input, status: "DRAFT"});
-  await s.saveConflictCopy();
-  assert.equal(s.form.content, "冲突提示后又改了");
+  const gate = deferred();
+  let submitted;
+  store.publish = async input => {
+    submitted = input;
+    await gate.promise;
+    return {...publication("copy"), ...input};
+  };
+  const saving = s.saveConflictCopy();
+  assert.equal(submitted.content, "冲突提示后又改了");
+  assert.equal(submitted.status, "DRAFT");
+  s.form.content = "另存期间的新输入";
+  gate.resolve();
+  await saving;
+  assert.equal(s.form.content, "另存期间的新输入");
   assert.notEqual(s.cleanForm.value, JSON.stringify(s.form));
   assert.equal(s.editingBase.value.id, "copy");
 });

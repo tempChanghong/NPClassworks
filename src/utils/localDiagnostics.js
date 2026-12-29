@@ -1,4 +1,4 @@
-import {showAppRecovery} from "./appRecovery.js";
+import {showAppRecovery, showResourceRecovery} from "./appRecovery.js";
 
 const STORAGE_KEY = "npclassworks-local-diagnostics:v1";
 const EVENT_NAME = "npclassworks:diagnostics-updated";
@@ -224,6 +224,7 @@ export function downloadDiagnosticBundle(bundle, filename = "npclassworks-diagno
 }
 
 export function installLocalDiagnostics(app) {
+  const chunkFailures = new WeakSet();
   const previousHandler = app.config.errorHandler;
   app.config.errorHandler = (error, instance, info) => {
     recordDiagnosticEvent({
@@ -233,7 +234,8 @@ export function installLocalDiagnostics(app) {
       message: error?.message || String(error),
       context: {component: instance?.$options?.name || "", info, stack: error?.stack || ""},
     });
-    showAppRecovery({
+    if (chunkFailures.has(error)) showResourceRecovery(error.message);
+    else showAppRecovery({
       kind: "application",
       title: "页面组件运行失败",
       message: "当前页面没有正常完成运行，可以重新加载或下载诊断包。",
@@ -244,6 +246,12 @@ export function installLocalDiagnostics(app) {
   };
   if (typeof window === "undefined" || window.__NP_LOCAL_DIAGNOSTICS_INSTALLED__) return;
   window.__NP_LOCAL_DIAGNOSTICS_INSTALLED__ = true;
+  // A stale tab may request a removed async component outside vue-router.
+  // Keep Vite's original rejection so loaders cannot treat it as a success.
+  window.addEventListener("vite:preloadError", ({payload}) => {
+    if (payload && typeof payload === "object") chunkFailures.add(payload);
+    showResourceRecovery(payload?.message);
+  });
   window.addEventListener("pagehide", () => flushDiagnosticSnapshots());
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") flushDiagnosticSnapshots();
@@ -259,12 +267,7 @@ export function installLocalDiagnostics(app) {
       context: {source: event.filename || event.target?.src || event.target?.href || "", line: event.lineno || 0, column: event.colno || 0, stack: event.error?.stack || ""},
     });
     if (isCriticalResource) {
-      showAppRecovery({
-        kind: "resource",
-        title: "新版页面资源载入失败",
-        message: "脚本或样式文件没有完整载入，可以清理资源缓存后重新加载。",
-        detail: event.target?.src || event.target?.href || "",
-      });
+      showResourceRecovery(event.target?.src || event.target?.href || "");
     }
   }, true);
   window.addEventListener("unhandledrejection", (event) => recordDiagnosticEvent({

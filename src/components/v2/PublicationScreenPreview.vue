@@ -3,18 +3,18 @@
     :model-value="true"
     max-width="1200"
     scrollable
-    aria-label="发布前大屏预览"
+    aria-label="发布前作业预览"
     @update:model-value="!$event && $emit('close')"
   >
     <v-card class="publication-screen-preview rounded-xl">
-      <v-card-title>大屏效果预览 · 尚未发布</v-card-title>
+      <v-card-title>作业预览 · 尚未发布</v-card-title>
       <v-card-text>
         <v-alert
           type="info"
           variant="tonal"
           class="mb-4"
         >
-          仅预览本次输入，不会保存或发送到大屏。实际字号、列数由各大屏设置决定，确认状态以服务器保存结果为准。
+          仅预览本次输入，内容尚未保存或发送。班笺会根据屏幕大小自动排版。
         </v-alert>
         <v-select
           v-model="targetId"
@@ -28,9 +28,7 @@
         </p>
         <HomeworkFeedGrid
           :publications="[visiblePublication]"
-          screen-mode
           preview-mode
-          :settings="{columns: 1, fontScale: 100}"
         />
         <p
           v-if="publication.correctionReason"

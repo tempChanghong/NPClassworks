@@ -216,16 +216,18 @@ test("NPEP approval retries retain identity; device pagination, stale observatio
     const configurationY = (await panel.locator(".npep-configuration").boundingBox()).y;
     expect(overviewY).toBeLessThan(configurationY);
     await expect(panel.getByLabel("8 位配对短码")).toBeHidden();
-    const screenPairingToggle = panel.locator(".npep-configuration").getByRole("button", {name: /班级大屏网页配对/});
-    await panel.getByRole("button", {name: "前往班级大屏网页配对"}).click();
+    const screenPairingToggle = panel.locator(".npep-configuration").getByRole("button", {name: /班级大屏接入设置/});
+    await expect(panel.getByText(/在教室电脑打开 NPEduTools/)).toBeVisible();
+    await expect(panel.getByText(/网页配对|网页生成一次性码/)).toHaveCount(0);
+    await panel.getByRole("button", {name: "查看班级大屏接入设置"}).click();
     await expect(panel.getByText("班级大屏预授权")).toBeVisible();
     await screenPairingToggle.click();
-    const legacyToggle = panel.getByRole("button", {name: /旧版桌面短码配对/});
-    await legacyToggle.click();
+    const approvalToggle = panel.getByRole("button", {name: /桌面短码审批/});
+    await approvalToggle.click();
     await panel.getByLabel("8 位配对短码").fill("abcd-2345");
-    await legacyToggle.click();
+    await approvalToggle.click();
     await expect(panel.getByLabel("8 位配对短码")).toBeHidden();
-    await legacyToggle.click();
+    await approvalToggle.click();
     await expect(panel.getByLabel("8 位配对短码")).toHaveValue("abcd-2345");
     await panel.getByRole("button", {name: "核对配对申请", exact: true}).click();
     await expect(panel.locator(".npep-candidate")).toContainText("教室本地工具");
@@ -239,7 +241,7 @@ test("NPEP approval retries retain identity; device pagination, stale observatio
     await approve.click();
     await expect(panel).toContainText("批准已保存");
     expect(approvalIds).toHaveLength(2); expect(approvalIds[0]).toBe(approvalIds[1]);
-    await legacyToggle.click();
+    await approvalToggle.click();
     await panel.getByRole("button", {name: "刷新互联设备", exact: true}).click();
     await expect(panel.locator(".npep-device")).toHaveCount(1);
     await expect(panel.getByRole("button", {name: "刷新互联设备", exact: true})).toBeEnabled();
@@ -339,7 +341,7 @@ test('NPEP school overview counts all pages, filters on server and keeps stale o
     await overview.getByRole('textbox', {name: /搜索设备、班级或大屏名称/}).fill('找不到');
     await overview.getByRole('button', {name: '搜索', exact: true}).click();
     await expect(panel).toContainText('没有匹配当前筛选');
-    await expect(panel.getByRole('button', {name: '前往班级大屏网页配对'})).toHaveCount(0);
+    await expect(panel.getByRole('button', {name: '查看班级大屏接入设置'})).toHaveCount(0);
     await overview.getByRole('textbox', {name: /搜索设备、班级或大屏名称/}).fill('');
     await overview.getByRole('button', {name: /待检查/}).click();
     await expect(panel.locator('.npep-device')).toHaveCount(6);
@@ -391,7 +393,7 @@ test("NPEP ignores a late short-code response after the panel closes", async ({b
   try {
     await navigateAdmin(page, "NPEP");
     await expect(page.locator(".npep-device-manager")).toContainText("当前没有已登记");
-    await page.locator(".npep-device-manager").getByRole("button", {name: /旧版桌面短码配对/}).click();
+    await page.locator(".npep-device-manager").getByRole("button", {name: /桌面短码审批/}).click();
     await page.getByLabel("8 位配对短码").fill("ABCD2345");
     await page.getByRole("button", {name: "核对配对申请", exact: true}).click();
     await expect.poll(() => entered).toBe(true);
@@ -748,8 +750,14 @@ test("screen list preserves its snapshot after HTTP failure and shows fresh stat
     await expect(panel).toContainText("一班大屏");
     await expect(panel).not.toContainText("当前学校还没有大屏账号");
     await m.page.unroute(`${api}/api/v2/admin/schools/school/classroom-screens`);
+    await m.page.route(`${api}/api/v2/admin/schools/school/classroom-screens`, route => route.fulfill({json: {data: [
+      {id: "screen-a", name: "一班大屏", isActive: true, dutyState: "NATIVE_LOGIN", nativeScreenLoginAt: new Date().toISOString()},
+    ]}}));
     await panel.getByRole("button", {name: "刷新大屏列表", exact: true}).click();
     await expect(panel.locator(".screen-list-status .v-alert")).toHaveCount(0);
+    await expect(panel).toContainText("班笺已登录");
+    await expect(panel).toContainText("不监测实时在线状态");
+    await expect(panel).not.toContainText("重载页面");
     expect(m.errors).toEqual([]);
   } finally { await m.context.close(); }
 });
@@ -761,12 +769,12 @@ test("quick settings retain edits typed after saving and still warn before leavi
   let release = () => {}, sent = null;
   const receiptReads = [];
   const gate = new Promise(resolve => { release = resolve; });
-  const {context, page} = await openAdmin(browser, 1440, "ADMIN", {}, "screens", async context => {
+  const {context, page} = await openAdmin(browser, 1440, "ADMIN", {}, "teachers", async context => {
     await context.route(`${origin}/.well-known/npclassworks-deployment.json`, route => route.fulfill({json: {
-      schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true, adminRetiredSections: ["teachers"],
+      schemaVersion: 1, apiBaseUrl: api, adminLegacyManagementEnabled: true, adminRetiredSections: ["screens"],
     }}));
     await context.route(`${api}/api/v2/setup/status`, route => route.fulfill({json: {data: {
-      state: "COMPLETED", supportsDesktopTeacherAllocation: true,
+      state: "COMPLETED", supportsDesktopScreenDutyHistory: true,
     }}}));
     await context.route(`${origin}/downloads/npeduconsole/**`, route => route.request().method() === "HEAD"
       ? route.fulfill({contentType: "application/zip", headers: {"Content-Length": "76890000"}})
@@ -787,7 +795,7 @@ test("quick settings retain edits typed after saving and still warn before leavi
   try {
     const card = page.locator(".v-card").filter({has: page.locator(".v-card-title", {hasText: "作业快捷截止时间"})});
     await expect(card.locator(".quick-deadline-row")).toHaveCount(1);
-    await expect(page.locator('.admin-navigation').getByText('教师分配', {exact: true})).toHaveCount(0);
+    await expect(page.locator('.admin-navigation').getByText('大屏设备', {exact: true})).toHaveCount(0);
     await expect(card.getByLabel("按钮名称", {exact: true})).toHaveValue("明早");
     await card.getByLabel("按钮名称", {exact: true}).fill("本次提交");
     await card.getByRole("button", {name: "保存截止时间", exact: true}).click();
@@ -874,9 +882,7 @@ for (const width of [1440, 540]) {
       const row = page.locator('.admin-entity-list .v-list-item').filter({has: page.locator('.v-list-item-title', {hasText: '一班大屏'})});
       await expect(row).toBeVisible();
       if (width > 959) await expect(page.locator(".admin-screen-scope")).toContainText("测试学校 · 当前学期");
-      const listTop = await page.locator(".admin-entity-list").boundingBox();
-      const deadlineTop = await page.getByText("作业快捷截止时间", {exact: true}).boundingBox();
-      expect(listTop.y).toBeLessThan(deadlineTop.y);
+      await expect(page.getByText("作业快捷截止时间", {exact: true})).toHaveCount(0);
       if (width > 959) {
         await expect(row.locator('.admin-row-actions--desktop')).toBeVisible();
         await expect(row.locator('.admin-row-actions--mobile')).toBeHidden();
@@ -998,7 +1004,7 @@ test.describe("versioned homework settings in school management", () => {
       const input = {label: "练习", text: "完成练习", group: "常用", subjectIds: ["math"], insertMode: "INLINE"};
       const states = {school: schoolHomeworkSettings("school", "明早", [input])};
       let writes;
-      const {context, page, errors} = await openAdmin(browser, width, "ADMIN", {}, "screens", async context => {
+      const {context, page, errors} = await openAdmin(browser, width, "ADMIN", {}, "teachers", async context => {
         writes = await mockVersionedHomeworkSettings(context, states);
       });
       try {
@@ -1017,7 +1023,6 @@ test.describe("versioned homework settings in school management", () => {
         expect(writes[0].body).not.toHaveProperty("quickInputs");
         expect(states.school.quickInputs).toEqual([input]);
         await expect(page.getByText("截止时间已保存；教师端和大屏刷新后生效。", {exact: true})).toBeVisible();
-        await navigateAdmin(page, "教师分配");
         const inputCard = page.locator(".v-card").filter({has: page.locator(".v-card-title", {hasText: "作业快捷输入"})});
         await expect(inputCard.getByLabel("按钮名称", {exact: true})).toHaveValue("练习");
         await inputCard.getByRole("button", {name: "删除此快捷词"}).click();
@@ -1037,9 +1042,10 @@ test.describe("versioned homework settings in school management", () => {
         expect(states.school.versions).toEqual({quickDeadlines: 3, quickInputs: 8});
         await expect(page.getByText("快捷词已保存；教师端和大屏刷新后生效。", {exact: true})).toBeVisible();
         await navigateAdmin(page, "大屏设备");
+        await expect(deadlineCard).toHaveCount(0);
+        await navigateAdmin(page, "教师分配");
         await page.reload();
         await expect(deadlineCard.locator(".v-select")).toContainText("下周一");
-        await navigateAdmin(page, "教师分配");
         await expect(inputCard).toContainText("当前已关闭快捷输入");
         expect(errors).toEqual([]);
       } finally { await context.close(); }
@@ -1054,7 +1060,7 @@ test.describe("versioned homework settings in school management", () => {
       const states = {school: schoolHomeworkSettings("school", "A配置"), "school-b": settingsB};
       const reads = [];
       let writes;
-      const {context, page, errors} = await openAdmin(browser, 1440, "ADMIN", {}, "screens", async context => {
+      const {context, page, errors} = await openAdmin(browser, 1440, "ADMIN", {}, "teachers", async context => {
         await context.route(url => url.origin === api && url.pathname === "/api/v2/me/schools", r => r.fulfill({json: {data: ["school", "school-b"].map(id => ({role: "ADMIN", school:
           {id, name: id === "school" ? "A学校" : "B学校", terms: [{id: id === "school" ? "term" : "term-b", name: "当前学期", status: "ACTIVE"}]},
         }))}}));

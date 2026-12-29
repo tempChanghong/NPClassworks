@@ -8,7 +8,7 @@ const school = {id: 'school', name: '试点学校', code: 'FIRST', teacherAuthMo
 const other = {id: 'other', name: '另一学校', code: 'OTHER', terms: [{id: 'other-term', name: '启用学期', status: 'ACTIVE'}]};
 const link = (section, target = {}) => origin + '/classworks-admin?' + new URLSearchParams({section, school: 'school', term: 'term', ...target});
 
-test('teacher retirement is gated independently, keeps exact bookmarks, and leaves the deadlines page actionable', async ({browser}, testInfo) => {
+test('teacher retirement is gated independently, keeps exact bookmarks, and guards deadline drafts when teachers are available', async ({browser}, testInfo) => {
   const policy = {schools: [school, other], sections: ['teachers'], available: true, version: '0.1.11'};
   let resumePolicy;
   const slow = new Promise(resolve => { resumePolicy = resolve; });
@@ -56,16 +56,21 @@ test('teacher retirement is gated independently, keeps exact bookmarks, and leav
     await page.setViewportSize({width: 390, height: 900});
     await page.screenshot({path: testInfo.outputPath('teachers-narrow.png')});
 
-    await page.goto(link('screens'));
+    await expect(page.locator('.quick-deadline-row__label')).toHaveCount(0);
+
+    // Quick deadlines now belong to teachers. Exercise the reverse retirement policy.
+    policy.sections = ['screens'];
+    await page.goto(link('teachers'));
     const label = page.locator('.quick-deadline-row__label input').first();
     await label.fill('保留下课草稿');
     const going = page.evaluate(query => document.querySelector('#app').__vue_app__.config.globalProperties.$router.push({path: '/classworks-admin', query}),
-      {section: 'teachers', school: 'school', term: 'term'});
+      {section: 'screens', school: 'school', term: 'term'});
     await page.getByRole('button', {name: '取消', exact: true}).click();
     await going;
     await expect(label).toHaveValue('保留下课草稿');
     expect(calls.some(([key, , method]) => key === 'homework-settings' && method === 'PUT')).toBe(false);
 
+    policy.sections = ['teachers'];
     policy.version = '0.1.10';
     await page.goto(link('teachers', exact));
     await expect(page.getByText(/原空间编号 original-room/)).toBeVisible();

@@ -15,7 +15,7 @@ export function startTestBackend(port = apiPort, {site = origin, createHttpServe
   let socketEvents = 0;
   let uploadsAvailable = true;
   let uploadRequests = [];
-  let screenFeedRequests = 0;
+  let studentFeedRequests = 0;
   let historyRows = [];
   let historyRequests = [];
   let commands = [];
@@ -42,7 +42,7 @@ export function startTestBackend(port = apiPort, {site = origin, createHttpServe
       io.disconnectSockets(true);
       items = []; versionChecks = []; roomJoins = 0; socketEvents = 0;
       uploadsAvailable = true; uploadRequests = [];
-      screenFeedRequests = 0;
+      studentFeedRequests = 0;
       historyRows = []; historyRequests = [];
       commands = []; commandAcknowledgements = []; serveSchoolsHtml = false; fakeNow = null;
       return reply({});
@@ -52,7 +52,7 @@ export function startTestBackend(port = apiPort, {site = origin, createHttpServe
       return reply({now: nowIso()});
     }
     if (path === "/__test/state") return reply({items, versionChecks, roomJoins, socketEvents, uploadRequests, historyRequests,
-      screenFeedRequests, commandAcknowledgements, connections: io.of("/").sockets.size,
+      studentFeedRequests, commandAcknowledgements, connections: io.of("/").sockets.size,
       classroomSubscribers: io.of("/").adapter.rooms.get(workspace.id)?.size || 0});
     if (path === "/__test/history") {
       const item = items[0];
@@ -150,7 +150,7 @@ export function startTestBackend(port = apiPort, {site = origin, createHttpServe
     }
     if (/^\/api\/v2\/publications\/[^/]+\/screen-deliveries$/.test(path)) return reply({screens: []});
     if (path.endsWith("/feed")) {
-      if (path === "/api/v2/classroom-screens/feed") screenFeedRequests++;
+      if (path === "/api/v2/publications/feed") studentFeedRequests++;
       const query = new URL(req.url, "http://localhost").searchParams;
       if (query.has("weekStart")) {
         const weekStart = query.get("weekStart"), weekView = query.get("weekView");
@@ -172,7 +172,7 @@ export function startTestBackend(port = apiPort, {site = origin, createHttpServe
       const existing = body.clientRequestId && items.find((item) => item.clientRequestId === body.clientRequestId);
       if (existing) return reply(existing);
       const now = nowIso();
-      const publication = {...body, id: `pub-${items.length + 1}`, type: body.type || "ASSIGNMENT", status: "PUBLISHED", revision: 1,
+      const publication = {...body, id: `pub-${items.length + 1}`, type: body.type || "ASSIGNMENT", status: body.status || "PUBLISHED", revision: 1,
         isCertified: path === "/api/v2/publications", author: account, subject, priority: body.priority || "NORMAL",
         publishAt: body.publishAt || now, updatedAt: now, createdAt: now,
         targets: [{workspaceId: workspace.id, workspace}]};

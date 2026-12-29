@@ -19,3 +19,11 @@ test("NPEP errors translate codes without displaying server text or request secr
   assert.match(npepErrorMessage({response: {data: {error: {code: "TEMPORARILY_UNAVAILABLE", message: "secret"}}}}), /未启用/);
   assert.ok(!npepErrorMessage({message: "secret", response: {data: {error: {message: "secret"}}}}).includes("secret"));
 });
+
+test("retired browser entry is distinct from expired pairing and occupied screens", () => {
+  const gone = data => npepErrorMessage({response: {status: 410, data}});
+  assert.match(gone({code: "BROWSER_SCREEN_RETIRED"}), /网页大屏已停用.*查找班级大屏/);
+  assert.match(gone({error: {code: "PAIRING_EXPIRED"}}), /申请已过期/);
+  assert.doesNotMatch(gone({}), /网页大屏/);
+  assert.match(npepErrorMessage({response: {data: {error: {code: "BINDING_OCCUPIED"}}}}), /申请换机/);
+});

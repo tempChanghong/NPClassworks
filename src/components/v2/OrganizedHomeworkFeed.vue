@@ -6,10 +6,18 @@
       :open="!screenMode && !compactControls"
       :class="{'screen-filter-disclosure': screenMode, 'student-filter-disclosure': compactControls}"
     >
-      <summary v-if="screenMode || compactControls">
+      <summary
+        v-if="screenMode || compactControls"
+        ref="filterSummary"
+      >
         筛选与排序 · {{ organized.visibleCount }} 项{{ hasFilters ? ' · 已启用筛选' : '' }}
-        <span v-if="compactControls && completionStats.total">
+        <span
+          v-if="compactControls && completionStats.total"
+          role="status"
+          aria-atomic="true"
+        >
           · 本机已完成 {{ completionStats.completed }}/{{ completionStats.total }}
+          <span v-if="completionStats.updated"> · {{ completionStats.updated }} 项有更新</span>
         </span>
       </summary>
       <v-card
@@ -53,6 +61,7 @@
           <v-spacer />
           <template v-if="completionEnabled && completionStats.total">
             <v-chip
+              v-if="!compactControls"
               color="success"
               prepend-icon="mdi-check-circle-outline"
               size="small"
@@ -62,7 +71,7 @@
               本机已完成 {{ completionStats.completed }}/{{ completionStats.total }}
             </v-chip>
             <v-chip
-              v-if="completionStats.updated"
+              v-if="!compactControls && completionStats.updated"
               color="warning"
               prepend-icon="mdi-update"
               size="small"
@@ -98,9 +107,18 @@
         </v-card-text>
       </v-card>
     </component>
+    <v-alert
+      v-if="completionPending"
+      class="mb-3"
+      type="warning"
+      variant="tonal"
+      density="compact"
+    >
+      完成标记暂时只保留在当前页面，下次标记或取消时会重试保存。
+    </v-alert>
 
     <section
-      v-if="organized.notices.length"
+      v-if="page.notices.length"
       class="feed-section feed-notices mb-5"
     >
       <div class="feed-section-heading">
@@ -140,7 +158,7 @@
       >
         <HomeworkFeedGrid
           :can-edit="canEdit"
-          :publications="organized.notices"
+          :publications="page.notices"
           :screen-mode="screenMode"
           :settings="settings"
           :current-time="now"
@@ -190,12 +208,13 @@
 
     <template v-else>
       <section
-        v-for="group in organized.assignmentGroups"
+        v-for="group in page.assignmentGroups"
         :key="group.id"
         class="feed-section mb-5"
       >
         <div
-          v-if="!compactControls || group.publications.length > 1"
+          role="heading"
+          aria-level="2"
           class="feed-section-heading"
         >
           <v-icon
@@ -203,16 +222,22 @@
             icon="mdi-book-open-page-variant"
           />
           <span>{{ group.name }}</span>
+          <span
+            v-if="group.sharedClass"
+            class="text-body-2 text-medium-emphasis"
+          >{{ group.sharedClass }}</span>
           <v-chip
             size="x-small"
             variant="tonal"
           >
-            {{ group.publications.length }}
+            {{ group.total }}
           </v-chip>
         </div>
         <HomeworkFeedGrid
           :can-edit="canEdit"
           :publications="group.publications"
+          :grouped="compactControls"
+          :shared-class="group.sharedClass"
           :screen-mode="screenMode"
           :settings="settings"
           :current-time="now"
@@ -224,6 +249,43 @@
         />
       </section>
     </template>
+
+    <v-alert
+      v-if="pageError"
+      variant="tonal"
+      type="warning"
+    >
+      {{ pageError }}
+      <v-btn
+        variant="text"
+        @click="retry++"
+      >
+        重试
+      </v-btn>
+      <v-btn
+        variant="text"
+        @click="$emit('refresh')"
+      >
+        刷新作业
+      </v-btn>
+    </v-alert>
+    <v-progress-linear
+      v-else-if="loadingPage"
+      aria-label="正在加载作业"
+      indeterminate
+    />
+    <div
+      v-else-if="loadDetails && organized.visibleCount > limit"
+      class="d-flex justify-center mb-5"
+    >
+      <v-btn
+        variant="tonal"
+        append-icon="mdi-chevron-down"
+        @click="limit += STUDENT_PAGE_SIZE"
+      >
+        加载更多 · 已显示 {{ limit }}/{{ organized.visibleCount }}
+      </v-btn>
+    </div>
 
     <v-empty-state
       v-if="showEmptyState"
@@ -255,11 +317,12 @@
 </template>
 
 <script setup>
-import {computed, onBeforeUnmount, onMounted, ref, useId, watch} from "vue";
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch} from "vue";
 import HomeworkFeedGrid from "@/components/v2/HomeworkFeedGrid.vue";
-import {SCREEN_DISPLAY_DEFAULTS} from "@/utils/screenDisplaySettings";
 import {organizePublicationFeed, publicationFilterOptions} from "@/utils/publicationFeed";
+import {STUDENT_PAGE_SIZE, studentPageItems} from "@/utils/studentFeedPage";
 import {
+  hasPendingCompletions,
   isStudentHomeworkCompleted,
   loadStudentHomeworkCompletions,
   setStudentHomeworkCompleted,
@@ -269,13 +332,14 @@ import {
 const props = defineProps({
   publications: {type: Array, default: () => []},
   screenMode: Boolean,
-  settings: {type: Object, default: () => ({...SCREEN_DISPLAY_DEFAULTS})},
+  settings: {type: Object, default: () => ({showSecondaryMetadata: true})},
   canEdit: {type: Function, default: () => false},
   excludeUrgentNotices: Boolean,
   completionEnabled: Boolean,
+  loadDetails: {type: Function, default: null},
   compactControls: Boolean,
 });
-defineEmits(["edit", "history", "focus"]);
+defineEmits(["edit", "history", "focus", "refresh"]);
 
 const subjectId = ref("");
 const workspaceId = ref("");
@@ -291,6 +355,8 @@ watch(() => props.publications.filter(item => item.type === "NOTICE")
   if (keys.some(key => !previousKeys.has(key))) noticesCollapsed.value = false;
 });
 const completionRecords = ref(props.completionEnabled ? loadStudentHomeworkCompletions() : {});
+const completionPending = ref(props.completionEnabled && hasPendingCompletions());
+const filterSummary = ref(null);
 const hideCompleted = ref(false);
 const now = ref(new Date());
 let minuteTimer;
@@ -311,8 +377,62 @@ const organized = computed(() => organizePublicationFeed(visiblePublications.val
 }));
 const screenAssignments = computed(() => organized.value.assignmentGroups
   .flatMap((group) => group.publications));
+const limit = ref(STUDENT_PAGE_SIZE);
+const bodies = ref(new Map());
+const loadingPage = ref(false);
+const pageError = ref("");
+const retry = ref(0);
+watch([subjectId, workspaceId, sortMode, hideCompleted], () => { limit.value = STUDENT_PAGE_SIZE; });
+watch(() => props.publications, () => { bodies.value = new Map(); }, {flush: "sync"});
+const selected = computed(() => props.loadDetails ? studentPageItems(organized.value, limit.value) : []);
+watch([selected, retry], async ([items], _, onCleanup) => {
+  const missing = items.filter(item => item.summaryOnly && !bodies.value.has(item.id));
+  pageError.value = "";
+  loadingPage.value = missing.length > 0;
+  if (!missing.length) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  try {
+    const rows = await props.loadDetails(missing, controller.signal);
+    if (!controller.signal.aborted) rows.forEach(row => bodies.value.set(row.id, row));
+  } catch (error) {
+    if (!controller.signal.aborted) pageError.value = error.response ? "加载作业失败，请重试" : error.message;
+  } finally {
+    if (!controller.signal.aborted) loadingPage.value = false;
+  }
+}, {immediate: true});
+// Use every target in the subject, even when a filter or a page hides other classes.
+const sharedClasses = computed(() => {
+  const classes = new Map();
+  if (!props.compactControls) return classes;
+  for (const row of props.publications) {
+    if (row.type !== "ASSIGNMENT" || !row.subjectId) continue;
+    const target = row.targets?.length === 1 ? row.targets[0] : null;
+    const workspace = target?.workspace;
+    const id = target?.workspaceId || workspace?.id;
+    const previous = classes.get(row.subjectId);
+    if (!id || !workspace?.name || workspace.type !== "ADMIN_CLASS" ||
+        (classes.has(row.subjectId) && (previous?.id !== id || previous.name !== workspace.name))) {
+      classes.set(row.subjectId, null);
+    } else classes.set(row.subjectId, {id, name: workspace.name});
+  }
+  return classes;
+});
+const page = computed(() => {
+  const rows = new Map(selected.value.map(row => [row.id, row.summaryOnly ? bodies.value.get(row.id) : row]));
+  const loaded = items => props.loadDetails ? items.map(item => rows.get(item.id)).filter(Boolean) : items;
+  return {
+    notices: loaded(organized.value.notices),
+    assignmentGroups: organized.value.assignmentGroups.map(group => ({
+      ...group,
+      sharedClass: sharedClasses.value.get(group.id)?.name || "",
+      total: group.publications.length,
+      publications: loaded(group.publications),
+    })).filter(group => group.publications.length),
+  };
+});
 const completionStats = computed(() => studentHomeworkCompletionStats(props.publications, completionRecords.value));
-const hasFilters = computed(() => Boolean(subjectId.value || workspaceId.value || sortMode.value !== "smart"));
+const hasFilters = computed(() => Boolean(subjectId.value || workspaceId.value || sortMode.value !== "smart" || hideCompleted.value));
 const showControls = computed(() => props.completionEnabled
   || hasFilters.value
   || options.value.subjects.length > 1
@@ -356,6 +476,7 @@ onBeforeUnmount(() => {
 });
 
 function resetFilters() {
+  hideCompleted.value = false;
   subjectId.value = "";
   workspaceId.value = "";
   sortMode.value = "smart";
@@ -363,10 +484,13 @@ function resetFilters() {
 
 function toggleCompletion(publication) {
   if (!props.completionEnabled) return;
+  const moveFocus = hideCompleted.value && props.compactControls;
   completionRecords.value = setStudentHomeworkCompleted(
     publication,
     !isStudentHomeworkCompleted(publication, completionRecords.value),
   );
+  completionPending.value = hasPendingCompletions();
+  if (moveFocus) nextTick(() => filterSummary.value?.focus());
 }
 </script>
 
@@ -374,7 +498,7 @@ function toggleCompletion(publication) {
 .screen-filter-disclosure { margin-bottom: 12px; }
 .screen-filter-disclosure > summary { cursor: pointer; padding: 8px 12px; font-size: 1rem; color: rgba(var(--v-theme-on-surface), 0.8); }
 .screen-filter-disclosure[open] > summary { margin-bottom: 8px; }
-.student-filter-disclosure { margin-bottom: 12px; }
+.student-filter-disclosure { margin-bottom: 4px; }
 .student-filter-disclosure > summary {
   cursor: pointer;
   min-height: 44px;
@@ -397,6 +521,8 @@ function toggleCompletion(publication) {
   font-size: 1.1rem;
   font-weight: 700;
   margin: 0 4px 10px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 700px) {
   .feed-control-select,

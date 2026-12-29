@@ -17,8 +17,7 @@ import {
   SETUP_STATUS_TIMEOUT_MS,
 } from '@/utils/setupStatusCache'
 import {recordDiagnosticEvent} from '@/utils/localDiagnostics'
-import {showAppRecovery} from '@/utils/appRecovery'
-import {readScreenTemporaryExit} from '@/utils/screenTemporaryExit'
+import {showResourceRecovery} from '@/utils/appRecovery'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -26,9 +25,11 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
-  const screen = readScreenTemporaryExit()
-  if (screen.bound && !screen.unlocked && !['/', '/settings', '/setup'].includes(to.path)) {
-    return {path: '/', replace: true}
+  const query = {...to.query}
+  if (query.mode === 'screen' || query.context === 'screen') {
+    if (query.mode === 'screen') delete query.mode
+    if (query.context === 'screen') delete query.context
+    return {path: to.path, query, hash: to.hash, replace: true}
   }
   if (isRetiredClassworksPath(to.path)) {
     return {path: '/', replace: true}
@@ -61,12 +62,7 @@ router.onError((err, to) => {
       message,
       context: {route: to?.path || ''},
     })
-    showAppRecovery({
-      kind: 'resource',
-      title: '新版页面资源载入失败',
-      message: '页面模块没有完整载入，可以清理资源缓存后重新加载。',
-      detail: message,
-    })
+    showResourceRecovery(message)
   }
   console.error(err)
 })

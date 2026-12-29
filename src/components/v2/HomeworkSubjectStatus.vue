@@ -1,7 +1,7 @@
 <template>
   <v-card
     v-if="rows.length && (!attentionOnly || hasAttention) && (!hideWhenAttention || !hasAttention)
-      && !store.feedLoading && (!store.feedLoadError || store.feedUsingCache)"
+      && (!store.feedLoading || store.feedAudience === 'student') && (!store.feedLoadError || store.feedUsingCache)"
     :class="compact ? 'subject-status--compact' : 'my-3 rounded-xl'"
     variant="tonal"
   >

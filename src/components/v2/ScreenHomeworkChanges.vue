@@ -12,7 +12,7 @@
         role="status"
         aria-live="polite"
       >
-        <v-icon icon="mdi-pencil-alert-outline" />
+        <v-icon icon="mdi-file-alert-outline" />
         <strong>作业有更新 · {{ changes.length }} 项，请核对已抄内容</strong>
         <v-spacer />
         <v-btn

@@ -11,14 +11,7 @@
       <p>请选择这台设备的使用方式。</p>
     </div>
 
-    <v-alert
-      v-if="schoolCount === 0"
-      class="mb-5"
-      type="warning"
-      variant="tonal"
-    >
-      当前服务器尚未配置学校。请由学校管理员完成首次初始化。
-    </v-alert>
+    <slot />
 
     <div class="oobe-role-grid">
       <button
@@ -37,8 +30,8 @@
           />
         </v-avatar>
         <span class="oobe-role-card__title">学生看作业</span>
-        <span class="oobe-role-card__description">选择行政班和自己的走班课程，不需要账号。</span>
-        <span class="oobe-role-card__action">开始选班 <v-icon icon="mdi-arrow-right" /></span>
+        <span class="oobe-role-card__description">选班即可查看，无需登录</span>
+        <span class="oobe-role-card__action"><v-icon icon="mdi-arrow-right" /></span>
       </button>
 
       <button
@@ -57,66 +50,31 @@
           />
         </v-avatar>
         <span class="oobe-role-card__title">教师工作台</span>
-        <span class="oobe-role-card__description">登录一次，管理自己负责的全部行政班和走班。</span>
-        <span class="oobe-role-card__action">教师登录 <v-icon icon="mdi-arrow-right" /></span>
-      </button>
-
-      <button
-        class="oobe-role-card"
-        type="button"
-        @click="$emit('select', 'screen')"
-      >
-        <v-avatar
-          color="info"
-          size="58"
-          variant="tonal"
-        >
-          <v-icon
-            icon="mdi-monitor-dashboard"
-            size="32"
-          />
-        </v-avatar>
-        <span class="oobe-role-card__title">班级大屏</span>
-        <span class="oobe-role-card__description">使用学校分配的大屏账号激活这台一体机。</span>
-        <span class="oobe-role-card__action">激活大屏 <v-icon icon="mdi-arrow-right" /></span>
-      </button>
-
-      <button
-        class="oobe-role-card oobe-role-card--admin"
-        type="button"
-        @click="$emit('admin')"
-      >
-        <v-avatar
-          color="warning"
-          size="58"
-          variant="tonal"
-        >
-          <v-icon
-            icon="mdi-shield-account-outline"
-            size="32"
-          />
-        </v-avatar>
-        <span class="oobe-role-card__title">学校管理员</span>
-        <span class="oobe-role-card__description">使用 Windows 管理端配置班级、教师账号和教室大屏。</span>
-        <span class="oobe-role-card__action">查看管理入口 <v-icon icon="mdi-open-in-new" /></span>
+        <span class="oobe-role-card__description">登录后布置和管理作业</span>
+        <span class="oobe-role-card__action"><v-icon icon="mdi-arrow-right" /></span>
       </button>
     </div>
 
-    <div class="text-caption text-medium-emphasis text-center mt-6">
-      之后可以在页面顶部切换学生和教师模式；班级大屏需验证 PIN 后才能临时退出。
+    <div class="text-caption text-medium-emphasis text-center mt-3">
+      <v-btn
+        variant="text"
+        size="small"
+        @click="$emit('admin')"
+      >
+        学校管理员
+      </v-btn>
     </div>
   </section>
 </template>
 
 <script setup>
-defineProps({schoolCount: {type: Number, default: 0}});
 defineEmits(["select", "admin"]);
 </script>
 
 <style scoped>
 .oobe-shell {
   margin: clamp(20px, 5vh, 64px) auto;
-  max-width: 1160px;
+  max-width: 850px;
 }
 .oobe-heading { margin-bottom: 32px; }
 .oobe-heading h1 {
@@ -142,7 +100,7 @@ defineEmits(["select", "admin"]);
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  min-height: 230px;
+  min-height: 180px;
   padding: 26px;
   text-align: left;
   transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
@@ -169,10 +127,27 @@ defineEmits(["select", "admin"]);
   gap: 5px;
   margin-top: 18px;
 }
-.oobe-role-card--admin { background: rgba(var(--v-theme-warning), 0.045); }
-@media (max-width: 760px) {
-  .oobe-shell { margin-top: 14px; }
+@media (max-width: 760px), (max-height: 620px) {
+  .oobe-shell { margin: 8px auto; }
+  .oobe-heading { margin-bottom: 18px; }
+  .oobe-heading img { width: 48px; height: 48px; }
+  .oobe-heading h1 { font-size: 1.35rem; margin: 8px 0; }
+  .oobe-heading p { font-size: .95rem; }
+  .oobe-role-grid { gap: 12px; }
+  .oobe-role-card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 10px;
+    padding: 14px 10px;
+    min-height: 0;
+  }
+  .oobe-role-card .v-avatar { grid-row: 1 / 3; }
+  .oobe-role-card__title { font-size: 1.1rem; margin: 0; }
+  .oobe-role-card__description { font-size: .8125rem; margin-top: 3px; }
+  .oobe-role-card__action { grid-area: 1 / 3 / 3 / 4; margin: 0; }
+}
+@media (max-width: 640px) {
   .oobe-role-grid { grid-template-columns: 1fr; }
-  .oobe-role-card { min-height: 190px; }
 }
 </style>

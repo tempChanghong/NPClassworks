@@ -2,10 +2,12 @@
   <v-dialog
     :model-value="modelValue"
     max-width="760"
-    @update:model-value="$emit('update:modelValue', $event)"
+    :persistent="saving"
+    scrollable
+    @update:model-value="cancel"
   >
     <v-card class="rounded-xl">
-      <v-card-title class="d-flex align-center pa-5">
+      <v-card-title class="d-flex align-center px-4 py-2">
         <v-icon
           class="mr-3"
           color="primary"
@@ -15,21 +17,15 @@
         <v-spacer />
         <v-btn
           v-if="store.selection.administrativeClassId"
+          :disabled="saving"
+          aria-label="取消选班"
           icon="mdi-close"
           variant="text"
-          @click="$emit('update:modelValue', false)"
+          @click="cancel"
         />
       </v-card-title>
 
-      <v-card-text class="px-5">
-        <v-alert
-          class="mb-5"
-          type="info"
-          variant="tonal"
-        >
-          先选择行政班，再为每个走班科目选择教学班或标记“我不修读该科”。选择保存在本机，可随时修改。
-        </v-alert>
-
+      <v-card-text class="px-4 py-3">
         <v-alert
           v-if="store.selectionNeedsConfirmation"
           class="mb-4"
@@ -41,6 +37,8 @@
 
         <v-select
           v-model="schoolId"
+          class="mb-4"
+          hide-details="auto"
           :disabled="saving"
           :items="store.schools"
           item-title="name"
@@ -53,7 +51,9 @@
 
         <v-select
           v-model="administrativeClassId"
-          :disabled="!schoolId || loadingOptions || saving"
+          class="mb-3"
+          hide-details="auto"
+          :disabled="!catalog || loadingOptions || saving"
           :items="catalog?.administrativeClasses || []"
           item-title="name"
           item-value="id"
@@ -70,22 +70,28 @@
           rounded
         />
 
-        <template v-if="courseOptions">
-          <div class="text-subtitle-1 font-weight-bold mb-2">
-            随行政班课程
-          </div>
-          <div class="d-flex flex-wrap ga-2 mb-5">
-            <v-chip
-              v-for="item in fixedSubjects"
-              :key="item.subject.id"
-              color="success"
-              prepend-icon="mdi-check-circle-outline"
-              variant="tonal"
-            >
-              {{ item.subject.name }} · {{ courseOptions.administrativeClass.name }}
-            </v-chip>
-          </div>
+        <v-alert
+          v-if="optionsError"
+          class="mb-3"
+          type="warning"
+          variant="tonal"
+        >
+          {{ optionsError }}
+          <v-btn
+            variant="text"
+            @click="loadOptions"
+          >
+            重新加载
+          </v-btn>
+        </v-alert>
 
+        <template v-if="catalog && courseOptions">
+          <p
+            v-if="fixedSubjects.length"
+            class="text-body-2 mb-3"
+          >
+            随行政班 · {{ fixedSubjects.map(item => item.subject.name).join("、") }}
+          </p>
           <template v-if="streamedSubjects.length">
             <div class="text-subtitle-1 font-weight-bold mb-2">
               我的走班课程
@@ -104,15 +110,6 @@
               variant="outlined"
             />
           </template>
-
-          <v-alert
-            v-else
-            color="success"
-            icon="mdi-check-decagram-outline"
-            variant="tonal"
-          >
-            该班所有课程都随行政班，不需要选择走班教学班。
-          </v-alert>
         </template>
 
         <v-alert
@@ -139,14 +136,23 @@
         </v-alert>
       </v-card-text>
 
-      <v-card-actions class="pa-5 pt-2">
-        <v-spacer />
+      <v-card-actions class="selection-actions">
+        <span
+          role="status"
+          class="text-caption"
+        >{{ selectionHint }}</span>
         <v-btn
-          :disabled="!administrativeClassId || loadingOptions || !courseOptions || !selectionComplete"
+          :disabled="saving"
+          variant="text"
+          @click="cancel"
+        >
+          {{ store.selection.administrativeClassId ? "取消" : "返回选择身份" }}
+        </v-btn>
+        <v-btn
+          :disabled="!canSave"
           :loading="saving"
           color="primary"
-          prepend-icon="mdi-content-save-check"
-          size="large"
+          size="default"
           variant="elevated"
           @click="commit"
         >
@@ -163,7 +169,13 @@ import {classworksV2Api} from "@/utils/classworksV2Client";
 import {useClassworksV2Store} from "@/stores/classworksV2";
 
 const props = defineProps({modelValue: Boolean});
-defineEmits(["update:modelValue"]);
+const emit = defineEmits(["update:modelValue", "back"]);
+
+function cancel() {
+  if (saving.value) return;
+  if (store.selection.administrativeClassId) emit("update:modelValue", false);
+  else emit("back");
+}
 
 const store = useClassworksV2Store();
 const catalog = ref(null);
@@ -175,6 +187,7 @@ const schoolId = ref("");
 const administrativeClassId = ref("");
 const courseDecisions = reactive({});
 const loadingOptions = ref(false);
+const optionsError = ref("");
 const saving = ref(false);
 const error = ref("");
 
@@ -185,9 +198,23 @@ const streamedSubjects = computed(() =>
   (courseOptions.value?.subjects || []).filter((item) => item.requiresCourseGroupSelection),
 );
 const generalIssues = computed(() => issues.value.filter((item) => !item.subjectId));
-const selectionComplete = computed(() => streamedSubjects.value.every(
-  (item) => decisionOptions(item).some(option => option.value === courseDecisions[item.subject.id]),
+const missingSubject = computed(() => streamedSubjects.value.find(
+  (item) => !decisionOptions(item).some(option => option.value === courseDecisions[item.subject.id]),
 ));
+
+const selectionComplete = computed(() => !missingSubject.value);
+const canSave = computed(() => Boolean(administrativeClassId.value && catalog.value && courseOptions.value &&
+  selectionComplete.value && !saving.value && !loadingOptions.value && !optionsError.value));
+const selectionHint = computed(() => {
+  if (saving.value) return "正在保存选班…";
+  if (loadingOptions.value) return "正在加载选项…";
+  if (optionsError.value) return "请重新加载选项";
+  if (!schoolId.value) return "请选择学校";
+  if (!administrativeClassId.value) return "请选择行政班";
+  if (!courseOptions.value) return "请重新选择班级";
+  if (missingSubject.value) return "请确认走班课程 · " + missingSubject.value.subject.name;
+  return "选择将保存在此设备上";
+});
 
 function decisionOptions(item) {
   const groups = (item.courseGroups || [])
@@ -219,10 +246,11 @@ function issueMessages(subjectId) {
     .map((item) => item.message);
 }
 
-watch(() => props.modelValue, async (open) => {
-  const version = ++generation;
+watch(() => props.modelValue, open => {
+  generation++;
   saving.value = false;
   loadingOptions.value = false;
+  optionsError.value = "";
   error.value = "";
   if (!open) return;
   schoolId.value = store.selection.schoolId || (store.schools.length === 1 ? store.schools[0].id : "");
@@ -231,17 +259,44 @@ watch(() => props.modelValue, async (open) => {
   Object.assign(courseDecisions, store.selection.courseGroupIds || {});
   for (const subjectId of store.selection.declinedSubjectIds || []) courseDecisions[subjectId] = "__NOT_TAKING__";
   issues.value = [...store.selectionIssues];
-  catalog.value = store.term?.schoolId === schoolId.value ? {
+  catalog.value = store.term?.schoolId === schoolId.value && store.administrativeClasses.length ? {
     schoolId: schoolId.value, term: store.term, grades: store.grades,
     administrativeClasses: store.administrativeClasses, subjects: store.studentSubjects,
   } : null;
   courseOptions.value = store.courseOptions?.administrativeClass?.id === administrativeClassId.value ? store.courseOptions : null;
+  void loadOptions();
+}, {immediate: true, flush: "sync"});
+
+async function loadOptions() {
+  const version = ++generation;
   loadingOptions.value = true;
+  optionsError.value = "";
   try {
+    if (!store.schools.length) {
+      const schools = await classworksV2Api.schools();
+      if (version !== generation) return;
+      if (!schools.length) {
+        optionsError.value = "暂时没有可选学校。";
+        return;
+      }
+      store.schools = schools;
+    }
+    if (!store.schools.some(item => item.id === schoolId.value)) {
+      schoolId.value = store.schools.length === 1 ? store.schools[0].id : "";
+      catalog.value = null;
+      resetClass();
+    }
     if (schoolId.value && !catalog.value) {
       const result = await store.fetchSchoolCatalog(schoolId.value);
       if (version !== generation) return;
+      if (!result.administrativeClasses.length) {
+        optionsError.value = "这所学校暂时没有可选行政班。";
+        return;
+      }
       catalog.value = result;
+    }
+    if (administrativeClassId.value && !catalog.value?.administrativeClasses.some(item => item.id === administrativeClassId.value)) {
+      resetClass();
     }
     if (administrativeClassId.value && !courseOptions.value) {
       const result = await classworksV2Api.courseOptions(administrativeClassId.value);
@@ -249,54 +304,35 @@ watch(() => props.modelValue, async (open) => {
       courseOptions.value = result;
     }
   } catch (caught) {
-    if (version === generation) error.value = caught.response?.data?.message || caught.message || "加载班级失败";
-  } finally {
-    if (version === generation) loadingOptions.value = false;
-  }
-}, {immediate: true, flush: "sync"});
-
-async function handleSchoolChange(value) {
-  const version = ++generation;
-  schoolId.value = value;
-  error.value = "";
-  issues.value = [];
-  catalog.value = null;
-  courseOptions.value = null;
-  administrativeClassId.value = "";
-  Object.keys(courseDecisions).forEach(key => delete courseDecisions[key]);
-  loadingOptions.value = Boolean(value);
-  if (!value) return;
-  try {
-    const result = await store.fetchSchoolCatalog(value);
-    if (version === generation) catalog.value = result;
-  } catch (caught) {
-    if (version === generation) error.value = caught.response?.data?.message || caught.message || "加载班级失败";
+    if (version === generation) optionsError.value = caught.response?.data?.message || caught.message || "加载班级选项失败";
   } finally {
     if (version === generation) loadingOptions.value = false;
   }
 }
 
-async function handleAdministrativeClassChange(value) {
-  const version = ++generation;
-  administrativeClassId.value = value;
+function handleSchoolChange(value) {
+  schoolId.value = value;
+  catalog.value = null;
+  resetClass();
+  return loadOptions();
+}
+
+function resetClass() {
+  administrativeClassId.value = "";
   error.value = "";
   issues.value = [];
   courseOptions.value = null;
   Object.keys(courseDecisions).forEach(key => delete courseDecisions[key]);
-  loadingOptions.value = Boolean(value);
-  if (!value) return;
-  try {
-    const result = await classworksV2Api.courseOptions(value);
-    if (version === generation) courseOptions.value = result;
-  } catch (caught) {
-    if (version === generation) error.value = caught.response?.data?.message || caught.message || "加载走班选项失败";
-  } finally {
-    if (version === generation) loadingOptions.value = false;
-  }
+}
+
+function handleAdministrativeClassChange(value) {
+  resetClass();
+  administrativeClassId.value = value;
+  return loadOptions();
 }
 
 async function commit() {
-  if (saving.value || loadingOptions.value || !catalog.value || !courseOptions.value || !selectionComplete.value) return;
+  if (!canSave.value) return;
   const version = generation;
   const isCurrent = () => version === generation && props.modelValue;
   saving.value = true;
@@ -321,3 +357,15 @@ async function commit() {
 }
 
 </script>
+
+<style scoped>
+.selection-actions {
+  flex-wrap: wrap;
+  gap: 4px;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-top: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+.selection-actions span[role] { flex: 1 0 100%; overflow-wrap: anywhere; }
+.selection-actions .v-btn { min-height: 44px; margin: 0; padding-inline: 6px; }
+</style>

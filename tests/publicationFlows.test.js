@@ -341,7 +341,7 @@ test("teacher publication reaches an independent screen store through invalidati
   } finally { screen.stopRealtime(); }
 });
 
-test("teacher notice retry recovers the original receipt after a dropped response without duplicate creation", async () => {
+test("teacher notice immediately recovers the original receipt after a dropped response without duplicate creation", async () => {
   const teacher = h.newStore();
   h.api.saveAccountTokens({accessToken: "teacher-a"});
   await teacher.bootstrapTeacher();
@@ -373,9 +373,6 @@ test("teacher notice retry recovers the original receipt after a dropped respons
     if (postCount === 1) return reply({message: "upstream response lost"}, 502);
     return reply(created, 201);
   });
-
-  await assert.rejects(teacher.publish(noticeInput));
-  assert.equal(postCount, 1);
 
   const recovered = await teacher.publish(noticeInput);
   assert.equal(recovered.id, "pub-1");

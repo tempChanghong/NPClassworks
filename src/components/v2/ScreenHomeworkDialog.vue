@@ -421,7 +421,19 @@
       </v-card-text>
 
       <v-card-actions class="screen-composer__actions px-5 py-4">
-        <div class="text-body-2 text-medium-emphasis">
+        <v-btn
+          v-if="screenTrashCandidate(basePublication, store.screenSession)"
+          :disabled="requestBusy || !draftReady || !draftScopeCurrent || draftSaveFailed || !!draftReadError || !!conflict || store.feedUsingCache"
+          color="error"
+          size="large"
+          @click="$emit('trash', basePublication)"
+        >
+          删除作业
+        </v-btn>
+        <div
+          v-else
+          class="text-body-2 text-medium-emphasis"
+        >
           大屏保存后会同步到作业板
         </div>
         <v-spacer />
@@ -454,6 +466,7 @@ import {isNoHomework} from "@/utils/noHomework";
 import {computed, nextTick, onUnmounted, reactive, ref, watch} from "vue";
 import {registerScreenReloadBlocker} from "@/utils/screenReloadProtection";
 import {openScreenDraftStorage} from "@/utils/screenDraftSession";
+import {screenTrashCandidate} from "@/utils/homeworkTrash";
 import {useClassworksV2Store} from "@/stores/classworksV2";
 import {describeApiError, getClassroomScreenToken} from "@/utils/classworksV2Client";
 import HandwritingTextInput from "@/features/handwriting/HandwritingTextInput.vue";
@@ -489,7 +502,7 @@ const props = defineProps({
     default: null,
   },
 });
-const emit = defineEmits(["update:modelValue", "saved"]);
+const emit = defineEmits(["update:modelValue", "saved", "trash"]);
 const store = useClassworksV2Store();
 const saving = ref(false);
 const localError = ref("");

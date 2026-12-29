@@ -35,6 +35,7 @@ test("teacher templates sync across browsers, preserve editor targets/times and 
   const a = await classroom.open("teacher");
   const composer = a.page.locator(".publication-composer");
   await composer.getByRole("textbox", {name: "正文 正文", exact: true}).fill("原有正文");
+  await composer.locator(".composer-tools summary").filter({hasText: "手写"}).click();
   await composer.getByRole("button", {name: "个人作业模板", exact: true}).click();
   const templates = a.page.locator(".homework-templates");
   await templates.getByRole("button", {name: "新建模板", exact: true}).click();
@@ -44,6 +45,7 @@ test("teacher templates sync across browsers, preserve editor targets/times and 
   await templates.getByRole("button", {name: "保存模板", exact: true}).click();
   await expect(templates.locator(".template-item")).toHaveCount(1);
   const b = await classroom.open("teacher");
+  await b.page.locator(".composer-tools summary").filter({hasText: "手写"}).click();
   await b.page.getByRole("button", {name: "个人作业模板", exact: true}).click();
   const remote = b.page.locator(".homework-templates");
   await expect(remote).toContainText("每天练习");

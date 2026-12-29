@@ -366,8 +366,7 @@ test("malformed success never replaces the current screen credential or the offl
   assert.deepEqual(store.screenSession, original);
   assert.equal(h.storage.getItem("classworks-v2-screen-session-cache"), cache);
   assert.match(store.screenError, /上次同步/);
-  h.routes.set("POST /api/v2/classroom-screens/login", (_req, reply) => reply({token: {message: "upstream"}}));
-  await assert.rejects(h.api.classworksV2Api.loginClassroomScreen({}), /大屏登录/);
+  assert.equal(h.api.classworksV2Api.loginClassroomScreen, undefined);
   assert.equal(h.api.getClassroomScreenToken(), "screen-a-token");
 });
 

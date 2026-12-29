@@ -19,12 +19,12 @@
       </v-card-title>
       <v-card-text>
         <v-alert
-          v-if="error"
+          v-if="readError || error"
           type="error"
           variant="tonal"
           class="mb-4"
         >
-          {{ error }}
+          {{ readError || error }}
         </v-alert>
         <template v-if="!queue.length">
           <p class="mb-4">
@@ -64,14 +64,14 @@
           </v-alert>
           <v-btn
             :disabled="preparing"
-            :loading="store.teacherPublicationsLoading"
+            :loading="reading || store.teacherPublicationsLoading"
             variant="text"
             @click="store.refreshTeacherPublications()"
           >
             刷新历史记录
           </v-btn>
           <div
-            v-if="!candidates.length"
+            v-if="!candidates.length && !reading && !more && !readError && !error"
             class="pa-5 text-medium-emphasis"
           >
             所选日期没有可复用的作业。
@@ -88,7 +88,16 @@
             class="reuse-source mb-3"
           />
           <v-btn
-            :disabled="!selected.length || store.teacherPublicationsLoading"
+            v-if="more"
+            :loading="reading"
+            :disabled="preparing"
+            variant="text"
+            @click="loadSources(true)"
+          >
+            继续查看这一天的作业
+          </v-btn>
+          <v-btn
+            :disabled="!selected.length || reading || store.teacherPublicationsLoading"
             :loading="preparing"
             color="primary"
             class="mt-4"
@@ -112,10 +121,18 @@
           >
             {{ currentResult.id ? currentResult.status === 'DRAFT' ? '本项已保存为草稿。' : '本项已发布（定时作业将在设定时间显示）。' : '本项已跳过。' }}
           </v-alert>
+          <v-alert
+            v-else-if="sourceChanged"
+            type="warning"
+            variant="tonal"
+          >
+            原作业已删除或发生变化。请跳过这项，重新选择最新版本。
+          </v-alert>
           <PublicationComposer
-            v-else
+            v-if="!currentResult"
             ref="composer"
             :key="index"
+            :validate-reuse="validateReuse"
             :reuse-draft="current.draft"
             @published="saved"
           />
@@ -156,20 +173,36 @@ import {todayBoardDate} from "@/utils/boardDate";
 import {canReuseHomework, homeworkReuseDraft, HOMEWORK_REUSE_LIMIT} from "@/utils/homeworkReuse";
 import {validPreparationDate} from "@/utils/homeworkPreparation";
 import {confirmAction} from "@/utils/actionDialog";
-import {describeApiError, getAccountTokens} from "@/utils/classworksV2Client";
+import {classworksV2Api, describeApiError, getAccountTokens} from "@/utils/classworksV2Client";
+import {teacherPage} from "@/utils/completeTeacherCollection";
 import {registerAppReloadBlocker} from "@/utils/appReloadProtection";
 
 const emit = defineEmits(["close"]);
 const store = useClassworksV2Store();
 const PublicationComposer = defineAsyncComponent(() => import("@/components/v2/PublicationComposer.vue"));
-const sources = computed(() => store.teacherPublications.filter(item => canReuseHomework(item)));
-const sourceDate = ref(sources.value.map(item => String(item.boardDate || '').slice(0, 10)).filter(validPreparationDate).sort().at(-1) || todayBoardDate());
+const readError = ref("");
+const dateRows = ref([]), reading = ref(false), more = ref(null);
+const sources = computed(() => (store.teacherHistoryPage ? dateRows.value : store.teacherPublications)
+  .filter(item => canReuseHomework(item)));
+const sourceDate = ref(store.teacherHistoryPage?.latestReuseDate ||
+  sources.value.map(item => String(item.boardDate || '').slice(0, 10)).filter(validPreparationDate).sort().at(-1) || todayBoardDate());
 const targetDate = ref(todayBoardDate()), selected = ref([]), queue = ref([]), results = ref([]), index = ref(0);
 const preparing = ref(false), error = ref(""), composer = ref(null);
 const busy = computed(() => preparing.value || Boolean(composer.value?.requestBusy));
 const candidates = computed(() => sources.value.filter(item => String(item.boardDate).slice(0, 10) === sourceDate.value));
 const selectableIds = computed(() => new Set(candidates.value.filter(eligible).map(item => item.id)));
 const current = computed(() => queue.value[index.value]);
+// A fresh detail can legitimately be ahead of the debounced list.
+const sourceChanged = computed(() => !sources.value.some(item =>
+  item.id === current.value?.sourceId && (item.revision ?? 0) <= (current.value?.revision ?? 0)));
+async function validateReuse() {
+  const row = current.value, scope = loginScope();
+  const latest = await store.latestPublication(row.sourceId);
+  if (!mounted || row !== current.value || loginScope() !== scope || !canReuseHomework(latest)
+    || latest.id !== row.sourceId || latest.revision !== row.revision || !eligible(latest)) {
+    throw new Error("原作业已删除或发生变化，请重新选择。当前输入仍然保留。");
+  }
+}
 const currentResult = computed(() => results.value[index.value]);
 const pending = computed(() => preparing.value || queue.value.length > results.value.length);
 let mounted = true, generation = 0;
@@ -189,6 +222,40 @@ watch(loginScope, () => {
   generation++; preparing.value = false; queue.value = []; selected.value = []; results.value = []; emit("close");
 }, {flush: "sync"});
 watch(sourceDate, () => { selected.value = []; error.value = ""; }, {flush: "sync"});
+let readVersion = 0;
+async function loadSources(append) {
+  const version = ++readVersion, scope = loginScope();
+  const isCurrent = () => mounted && version === readVersion && loginScope() === scope;
+  const boardDate = sourceDate.value;
+  if (!store.teacherHistoryPage || !validPreparationDate(boardDate)) {
+    readError.value = "";
+    reading.value = false;
+    dateRows.value = [];
+    more.value = null;
+    return;
+  }
+  reading.value = true;
+  try {
+    const result = await teacherPage(params => classworksV2Api.publications(params), {
+      filters: {type: "ASSIGNMENT", boardDate}, isCurrent, ...(append && more.value),
+    });
+    if (!isCurrent() || !result) return;
+    const rows = append && result.skip ? [...dateRows.value, ...result.items] : result.items;
+    if (new Set(rows.map(item => item.id)).size !== rows.length) throw new Error("发布记录已变化，请刷新后重试");
+    dateRows.value = rows;
+    more.value = result.nextCursor ? {cursor: result.nextCursor, skip: rows.length} : null;
+    // A successful read may itself invalidate a selection. Keep that warning visible.
+    readError.value = "";
+  } catch (failure) {
+    if (isCurrent()) readError.value = describeApiError(failure, "读取历史作业失败，请刷新后重试。");
+  } finally {
+    if (isCurrent()) reading.value = false;
+  }
+}
+watch(sourceDate, () => { dateRows.value = []; more.value = null; });
+watch([sourceDate, () => store.teacherHistoryPage], () => {
+  if (!queue.value.length) void loadSources(false);
+}, {immediate: true});
 watch(selectableIds, (allowed) => {
   if (queue.value.length) return;
   const remaining = selected.value.filter(id => allowed.has(id));
@@ -207,6 +274,7 @@ function sourceTitle(item) {
 }
 async function prepare() {
   if (busy.value || !selected.value.length) return;
+  readError.value = "";
   error.value = "";
   if (!validPreparationDate(targetDate.value)) { error.value = "请选择有效的新作业板日期。"; return; }
   const ids = [...selected.value], date = targetDate.value, originalDate = sourceDate.value;
@@ -223,7 +291,10 @@ async function prepare() {
         throw new Error("所选作业的历史日期已变化，请刷新后重新选择。");
       }
       if (!eligible(item)) throw new Error("部分历史作业的科目或发布权限已变化，请刷新后重新选择。");
-      next.push({title: sourceTitle(item), draft: homeworkReuseDraft(item, date)});
+      if (!sources.value.some(source => source.id === id && (source.revision ?? 0) <= (item.revision ?? 0))) {
+        throw new Error("原作业已更新，请刷新后重新选择。");
+      }
+      next.push({sourceId: id, revision: item.revision, title: sourceTitle(item), draft: homeworkReuseDraft(item, date)});
     }
     if (ids.some(id => !selected.value.includes(id))) throw new Error("历史作业列表已变化，请重新核对选择。");
     queue.value = next;

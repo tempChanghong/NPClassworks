@@ -65,6 +65,12 @@
             </template>
             <v-list>
               <v-list-item
+                v-if="store.screenSession?.publicationTrash === true"
+                title="作业回收站"
+                prepend-icon="mdi-delete-restore"
+                @click="$emit('trash')"
+              />
+              <v-list-item
                 :disabled="!store.activeWorkspaceIds.length"
                 prepend-icon="mdi-bag-checked"
                 title="明日要交与需带"
@@ -406,7 +412,7 @@ import {
   sanitizeScreenDisplaySettings,
 } from "@/utils/screenDisplaySettings";
 
-defineEmits(["create", "edit", "history", "tools", "noise", "attendance", "copy-board", "settings", "exit", "diagnostics"]);
+defineEmits(["trash", "create", "edit", "history", "tools", "noise", "attendance", "copy-board", "settings", "exit", "diagnostics"]);
 defineProps({scheduledDisplayBlocked: Boolean});
 const store = useClassworksV2Store();
 const focusTool = ref(null);

@@ -16,6 +16,7 @@ for (const restore of [false, true]) for (const operation of ['save', 'merge', '
       targets: [{workspaceId: 'class-a'}]};
     h.api.saveAccountTokens({accessToken: 'teacher-a', refreshToken: 'refresh-a'});
     store.account = {id: 'teacher-a'};
+    store.teacherSubjects = [{id: "math", name: "数学"}];
     store.eligibleTeacherWorkspaces = () => [h.workspace];
     store.rememberTeacherTargetCombination = () => true;
     const {state: s, events} = await h.openComponent('/src/components/v2/PublicationComposer.vue', {editingPublication: original});
@@ -24,9 +25,7 @@ for (const restore of [false, true]) for (const operation of ['save', 'merge', '
     await nextTick();
     const confirmed = s.form.content;
     if (operation !== 'save') {
-      s.conflict.value = {latestRevision: 2, latestPublication: {...original, revision: 2}};
-      s.conflictInput.value = {content: confirmed, subjectId: 'math', targetWorkspaceIds: ['class-a'], status: 'PUBLISHED'};
-      s.conflictFormSnapshot.value = JSON.stringify(s.form);
+      s.conflict.value = {status: 'PUBLISHED', latestRevision: 2, latestPublication: {...original, revision: 2}};
     }
     const path = operation === 'reload' ? 'GET /api/v2/publications/teacher-source'
       : operation === 'copy' ? 'POST /api/v2/publications' : 'PATCH /api/v2/publications/teacher-source';
@@ -60,6 +59,7 @@ for (const operation of ['save', 'reload']) test(`teacher ${operation}: access-t
     targets: [{workspaceId: 'class-a'}]};
   h.api.saveAccountTokens({accessToken: 'teacher-a', refreshToken: 'refresh-a'});
   store.account = {id: 'teacher-a'};
+  store.teacherSubjects = [{id: "math", name: "数学"}];
   store.eligibleTeacherWorkspaces = () => [h.workspace];
   store.rememberTeacherTargetCombination = () => true;
   const {state: s, events} = await h.openComponent('/src/components/v2/PublicationComposer.vue', {editingPublication: original});

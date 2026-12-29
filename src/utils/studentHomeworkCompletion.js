@@ -4,10 +4,16 @@ const STORAGE_KEY = "classworks-v2-student-homework-completions";
 const MAX_RECORDS = 500;
 const RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
 
-function storageOrNull(storage) {
-  if (storage) return storage;
-  if (typeof window === "undefined") return null;
-  return window.localStorage;
+// Keep only failed changes, including cancellations, across feed remounts.
+// Always re-read the other marks before retrying so another tab's work survives.
+const pendingByStorage = new WeakMap();
+const pageStorage = {
+  getItem: key => window.localStorage.getItem(key),
+  setItem: (key, value) => window.localStorage.setItem(key, value),
+};
+
+export function hasPendingCompletions(storage) {
+  return pendingByStorage.has(storage || pageStorage);
 }
 
 export function sanitizeStudentHomeworkCompletions(value, now = Date.now()) {
@@ -26,14 +32,28 @@ export function sanitizeStudentHomeworkCompletions(value, now = Date.now()) {
     .slice(0, MAX_RECORDS));
 }
 
-export function loadStudentHomeworkCompletions(storage) {
-  const target = storageOrNull(storage);
-  if (!target) return {};
+function readCompletions(target, now) {
+  let records = {};
+  let readable = true;
   try {
-    return sanitizeStudentHomeworkCompletions(JSON.parse(target.getItem(STORAGE_KEY) || "{}"));
-  } catch {
-    return {};
+    records = sanitizeStudentHomeworkCompletions(JSON.parse(target.getItem(STORAGE_KEY) || "{}"), now);
+  } catch (error) {
+    // Malformed JSON can be replaced on the next mark. A failed storage
+    // read may still hide valid marks, so do not write over them.
+    readable = error instanceof SyntaxError;
   }
+  const pending = pendingByStorage.get(target);
+  if (!pending) return {records, readable};
+  for (const [id, change] of pending) {
+    if (records[id]?.revision > change.revision) continue;
+    if (change.completedAt === null) delete records[id];
+    else records[id] = change;
+  }
+  return {records: sanitizeStudentHomeworkCompletions(records, now), readable};
+}
+
+export function loadStudentHomeworkCompletions(storage) {
+  return readCompletions(storage || pageStorage, Date.now()).records;
 }
 
 export function isStudentHomeworkCompleted(publication, records) {
@@ -52,20 +72,29 @@ export function isStudentHomeworkUpdatedAfterCompletion(publication, records) {
 }
 
 export function setStudentHomeworkCompleted(publication, completed, storage, now = Date.now()) {
-  const target = storageOrNull(storage);
-  const records = loadStudentHomeworkCompletions(target);
+  storage ||= pageStorage;
+  const {records, readable} = readCompletions(storage, now);
   if (!publication?.id || publication.type !== "ASSIGNMENT" || isNoHomework(publication)) return records;
+  if (records[publication.id]?.revision > publication.revision) return records;
+  const change = {revision: publication.revision, completedAt: completed ? now : null};
   if (completed) {
-    records[publication.id] = {revision: publication.revision, completedAt: now};
+    records[publication.id] = change;
   } else {
     delete records[publication.id];
   }
   const sanitized = sanitizeStudentHomeworkCompletions(records, now);
-  try {
-    target?.setItem(STORAGE_KEY, JSON.stringify(sanitized));
-  } catch {
-    // 本地存储不可用时仍更新当前页面，不影响查看作业。
+  if (readable) {
+    try {
+      storage.setItem(STORAGE_KEY, JSON.stringify(sanitized));
+      pendingByStorage.delete(storage);
+      return sanitized;
+    } catch { /* Retry on the next change. */ }
   }
+  const pending = pendingByStorage.get(storage) || new Map();
+  pending.delete(publication.id);
+  pending.set(publication.id, change);
+  if (pending.size > MAX_RECORDS) pending.delete(pending.keys().next().value);
+  pendingByStorage.set(storage, pending);
   return sanitized;
 }
 

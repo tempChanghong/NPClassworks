@@ -122,7 +122,7 @@ try {
     await expect(option).toBeHidden();
   }
   const previewButton=admin.getByRole('button',{name:'预览影响范围',exact:true});
-  const confirm=admin.getByRole('checkbox',{name:'已核对范围，同意批量修改网页配对预授权',exact:true});
+  const confirm=admin.getByRole('checkbox',{name:'已核对范围，同意批量修改大屏预授权',exact:true});
   await select('范围','指定年级');await select('年级','高一');
   await previewButton.click();await expect(admin.getByText(/有效大屏 1 台/)).toBeVisible();
   const apply=admin.getByRole('button',{name:'确认批量开放',exact:true});await expect(apply).toBeDisabled();
@@ -137,9 +137,9 @@ try {
   await admin.screenshot({path:resolve(output,'admin-preauthorization-preview-mobile-dark.png'),fullPage:true,animations:'disabled'});
   await admin.evaluate(()=>window.fixtureSetTheme('light'));
   await admin.setViewportSize({width:1280,height:1100});
-  await select('网页配对','关闭');await expect(confirm).toHaveCount(0);
-  await select('网页配对','开放');await previewButton.click();await confirm.check();await apply.click();
-  await expect(admin.getByText(/已开放 1 台大屏的网页配对/)).toBeVisible();
+  await select('预授权','关闭');await expect(confirm).toHaveCount(0);
+  await select('预授权','开放');await previewButton.click();await confirm.check();await apply.click();
+  await expect(admin.getByText(/已开放 1 台大屏的预授权/)).toBeVisible();
   assert.equal(screens[0].enabled,true);assert.equal(screens[1].enabled,false);checks.push('grade preview, consent reset and apply');
   await admin.mouse.move(0,0);await admin.waitForTimeout(350);
   await admin.screenshot({path:resolve(output,'admin-preauthorization-saved.png'),fullPage:true,animations:'disabled'});
@@ -173,9 +173,9 @@ try {
   await screen.reload();await expect(screen.getByText('WXYZ2345',{exact:true})).toHaveCount(0);
   checks.push('screen uses its own identity, transient code and backend origin');
   await select('范围','全校（当前学期）');await previewButton.click();await confirm.check();await apply.click();
-  await expect(admin.getByText(/已开放 1 台大屏的网页配对；1 台保持原状态/)).toBeVisible();
+  await expect(admin.getByText(/已开放 1 台大屏的预授权；1 台保持原状态/)).toBeVisible();
   checks.push('school scope includes remaining screen');
-  await select('网页配对','关闭');await previewButton.click();await confirm.check();conflict=true;
+  await select('预授权','关闭');await previewButton.click();await confirm.check();conflict=true;
   await admin.getByRole('button',{name:'确认批量关闭',exact:true}).click();
   await expect(admin.getByText(/整批设置未保存/)).toBeVisible();await expect(previewButton).toBeDisabled();
   conflict=false;await admin.getByRole('button',{name:'刷新预授权',exact:true}).click();
@@ -187,7 +187,7 @@ try {
   checks.push('conflict requires refresh; closing blocks screen');
   occupied=true;await screen.getByRole('button',{name:'刷新授权状态',exact:true}).click();
   await expect(screen.getByRole('heading',{name:'这台大屏已连接设备'})).toBeVisible();checks.push('occupied binding cannot be replaced');
-  await admin.locator('.pairing-access-device').filter({hasText:'二班大屏'}).getByRole('button',{name:'开放网页配对'}).click();
+  await admin.locator('.pairing-access-device').filter({hasText:'二班大屏'}).getByRole('button',{name:'开放预授权'}).click();
   const credentialDialog=admin.getByRole('dialog');
   await expect(credentialDialog).toContainText('班级管理口令与预授权');
   await credentialDialog.getByLabel('新管理口令（8至128位）').fill('isolated-admin-credential');
@@ -195,7 +195,7 @@ try {
   await expect(credentialDialog).toBeHidden();
   await expect(admin.locator('.pairing-access-device').filter({hasText:'二班大屏'}).getByText('已开放',{exact:true})).toBeVisible();
   assert.equal(screens[0].enabled,false);assert.equal(screens[1].enabled,true);checks.push('individual access changes only the selected screen');
-  await select('网页配对','开放');await previewButton.click();await confirm.check();
+  await select('预授权','开放');await previewButton.click();await confirm.check();
   await admin.evaluate(()=>{window.fixtureTerm.value='other-term';});
   await expect(confirm).toHaveCount(0);await expect(admin.getByRole('button',{name:'确认批量开放',exact:true})).toHaveCount(0);
   checks.push('term switch discards preview and consent');

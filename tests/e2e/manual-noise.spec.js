@@ -16,7 +16,8 @@ test.beforeEach(async ({page,request})=>{
 
 test('classroom tools and settings expose no retired manual browser monitoring or microphone picker',async ({page})=>{
   await page.goto(origin);
-  await page.getByRole('button',{name:'课堂工具',exact:true}).first().click();
+  await expect(page.getByText('学生看作业',{exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'课堂工具',exact:true})).toHaveCount(0);
   await expect(page.locator('.tool-entry').filter({hasText:/噪声监测|噪音监测/})).toHaveCount(0);
   await expect(page.getByRole('button',{name:'开始监测',exact:true})).toHaveCount(0);
   await page.goto(origin+'/settings');
@@ -30,7 +31,7 @@ test('refresh never reactivates old browser manual state or persisted microphone
     localStorage.setItem('classworks-v2-classroom-tools:screen-a',JSON.stringify({enabledToolIds:['noise']}));
   });
   await page.reload();
-  await expect(page.getByRole('button',{name:'录入作业',exact:true}).first()).toBeVisible();
+  await expect(page.getByText('学生看作业',{exact:true})).toBeVisible();
   await expect(page.locator('.screen-noise-status')).toHaveCount(0);
   expect(await page.evaluate(()=>window.microphoneRequests)).toBe(0);
 });

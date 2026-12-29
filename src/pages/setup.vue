@@ -889,7 +889,7 @@
                     type="info"
                     variant="tonal"
                   >
-                    为行政班创建大屏账号。首次登录时，请在对应的班级一体机上完成设备绑定。
+                    为行政班创建大屏账号。请在对应教室的班笺客户端登录并完成设备绑定。
                   </v-alert>
                   <v-alert
                     v-if="!administrativeClassOptions.length"

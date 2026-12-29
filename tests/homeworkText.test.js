@@ -35,3 +35,13 @@ test("plain text is not HTML-escaped or truncated and never serializes extra sou
   assert.ok(text.includes(content)); assert.ok(!text.includes("never-copy-me"));
   assert.match(homeworkTextDocument({...source, items: [], preparations: []}, ["数学"]), /不代表无作业/);
 });
+
+test("plain and title-only assignments share snapshot text without inventing a required label", () => {
+  for (const content of ["独立正文", ""]) {
+    const source = homeworkPrintSnapshot({publications: [{...work, content, contentJson: null}],
+      boardDate: work.boardDate, workspaceIds: ["class-a"], now: new Date("2026-09-07")});
+    const text = homeworkTextDocument(source);
+    assert.doesNotMatch(text, /必做：|选做：/);
+    assert.ok(text.includes(content || "（正文为空，请参阅标题）"));
+  }
+});

@@ -2,11 +2,14 @@
 const listeners = new Map();
 export const rooms = new Set();
 let serverUrl = "";
+let connected = true, autoAck = true;
+export function setConnected(value) { connected = value; autoAck = false; }
 export function setSocketCredentialProvider() {}
 export function refreshSocketCredentials() {}
 
 export function configureRealtime(url) {
   serverUrl = url;
+  connected = autoAck = true;
   listeners.clear();
   rooms.clear();
 }
@@ -25,7 +28,12 @@ export function onConnectionState(handler) {
   handler({connected: true});
   return on("connection-state", handler);
 }
-export function joinWorkspaces(ids) { ids.forEach((id) => rooms.add(id)); }
+export function joinWorkspaces(ids) {
+  if (!connected) return false;
+  ids.forEach(id => rooms.add(id));
+  if (autoAck) globalThis.queueMicrotask(() => emitServerEvent("workspaces-joined", {workspaceIds: ids}));
+  return true;
+}
 export function leaveWorkspaces(ids) {
   if (!ids) rooms.clear();
   else ids.forEach((id) => rooms.delete(id));

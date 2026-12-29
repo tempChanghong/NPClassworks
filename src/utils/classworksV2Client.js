@@ -27,7 +27,7 @@ const client = axios.create({
 export const ACCOUNT_REFRESH_TIMEOUT_MS = 10000;
 let accountSessionVersion = 0;
 let refreshingSession = null;
-setSocketCredentialProvider(() => ({accessToken: getAccountTokens().accessToken, screenToken: getClassroomScreenToken()}));
+setSocketCredentialProvider(() => ({accessToken: getAccountTokens().accessToken}));
 
 function accountSession() {
   return {...getAccountTokens(), version: accountSessionVersion, server: baseUrl()};
@@ -370,7 +370,7 @@ client.interceptors.request.use((config) => {
   const screenRequest = config.headers?.["X-Classworks-Screen-Token"];
   const publicRequest = config.url?.startsWith("/api/v2/catalog/") || config.url?.startsWith("/api/v2/setup/") || [
     "/api/v2/publications/feed", "/accounts/oauth/providers", "/accounts/local/status",
-    "/api/v2/setup/status", "/api/v2/classroom-screens/login",
+    "/api/v2/setup/status",
   ].includes(config.url);
   if (!screenRequest && !publicRequest) assertScreenAccountContext();
   const nativeScreenRequest = screenRequest && config.url?.startsWith('/api/v2/npep/screen/');
@@ -406,7 +406,9 @@ client.interceptors.response.use((response) => {
   if (session && !isCurrentAccountSession(session)) return Promise.reject(staleAccountRequest());
   const accountAuthenticated = session?.accessToken && !original?.headers?.["X-Classworks-Screen-Token"]
     && !["/accounts/local/login", "/accounts/local/bootstrap", "/accounts/local/recover-owner", "/accounts/oauth/exchange"].includes(original?.url);
-  if (error.response?.status === 401 && !original?._v2Retried && accountAuthenticated && session.refreshToken) {
+  // A rejected current PIN does not expire the authenticated session. Never replay this attempt.
+  const incorrectPin = original?.url === "/accounts/local/change-pin" && error.response?.data?.code === "CURRENT_PIN_INCORRECT";
+  if (error.response?.status === 401 && !incorrectPin && !original?._v2Retried && accountAuthenticated && session.refreshToken) {
     original._v2Retried = true;
     try {
       const token = getAccountTokens().accessToken !== session.accessToken
@@ -447,6 +449,9 @@ client.interceptors.response.use((response) => {
 });
 
 export function describeApiError(error, fallback = "请求失败") {
+  if (error?.response?.data?.code === "HOMEWORK_TRASH_HISTORY") {
+    return "旧版本包含已删除的班组，无法直接恢复。请在作业回收站核对该班组。";
+  }
   const data = error?.response?.data;
   const validation = data?.details?.errors?.[0];
   return validation?.message || data?.message || error?.message || fallback;
@@ -633,18 +638,21 @@ export async function getLocalAuthStatus() {
   return unwrap(await client.get("/accounts/local/status"));
 }
 
-export async function loginWithSchoolAccount({schoolCode, username, password}) {
+export async function loginWithSchoolAccount({schoolCode, username, password}, isCurrent = () => true) {
+  const version = accountSessionVersion;
   const context = screenAccountContext();
   assertScreenAccountContext(context);
   const {getVisitorId} = await import("@/utils/visitorId");
   const deviceId = await getVisitorId();
   assertScreenAccountContext(context);
+  if (!isCurrent() || version !== accountSessionVersion) throw staleAccountRequest();
   const result = unwrap(await client.post("/accounts/local/login", {
     schoolCode,
     username,
     password,
   }, {headers: {"X-Classworks-Device-ID": deviceId}}));
   assertScreenAccountContext(context);
+  if (!isCurrent() || version !== accountSessionVersion) throw staleAccountRequest();
   saveAccountTokens({
     accessToken: result.access_token,
     refreshToken: result.refresh_token,
@@ -680,7 +688,31 @@ export async function startOAuthLogin(provider, returnPath = "/") {
   );
 }
 
+function trashEndpoint(mode) {
+  return mode === "screen" ? "/api/v2/classroom-screens/publications" : "/api/v2/publications";
+}
+
 export const classworksV2Api = {
+  async trashList(mode, workspaceId) {
+    return unwrap(await client.get(trashEndpoint(mode) + "/trash", {
+      headers: mode === "screen" ? screenHeaders() : {}, params: {workspaceId},
+    }));
+  },
+  async trashReceipt(mode, requestId) {
+    return unwrap(await client.get(trashEndpoint(mode) + "/trash-requests/" + encodeURIComponent(requestId), {
+      headers: mode === "screen" ? screenHeaders() : {},
+    }));
+  },
+  async changeTrash(mode, operation, reviewToken) {
+    const {action, publicationId, trashId, subjectId, boardDate, workspaceId, clientRequestId, revision} = operation;
+    const remove = action === "TRASH";
+    const route = remove ? "/" + encodeURIComponent(publicationId) + "/trash"
+      : "/trash/" + encodeURIComponent(trashId) + "/restore";
+    const headers = {"If-Match": JSON.stringify(String(revision))};
+    return unwrap(await client.post(trashEndpoint(mode) + route, {
+      workspaceId, clientRequestId, ...(remove ? {subjectId, boardDate} : {reviewToken}),
+    }, {headers: mode === "screen" ? screenHeaders(headers) : headers}));
+  },
   async schools({signal} = {}) {
     return readList(await client.get("/api/v2/catalog/schools", {signal}), "学校列表");
   },
@@ -713,12 +745,18 @@ export const classworksV2Api = {
       input,
     ));
   },
-  async feed(workspaceIds, boardDate, {isCurrent = () => true, signal} = {}) {
+  async feed(workspaceIds, boardDate, {isCurrent = () => true, signal, studentIndex = false} = {}) {
     const server = baseUrl();
     return splitPreparationFeed(await completePublicationFeed(async page => unwrap(await client.get("/api/v2/publications/feed", {
-      params: {workspaceIds: workspaceIds.join(","), boardDate, includePreparations: true, ...page},
+      params: {workspaceIds: workspaceIds.join(","), boardDate, includePreparations: true,
+        ...(studentIndex ? {studentView: "summary"} : {}), ...page},
       signal,
     })), {isCurrent: () => !signal?.aborted && isCurrent() && baseUrl() === server}), boardDate);
+  },
+  async studentFeedDetails(workspaceIds, boardDate, ids, signal) {
+    return unwrap(await client.get("/api/v2/publications/feed", {
+      params: {workspaceIds: workspaceIds.join(","), boardDate, detailIds: ids.join(",")}, signal,
+    }));
   },
   async publicationWeek(workspaceIds, params, {screen = false, signal} = {}) {
     return unwrap(await client.get(screen ? "/api/v2/classroom-screens/feed" : "/api/v2/publications/feed", {
@@ -773,12 +811,6 @@ export const classworksV2Api = {
       signal,
       params: {_permissionsAt: Date.now()},
     }), "所在学校列表", membership => hasId(membership?.school));
-  },
-  async loginClassroomScreen(input) {
-    const response = await client.post("/api/v2/classroom-screens/login", input);
-    const result = readExpected(response, "大屏登录", value => typeof value?.token === "string" && Boolean(value.token.trim()));
-    saveClassroomScreenToken(result.token);
-    return result;
   },
   async unlockClassroomScreen(pin) {
     return unwrap(await client.post(

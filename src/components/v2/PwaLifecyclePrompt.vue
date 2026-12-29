@@ -1,7 +1,9 @@
 <template>
   <v-snackbar
+    v-if="!updateVisible"
     v-model="installVisible"
     color="surface"
+    class="pwa-lifecycle-prompt"
     location="bottom"
     :timeout="-1"
   >
@@ -31,11 +33,18 @@
   <v-snackbar
     v-model="updateVisible"
     color="primary"
+    class="pwa-lifecycle-prompt"
     location="bottom"
     :timeout="-1"
   >
     {{ reloadError || "新版本已经准备好，刷新后立即使用。" }}
     <template #actions>
+      <v-btn
+        variant="text"
+        @click="updateVisible = false"
+      >
+        稍后
+      </v-btn>
       <v-btn
         variant="text"
         @click="reload"
@@ -89,7 +98,10 @@ function installed() {
 }
 
 function controllerChanged() {
-  if (hadController) updateVisible.value = true;
+  if (hadController && navigator.serviceWorker.controller) {
+    reloadError.value = "";
+    updateVisible.value = true;
+  }
   hadController = true;
 }
 
@@ -137,3 +149,10 @@ onUnmounted(() => {
   window.clearInterval(updateTimer);
 });
 </script>
+
+<style>
+/* Keep the persistent prompt clear of the publisher's sticky save actions. */
+.v-snackbar.pwa-lifecycle-prompt { margin-bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+.pwa-lifecycle-prompt .v-snackbar__wrapper { min-width: min(344px, 100%); }
+.pwa-lifecycle-prompt .v-btn { min-height: 44px; }
+</style>

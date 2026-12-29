@@ -35,7 +35,7 @@
         section="quickDeadlines"
       />
       <p class="text-body-2 text-medium-emphasis mb-4">
-        全校班级大屏共用；支持按操作当天向后计算，也支持自动选择下一个指定星期。
+        全校班笺共用。支持按操作当天向后计算，也支持自动选择下一个指定星期。
       </p>
       <div
         v-for="(preset, index) in homeworkQuickDeadlines"

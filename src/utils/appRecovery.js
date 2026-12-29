@@ -1,7 +1,7 @@
 import {reactive, readonly} from "vue";
 import {appReloadBlockReason, requestAppReload} from "./appReloadProtection.js";
 
-const RESOURCE_CACHE_PATTERN = /(workbox|precache|assets-cache|pwa-cache|other-resources|sound-cache|uaf-cache|^(?:js|css|html|images|cdn-cgi)-cache$|external-resources)/i;
+const RESOURCE_CACHE_PATTERN = /^(?:workbox-precache-v\d+(?:-.*)?|(?:npclassworks-)?(?:assets|pwa|sound|uaf|js|css|html|images|cdn-cgi)-cache|other-resources|external-resources)$/i;
 
 const recoveryState = reactive({
   visible: false,
@@ -31,10 +31,21 @@ export function dismissAppRecovery() {
   recoveryState.visible = false;
 }
 
-export async function clearApplicationResourceCaches(cacheStorage = globalThis.caches) {
+export function showResourceRecovery(detail, online = globalThis.navigator?.onLine) {
+  showAppRecovery({
+    kind: "resource",
+    title: "新版页面资源载入失败",
+    message: online === false
+      ? "此功能的资源尚未下载。请先返回原页面，联网后再重新加载。"
+      : "页面资源可能已更新。请先保存正在编辑的内容，再重新加载。",
+    detail,
+  });
+}
+
+export async function clearApplicationResourceCaches(cacheStorage = globalThis.caches, {keepPrecache = false} = {}) {
   if (!cacheStorage?.keys || !cacheStorage?.delete) return [];
   const names = await cacheStorage.keys();
-  const targets = names.filter(isApplicationResourceCache);
+  const targets = names.filter(name => isApplicationResourceCache(name) && !(keepPrecache && /precache/i.test(name)));
   await Promise.all(targets.map((name) => cacheStorage.delete(name)));
   return targets;
 }

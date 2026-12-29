@@ -101,7 +101,7 @@ try {
   run(process.execPath, [join(backend, 'node_modules/prisma/build/index.js'), 'migrate', 'deploy'], backend, env, 'migrate-owned-database');
   if (acceptance) {
     console.log(`Acceptance files: ${join(output, 'browser')}`);
-    if (manual) console.log('Opening isolated screen and teacher windows. Close both windows to finish. Human acceptance stays PENDING.');
+    if (manual) console.log('Opening an isolated teacher window. Close it to finish. Human acceptance stays PENDING.');
   }
   // Choose the browser ports after database setup, right before startup.
   const [webPort, apiPort] = await allocateLoopbackPorts(2);

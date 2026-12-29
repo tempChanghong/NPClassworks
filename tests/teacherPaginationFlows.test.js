@@ -60,7 +60,8 @@ test("teacher refresh loads all pages and preserves complete data if a later pag
 });
 
 test("an older paginated refresh cannot overwrite a newer teacher list", async () => {
-  const store = h.newStore();
+  h.api.saveAccountTokens({accessToken: "teacher-token"});
+  const store = h.newStore(); store.account = {id: "teacher"};
   const gate = deferred(); let calls = 0;
   h.routes.set("GET /api/v2/publications", async (_req, reply) => {
     const call = ++calls;
@@ -69,14 +70,15 @@ test("an older paginated refresh cannot overwrite a newer teacher list", async (
   });
   const old = store.refreshTeacherPublications();
   await eventually(() => assert.equal(calls, 1));
-  await store.refreshTeacherPublications();
+  await store.refreshTeacherPublications({force: true});
   gate.resolve(); await old;
   assert.deepEqual(store.teacherPublications.map(item => item.id), ["current"]);
   assert.equal(calls, 2);
 });
 
 test("switching accounts during pagination prevents fetching or exposing remaining old-account records", async () => {
-  const store = h.newStore();
+  h.api.saveAccountTokens({accessToken: "teacher-token"});
+  const store = h.newStore(); store.account = {id: "teacher"};
   const gate = deferred(); let calls = 0;
   h.routes.set("GET /api/v2/publications", async (_req, reply) => {
     calls++; await gate.promise;

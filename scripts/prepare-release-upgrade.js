@@ -3,11 +3,11 @@ import {existsSync, mkdirSync, readFileSync, writeFileSync} from "node:fs";
 import {resolve} from "node:path";
 import {api} from "../tests/e2e/environment.js";
 
-// Immutable release commits, not two builds of today's application. Tags may be
+// Immutable legacy and retirement commits, not two builds of today's application. Tags may be
 // fetched separately, but moving a tag must never silently change this baseline.
 const revisions = {
   previous: "6194a954c300165325b897b7d7d56e72880970bd",
-  next: "a43899301a6b6b94956a6d209c89f2a8b12a5675",
+  next: "91938a11a200cd2b0c8be2fdd890661180f75fd1",
 };
 if (!process.env.npm_execpath) throw new Error("Run through pnpm test:upgrade");
 const root = resolve("dist-e2e/release-upgrade");

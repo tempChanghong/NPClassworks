@@ -47,6 +47,8 @@ export function isNoticeExpired(publication, now = Date.now()) {
     && new Date(publication.expiresAt).getTime() <= new Date(now).getTime();
 }
 
+export const SCHEDULE_DISPLAY_TOLERANCE_MS = 30_000;
+
 export function publicationDisplayState(publication = {}, options = {}) {
   if (publication.syncFailed) return PUBLICATION_STATUS.SYNC_FAILED;
   if (publication.offlineQueued) return PUBLICATION_STATUS.OFFLINE_PENDING;
@@ -56,7 +58,7 @@ export function publicationDisplayState(publication = {}, options = {}) {
   if (isNoticeExpired(publication, now)) return PUBLICATION_STATUS.EXPIRED;
   if (options.reason === "CHANGED_AFTER_CERTIFICATION") return PUBLICATION_STATUS.CHANGED_AFTER_CERTIFICATION;
   if (publication.isCertified === false) return PUBLICATION_STATUS.PENDING_CERTIFICATION;
-  if (publication.publishAt && new Date(publication.publishAt).getTime() > now.getTime() + 30_000) {
+  if (publication.publishAt && new Date(publication.publishAt).getTime() > now.getTime() + SCHEDULE_DISPLAY_TOLERANCE_MS) {
     return PUBLICATION_STATUS.SCHEDULED;
   }
   return PUBLICATION_STATUS.PUBLISHED;

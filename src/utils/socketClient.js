@@ -114,15 +114,17 @@ export function off(event, handler) {
   }
 }
 
-export function joinWorkspaces(workspaceIds) {
+export function joinWorkspaces(workspaceIds, {connectedOnly = false} = {}) {
   if (!Array.isArray(workspaceIds) || workspaceIds.length === 0) return;
   const ids = [...new Set(workspaceIds.filter(id => typeof id === 'string').map(id => id.trim()).filter(Boolean))];
   if (!ids.length) return;
   const s = getSocket();
+  if (connectedOnly && !s.connected) return false;
   // The server limits each join request to 20, not the total subscribed rooms.
   for (let offset = 0; offset < ids.length; offset += 20) {
     s.emit('join-workspaces', {workspaceIds: ids.slice(offset, offset + 20), credentials: credentialProvider()});
   }
+  return true;
 }
 
 export function leaveWorkspaces(workspaceIds = null) {
@@ -131,9 +133,7 @@ export function leaveWorkspaces(workspaceIds = null) {
 }
 
 export function onConnect(handler) {
-  const s = getSocket();
-  s.on('connect', handler);
-  return () => s.off('connect', handler);
+  return on("connect", handler);
 }
 
 export function onConnectionState(handler) {
