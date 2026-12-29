@@ -4,6 +4,7 @@
     class="homework-feed-grid"
     :class="{
       'screen-feed': screenMode,
+      'student-feed': completionEnabled,
       'screen-feed--compact': screenMode && settings.density === 'compact',
     }"
     :style="gridStyle"
@@ -13,6 +14,7 @@
       :key="publication.id"
       ref="gridItems"
       class="publication-grid-item"
+      :class="{'student-long': grouped && (publication.content?.length > 180 || correctionOf(publication).length > 120)}"
       :data-publication-type="publication.type"
     >
       <v-card
@@ -25,18 +27,26 @@
         ]"
         :variant="publication.type === 'NOTICE' ? 'tonal' : screenMode ? 'flat' : 'elevated'"
       >
-        <v-card-title class="publication-title d-flex align-center flex-wrap">
+        <v-card-title
+          v-if="showHeader(publication)"
+          class="publication-title d-flex align-center flex-wrap"
+        >
           <v-icon
+            v-if="!grouped"
             class="publication-icon"
             :icon="publication.type === 'NOTICE' ? 'mdi-bullhorn-outline' : 'mdi-book-open-page-variant'"
           />
-          <span>{{ publication.subject?.name || "通知" }}</span>
+          <span v-if="!grouped">{{ publication.subject?.name || "通知" }}</span>
           <span
-            v-if="targetNames(publication)"
+            v-if="!sharedClass && targetNames(publication)"
             class="target-name text-medium-emphasis"
           >
             {{ targetNames(publication) }}
           </span>
+          <span
+            v-if="grouped && publication.title"
+            class="student-work-title"
+          >{{ publication.title }}</span>
           <v-spacer />
           <v-chip
             v-if="isCompleted(publication)"
@@ -81,12 +91,18 @@
           </v-chip>
         </v-card-title>
         <v-card-subtitle
-          v-if="publication.title"
+          v-if="!grouped && publication.title"
           class="publication-subtitle font-weight-bold"
         >
           {{ publication.title }}
         </v-card-subtitle>
         <v-card-text class="publication-body">
+          <p
+            v-if="completionEnabled && correctionOf(publication)"
+            class="student-correction mb-2"
+          >
+            <strong>更正说明</strong> {{ correctionOf(publication) }}
+          </p>
           <component
             :is="screenMode && !previewMode && publication.type === 'ASSIGNMENT' ? 'button' : 'div'"
             class="publication-content"
@@ -99,46 +115,48 @@
           </component>
           <SubmissionDetails :publication="publication" />
           <PreparationDetails :publication="publication" />
-          <v-divider class="publication-divider" />
-          <div class="publication-metadata d-flex flex-wrap text-medium-emphasis">
-            <span v-if="settings.showSecondaryMetadata">
-              <v-icon
-                :size="screenMode ? 'x-small' : 'small'"
-                icon="mdi-account-outline"
-              /> {{ publicationSource(publication) }}
-            </span>
-            <span v-if="settings.showSecondaryMetadata">
-              <v-icon
-                size="small"
-                icon="mdi-clock-outline"
-              /> {{ formatDateTime(publication.publishAt) }}
-            </span>
-            <span
-              v-if="publication.type === 'ASSIGNMENT' && publication.dueAt"
-            >
-              <v-chip
-                :color="dueState(publication)?.color"
-                size="small"
-                variant="tonal"
+          <template v-if="hasMetadata(publication)">
+            <v-divider class="publication-divider" />
+            <div class="publication-metadata d-flex flex-wrap text-medium-emphasis">
+              <span v-if="settings.showSecondaryMetadata && publicationSource(publication)">
+                <v-icon
+                  :size="screenMode ? 'x-small' : 'small'"
+                  icon="mdi-account-outline"
+                /> {{ publicationSource(publication) }}
+              </span>
+              <span v-if="settings.showSecondaryMetadata && publication.publishAt">
+                <v-icon
+                  size="small"
+                  icon="mdi-clock-outline"
+                /> {{ formatDateTime(publication.publishAt) }}
+              </span>
+              <span
+                v-if="publication.type === 'ASSIGNMENT' && publication.dueAt"
+              >
+                <v-chip
+                  :color="dueState(publication)?.color"
+                  size="small"
+                  variant="tonal"
+                >
+                  <v-icon
+                    class="mr-1"
+                    :size="screenMode ? 'x-small' : 'small'"
+                    :icon="dueState(publication)?.icon"
+                  />
+                  {{ dueState(publication)?.label }} {{ formatDateTime(publication.dueAt) }}
+                </v-chip>
+              </span>
+              <span
+                v-if="publication.type === 'NOTICE' && publication.expiresAt"
+                class="font-weight-bold"
               >
                 <v-icon
-                  class="mr-1"
-                  :size="screenMode ? 'x-small' : 'small'"
-                  :icon="dueState(publication)?.icon"
-                />
-                {{ dueState(publication)?.label }} {{ formatDateTime(publication.dueAt) }}
-              </v-chip>
-            </span>
-            <span
-              v-if="publication.type === 'NOTICE' && publication.expiresAt"
-              class="font-weight-bold"
-            >
-              <v-icon
-                size="small"
-                icon="mdi-timer-sand"
-              /> 显示至 {{ formatDateTime(publication.expiresAt) }}
-            </span>
-          </div>
+                  size="small"
+                  icon="mdi-timer-sand"
+                /> 显示至 {{ formatDateTime(publication.expiresAt) }}
+              </span>
+            </div>
+          </template>
           <div
             v-if="!previewMode && ((screenMode && (canEdit(publication) || publication.type === 'ASSIGNMENT')) || (completionEnabled && publication.type === 'ASSIGNMENT'))"
             class="publication-actions d-flex justify-end"
@@ -171,13 +189,14 @@
             </template>
             <v-btn
               v-if="completionEnabled && publication.type === 'ASSIGNMENT' && !isNoHomework(publication)"
+              :aria-label="[completionLabel(publication), publication.subject?.name, targetNames(publication), publication.title || publication.content?.slice(0, 30)].filter(Boolean).join(' · ')"
               :color="isCompleted(publication) ? 'success' : undefined"
               :prepend-icon="isCompleted(publication) ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
               size="small"
               :variant="isCompleted(publication) ? 'tonal' : 'text'"
               @click="$emit('toggle-complete', publication)"
             >
-              {{ isCompleted(publication) ? "取消完成" : isUpdatedAfterCompletion(publication) ? "确认新版已完成" : "标记完成" }}
+              {{ completionLabel(publication) }}
             </v-btn>
           </div>
         </v-card-text>
@@ -187,7 +206,7 @@
 </template>
 
 <script setup>
-import {requiredHomeworkContent} from "@/utils/homeworkInstructions";
+import {correctionOf, requiredHomeworkContent} from "@/utils/homeworkInstructions";
 import SubmissionDetails from "@/components/v2/SubmissionDetails.vue";
 import PreparationDetails from "@/components/v2/PreparationDetails.vue";
 import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from "vue";
@@ -211,6 +230,8 @@ const props = defineProps({
   canEdit: {type: Function, default: () => false},
   currentTime: {type: [Date, Number, String], default: () => new Date()},
   completionEnabled: Boolean,
+  grouped: Boolean,
+  sharedClass: {type: String, default: ""},
   completionRecords: {type: Object, default: () => ({})},
 });
 defineEmits(["edit", "history", "toggle-complete", "focus"]);
@@ -237,7 +258,7 @@ const contentOwners = new WeakMap();
 
 const gridStyle = computed(() => {
   if (!props.screenMode) return {
-    "--feed-columns": "repeat(auto-fit, minmax(min(100%, 360px), 1fr))",
+    "--feed-columns": "repeat(auto-fit, minmax(min(100%, 328px), 1fr))",
   };
   const settings = sanitizeScreenDisplaySettings(props.settings);
   const width = containerWidth.value || window.innerWidth;
@@ -374,11 +395,26 @@ function isUpdatedAfterCompletion(publication) {
     && isStudentHomeworkUpdatedAfterCompletion(publication, props.completionRecords);
 }
 
+function completionLabel(publication) {
+  return isCompleted(publication) ? "取消完成" : isUpdatedAfterCompletion(publication) ? "确认新版已完成" : "标记完成";
+}
+
+function showHeader(publication) {
+  return !props.grouped || publication.title || (!props.sharedClass && targetNames(publication))
+    || isCompleted(publication) || isUpdatedAfterCompletion(publication)
+    || indicatorVisibility(publication).showState || (publication.priority || "NORMAL") !== "NORMAL";
+}
+
+function hasMetadata(publication) {
+  return (props.settings.showSecondaryMetadata && (publicationSource(publication) || publication.publishAt))
+    || (publication.type === "ASSIGNMENT" ? publication.dueAt : publication.expiresAt);
+}
+
 function publicationSource(publication) {
   if (publication.latestActorType === "CLASSROOM_SCREEN") {
     return publication.latestScreenBinding?.name || "班级大屏";
   }
-  return publication.author?.name || "教师";
+  return publication.author?.name || (publication.latestActorType === "ACCOUNT" ? "教师" : "");
 }
 
 function targetNames(publication) {
@@ -397,6 +433,26 @@ function targetNames(publication) {
 }
 
 .publication-grid-item { min-width: 0; }
+.student-long { grid-column: 1 / -1; }
+.student-feed .publication-title,
+.student-feed .publication-subtitle {
+  padding: 12px 16px 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  opacity: 1;
+}
+.student-work-title { font-size: 1rem; line-height: 1.45; font-weight: 700; }
+.student-feed .publication-body { padding: 10px 16px 12px; }
+.student-feed .publication-content { line-height: 1.65; max-width: 52rem; }
+.student-feed .publication-actions { margin-top: 6px; }
+.student-feed .publication-actions .v-btn { min-height: 44px; }
+.student-feed .publication-divider { margin: 10px 0; }
+.student-correction {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding-inline-start: 10px;
+  border-inline-start: 3px solid rgb(var(--v-theme-warning));
+}
 
 .publication-card {
   width: 100%;

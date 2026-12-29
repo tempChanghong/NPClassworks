@@ -27,12 +27,10 @@ async function seed(request, data) {
   expect(response.ok()).toBe(true);
   return (await response.json()).data;
 }
-async function openWeek(page, role) {
+async function openWeek(page) {
   await page.getByLabel("选择日期").fill("2026-09-07");
-  if (role === "screen") {
-    await page.getByRole("button", {name: "更多", exact: true}).click();
-    await page.getByText("一周总览", {exact: true}).click();
-  } else await page.getByRole("button", {name: "一周总览", exact: true}).click();
+  await page.getByRole("button", {name: "更多", exact: true}).click();
+  await page.getByText("一周总览", {exact: true}).click();
   const dialog = page.locator(".homework-week-dialog");
   await expect(dialog).toBeVisible();
   return dialog;
@@ -183,7 +181,7 @@ test("teacher explicitly declares no homework, screen distinguishes missing and 
     await seed(request, {content: "后来补充的真实作业"});
     await expect(screen.page.getByText("数学 · 高一一班：作业与无作业标记并存，请核对", {exact: true})).toBeVisible();
     await expect(screen.page.getByText("后来补充的真实作业", {exact: true})).toBeVisible();
-    const dialog = await openWeek(screen.page, "screen");
+    const dialog = await openWeek(screen.page);
     await expect(dialog.getByText(/同科目作业与无作业标记并存/)).toBeVisible();
     await expect(dialog.getByText("后来补充的真实作业", {exact: true})).toBeVisible();
     expect(teacher.errors).toEqual([]); expect(screen.errors).toEqual([]);
@@ -196,7 +194,7 @@ test("student switches weekly board/deadline views including earlier homework du
   await seed(request, {boardDate: "2026-09-14", dueAt: "2026-09-13T16:00:00Z", content: "下周的作业"});
   const board = await openBoard(browser, "student", "block");
   try {
-    const dialog = await openWeek(board.page, "student");
+    const dialog = await openWeek(board.page);
     await expect(dialog.locator(".week-day")).toHaveCount(7);
     await expect(dialog.getByText("本周无截止时间的作业", {exact: true})).toBeVisible();
     await expect(dialog.getByText("上周布置本周截止", {exact: true})).toHaveCount(0);
@@ -247,7 +245,7 @@ test("changing week cancels a slow old response and closing the dialog clears it
         content: query.get("weekStart") === "2026-09-07" ? "过时的慢响应" : "新一周的数据", subjectId: "math", subject: {name: "数学"}, targets: [],
       }]}}});
     });
-    const dialog = await openWeek(board.page, "student");
+    const dialog = await openWeek(board.page);
     await requested;
     await dialog.getByRole("button", {name: "下一周"}).click();
     await expect(dialog.getByText("新一周的数据", {exact: true})).toBeVisible();

@@ -30,8 +30,8 @@
           />
         </v-avatar>
         <span class="oobe-role-card__title">学生看作业</span>
-        <span class="oobe-role-card__description">选择行政班和自己的走班课程，不需要账号。</span>
-        <span class="oobe-role-card__action">开始选班 <v-icon icon="mdi-arrow-right" /></span>
+        <span class="oobe-role-card__description">选班即可查看，无需登录</span>
+        <span class="oobe-role-card__action"><v-icon icon="mdi-arrow-right" /></span>
       </button>
 
       <button
@@ -50,13 +50,12 @@
           />
         </v-avatar>
         <span class="oobe-role-card__title">教师工作台</span>
-        <span class="oobe-role-card__description">登录一次，管理自己负责的全部行政班和走班。</span>
-        <span class="oobe-role-card__action">教师登录 <v-icon icon="mdi-arrow-right" /></span>
+        <span class="oobe-role-card__description">登录后布置和管理作业</span>
+        <span class="oobe-role-card__action"><v-icon icon="mdi-arrow-right" /></span>
       </button>
     </div>
 
-    <div class="text-caption text-medium-emphasis text-center mt-6">
-      可随时在页面顶部切换学生和教师模式。
+    <div class="text-caption text-medium-emphasis text-center mt-3">
       <v-btn
         variant="text"
         size="small"
@@ -75,7 +74,7 @@ defineEmits(["select", "admin"]);
 <style scoped>
 .oobe-shell {
   margin: clamp(20px, 5vh, 64px) auto;
-  max-width: 1160px;
+  max-width: 850px;
 }
 .oobe-heading { margin-bottom: 32px; }
 .oobe-heading h1 {
@@ -101,7 +100,7 @@ defineEmits(["select", "admin"]);
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  min-height: 230px;
+  min-height: 180px;
   padding: 26px;
   text-align: left;
   transition: border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease;
@@ -128,9 +127,27 @@ defineEmits(["select", "admin"]);
   gap: 5px;
   margin-top: 18px;
 }
-@media (max-width: 760px) {
-  .oobe-shell { margin-top: 14px; }
+@media (max-width: 760px), (max-height: 620px) {
+  .oobe-shell { margin: 8px auto; }
+  .oobe-heading { margin-bottom: 18px; }
+  .oobe-heading img { width: 48px; height: 48px; }
+  .oobe-heading h1 { font-size: 1.35rem; margin: 8px 0; }
+  .oobe-heading p { font-size: .95rem; }
+  .oobe-role-grid { gap: 12px; }
+  .oobe-role-card {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 10px;
+    padding: 14px 10px;
+    min-height: 0;
+  }
+  .oobe-role-card .v-avatar { grid-row: 1 / 3; }
+  .oobe-role-card__title { font-size: 1.1rem; margin: 0; }
+  .oobe-role-card__description { font-size: .8125rem; margin-top: 3px; }
+  .oobe-role-card__action { grid-area: 1 / 3 / 3 / 4; margin: 0; }
+}
+@media (max-width: 640px) {
   .oobe-role-grid { grid-template-columns: 1fr; }
-  .oobe-role-card { min-height: 190px; }
 }
 </style>

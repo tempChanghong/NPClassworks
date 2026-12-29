@@ -19,7 +19,7 @@ export function homeworkTextDocument(snapshot, subjects = homeworkTextSubjects(s
       [item.group, item.targets, item.priority, item.certification].filter(Boolean).join(" · "));
     if (item.noHomework) lines.push("今日无作业");
     else {
-      lines.push(item.optionalContent ? item.content : `必做：\n${item.content || "（正文为空，请参阅标题）"}`);
+      lines.push(item.content || "（正文为空，请参阅标题）");
       if (item.optionalContent) lines.push(`选做：\n${item.optionalContent}`);
       if (item.submission) lines.push(`提交说明：${item.submission}`);
       lines.push(`截止：${item.deadline}`);

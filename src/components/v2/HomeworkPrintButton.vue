@@ -196,9 +196,12 @@ function clearImages() {
   imageController?.abort(); imageController = null; generating.value = false;
   images.value.forEach(item => URL.revokeObjectURL(item.url)); images.value = [];
 }
+// A failed refresh can retain the last complete student board for this class and date.
+const retainedStudentBoard = computed(() => store.feedAudience === "student" && store.feedLoadError
+  && store.isFeedForCurrentDate && store.studentFeedReadAt && !store.feed.some(row => row.summaryOnly));
 const disabled = computed(() => props.customSnapshot ? false : store.feedLoading || store.studentLoading
   || !store.activeWorkspaceIds.length || !store.feedGeneratedAt
-  || Boolean(store.feedLoadError && !store.feedUsingCache));
+  || Boolean(store.feedLoadError && !store.feedUsingCache && !retainedStudentBoard.value));
 
 // A preview is a fixed copy. Changing the audience/date/selection discards it.
 watch(() => JSON.stringify([store.feedAudience, store.boardDate, store.activeWorkspaceIds,
@@ -232,7 +235,7 @@ async function openPreview(view = "print") {
   snapshot.value = props.customSnapshot ? JSON.parse(JSON.stringify(props.customSnapshot)) : homeworkPrintSnapshot({
     publications, preparations: store.feedPreparations, workspaceIds: store.activeWorkspaceIds, boardDate: store.boardDate,
     className: props.className, scopeLabel: props.scopeLabel, generatedAt: store.feedGeneratedAt,
-    cached: store.feedUsingCache, warning,
+    cached: store.feedUsingCache || Boolean(retainedStudentBoard.value), warning,
   });
   selectedSubjects.value = homeworkTextSubjects(snapshot.value);
   mode.value = view === "text" ? "text" : "print";

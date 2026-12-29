@@ -6,10 +6,18 @@
       :open="!screenMode && !compactControls"
       :class="{'screen-filter-disclosure': screenMode, 'student-filter-disclosure': compactControls}"
     >
-      <summary v-if="screenMode || compactControls">
+      <summary
+        v-if="screenMode || compactControls"
+        ref="filterSummary"
+      >
         筛选与排序 · {{ organized.visibleCount }} 项{{ hasFilters ? ' · 已启用筛选' : '' }}
-        <span v-if="compactControls && completionStats.total">
+        <span
+          v-if="compactControls && completionStats.total"
+          role="status"
+          aria-atomic="true"
+        >
           · 本机已完成 {{ completionStats.completed }}/{{ completionStats.total }}
+          <span v-if="completionStats.updated"> · {{ completionStats.updated }} 项有更新</span>
         </span>
       </summary>
       <v-card
@@ -53,6 +61,7 @@
           <v-spacer />
           <template v-if="completionEnabled && completionStats.total">
             <v-chip
+              v-if="!compactControls"
               color="success"
               prepend-icon="mdi-check-circle-outline"
               size="small"
@@ -62,7 +71,7 @@
               本机已完成 {{ completionStats.completed }}/{{ completionStats.total }}
             </v-chip>
             <v-chip
-              v-if="completionStats.updated"
+              v-if="!compactControls && completionStats.updated"
               color="warning"
               prepend-icon="mdi-update"
               size="small"
@@ -195,7 +204,8 @@
         class="feed-section mb-5"
       >
         <div
-          v-if="!compactControls || group.total > 1"
+          role="heading"
+          aria-level="2"
           class="feed-section-heading"
         >
           <v-icon
@@ -203,6 +213,10 @@
             icon="mdi-book-open-page-variant"
           />
           <span>{{ group.name }}</span>
+          <span
+            v-if="group.sharedClass"
+            class="text-body-2 text-medium-emphasis"
+          >{{ group.sharedClass }}</span>
           <v-chip
             size="x-small"
             variant="tonal"
@@ -213,6 +227,8 @@
         <HomeworkFeedGrid
           :can-edit="canEdit"
           :publications="group.publications"
+          :grouped="compactControls"
+          :shared-class="group.sharedClass"
           :screen-mode="screenMode"
           :settings="settings"
           :current-time="now"
@@ -292,7 +308,7 @@
 </template>
 
 <script setup>
-import {computed, onBeforeUnmount, onMounted, ref, useId, watch} from "vue";
+import {computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch} from "vue";
 import HomeworkFeedGrid from "@/components/v2/HomeworkFeedGrid.vue";
 import {organizePublicationFeed, publicationFilterOptions} from "@/utils/publicationFeed";
 import {STUDENT_PAGE_SIZE, studentPageItems} from "@/utils/studentFeedPage";
@@ -329,6 +345,7 @@ watch(() => props.publications.filter(item => item.type === "NOTICE")
   if (keys.some(key => !previousKeys.has(key))) noticesCollapsed.value = false;
 });
 const completionRecords = ref(props.completionEnabled ? loadStudentHomeworkCompletions() : {});
+const filterSummary = ref(null);
 const hideCompleted = ref(false);
 const now = ref(new Date());
 let minuteTimer;
@@ -373,18 +390,38 @@ watch([selected, retry], async ([items], _, onCleanup) => {
     if (!controller.signal.aborted) loadingPage.value = false;
   }
 }, {immediate: true});
+// Use every target in the subject, even when a filter or a page hides other classes.
+const sharedClasses = computed(() => {
+  const classes = new Map();
+  if (!props.compactControls) return classes;
+  for (const row of props.publications) {
+    if (row.type !== "ASSIGNMENT" || !row.subjectId) continue;
+    const target = row.targets?.length === 1 ? row.targets[0] : null;
+    const workspace = target?.workspace;
+    const id = target?.workspaceId || workspace?.id;
+    const previous = classes.get(row.subjectId);
+    if (!id || !workspace?.name || workspace.type !== "ADMIN_CLASS" ||
+        (classes.has(row.subjectId) && (previous?.id !== id || previous.name !== workspace.name))) {
+      classes.set(row.subjectId, null);
+    } else classes.set(row.subjectId, {id, name: workspace.name});
+  }
+  return classes;
+});
 const page = computed(() => {
   const rows = new Map(selected.value.map(row => [row.id, row.summaryOnly ? bodies.value.get(row.id) : row]));
   const loaded = items => props.loadDetails ? items.map(item => rows.get(item.id)).filter(Boolean) : items;
   return {
     notices: loaded(organized.value.notices),
     assignmentGroups: organized.value.assignmentGroups.map(group => ({
-      ...group, total: group.publications.length, publications: loaded(group.publications),
+      ...group,
+      sharedClass: sharedClasses.value.get(group.id)?.name || "",
+      total: group.publications.length,
+      publications: loaded(group.publications),
     })).filter(group => group.publications.length),
   };
 });
 const completionStats = computed(() => studentHomeworkCompletionStats(props.publications, completionRecords.value));
-const hasFilters = computed(() => Boolean(subjectId.value || workspaceId.value || sortMode.value !== "smart"));
+const hasFilters = computed(() => Boolean(subjectId.value || workspaceId.value || sortMode.value !== "smart" || hideCompleted.value));
 const showControls = computed(() => props.completionEnabled
   || hasFilters.value
   || options.value.subjects.length > 1
@@ -428,6 +465,7 @@ onBeforeUnmount(() => {
 });
 
 function resetFilters() {
+  hideCompleted.value = false;
   subjectId.value = "";
   workspaceId.value = "";
   sortMode.value = "smart";
@@ -435,10 +473,12 @@ function resetFilters() {
 
 function toggleCompletion(publication) {
   if (!props.completionEnabled) return;
+  const moveFocus = hideCompleted.value && props.compactControls;
   completionRecords.value = setStudentHomeworkCompleted(
     publication,
     !isStudentHomeworkCompleted(publication, completionRecords.value),
   );
+  if (moveFocus) nextTick(() => filterSummary.value?.focus());
 }
 </script>
 
@@ -446,7 +486,7 @@ function toggleCompletion(publication) {
 .screen-filter-disclosure { margin-bottom: 12px; }
 .screen-filter-disclosure > summary { cursor: pointer; padding: 8px 12px; font-size: 1rem; color: rgba(var(--v-theme-on-surface), 0.8); }
 .screen-filter-disclosure[open] > summary { margin-bottom: 8px; }
-.student-filter-disclosure { margin-bottom: 12px; }
+.student-filter-disclosure { margin-bottom: 4px; }
 .student-filter-disclosure > summary {
   cursor: pointer;
   min-height: 44px;
@@ -469,6 +509,8 @@ function toggleCompletion(publication) {
   font-size: 1.1rem;
   font-weight: 700;
   margin: 0 4px 10px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 700px) {
   .feed-control-select,

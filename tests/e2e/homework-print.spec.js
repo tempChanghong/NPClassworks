@@ -32,12 +32,8 @@ async function seed(request, data) {
 }
 
 async function preview(page, role) {
-  if (role === "screen") {
-    await page.getByRole("button", {name: "更多", exact: true}).click();
-    await page.getByText("打印作业清单", {exact: true}).click();
-  } else {
-    await page.getByRole("button", {name: "打印作业清单", exact: true}).click();
-  }
+  await page.getByRole("button", {name: "更多", exact: true}).click();
+  await page.getByText(role === "screen" ? "打印作业清单" : "打印清单", {exact: true}).click();
   await expect(page.getByText("作业清单预览", {exact: true})).toBeVisible();
   return page.frameLocator('iframe[title="作业清单打印预览"]');
 }
@@ -47,11 +43,9 @@ test.beforeEach(async ({request}) => {
   expect((await request.post(`${api}/__test/reset`)).ok()).toBe(true);
 });
 
-async function textPreview(page, role) {
-  if (role === "screen") {
-    await page.getByRole("button", {name: "更多", exact: true}).click();
-    await page.getByText("复制文字清单", {exact: true}).click();
-  } else await page.getByRole("button", {name: "复制文字清单", exact: true}).click();
+async function textPreview(page) {
+  await page.getByRole("button", {name: "更多", exact: true}).click();
+  await page.getByText("复制文字清单", {exact: true}).click();
   return page.locator(".homework-print-dialog");
 }
 
@@ -62,7 +56,7 @@ test("text sharing copies exactly the selected subjects with instructions and no
   const board = await openBoard(browser, "student");
   try {
     await board.context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    const dialog = await textPreview(board.page, "student"), input = dialog.getByLabel("文字清单预览", {exact: true});
+    const dialog = await textPreview(board.page), input = dialog.getByLabel("文字清单预览", {exact: true});
     await expect(input).toHaveValue(/必做：\n第一题\n第二题/);
     for (const value of ["挑战题", "交课代表", "2099-01-02 需带：圆规", "今日无作业"]) expect(await input.inputValue()).toContain(value);
     expect(await input.inputValue()).not.toContain("待教师确认");
@@ -92,7 +86,7 @@ test("screen text sharing opens offline and clipboard denial keeps selectable te
     await board.page.getByRole("button", {name: "刷新", exact: true}).first().click();
     await expect(board.page.getByText("当前无法连接服务器，正在显示这台大屏上次同步的内容")).toBeVisible();
     await board.page.evaluate(() => Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText: async () => { throw new Error("denied"); }}}));
-    const dialog = await textPreview(board.page, "screen"), input = dialog.getByLabel("文字清单预览", {exact: true});
+    const dialog = await textPreview(board.page), input = dialog.getByLabel("文字清单预览", {exact: true});
     await expect(input).toHaveValue(/离线缓存内容/);
     await dialog.getByRole("button", {name: "复制文字", exact: true}).click();
     await expect(dialog).toContainText("浏览器未允许自动复制");
@@ -109,11 +103,11 @@ test("a late clipboard result cannot report success for a newly opened text prev
   const board = await openBoard(browser, "student");
   try {
     await board.page.evaluate(() => Object.defineProperty(navigator, "clipboard", {configurable: true, value: {writeText: () => new Promise(resolve => { window.finishClipboardWrite = resolve; })}}));
-    let dialog = await textPreview(board.page, "student");
+    let dialog = await textPreview(board.page);
     await dialog.getByRole("button", {name: "复制文字", exact: true}).click();
     await expect.poll(() => board.page.evaluate(() => typeof window.finishClipboardWrite)).toBe("function");
     await dialog.getByRole("button", {name: "关闭", exact: true}).click();
-    dialog = await textPreview(board.page, "student");
+    dialog = await textPreview(board.page);
     await expect(dialog.getByRole("button", {name: "复制文字", exact: true})).toBeDisabled();
     await board.page.evaluate(() => window.finishClipboardWrite());
     await expect(dialog.getByRole("button", {name: "复制文字", exact: true})).toBeEnabled();

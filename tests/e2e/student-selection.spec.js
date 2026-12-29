@@ -64,7 +64,7 @@ test("a selected streamed subject displays missing, assigned, no-homework and co
   const marker = {...work, id: "physics-none", title: "今日无作业", content: "本日该科目无作业。", contentJson: {kind: "NO_HOMEWORK", version: 1}};
   for (const [next, label] of [[[work], "1 项作业"], [[marker], "今日无作业 · 教师已确认"], [[work, marker], "作业与无作业标记并存，请核对"]]) {
     items = next;
-    await page.getByRole("button", {name: "刷新", exact: true}).first().click();
+    await refreshBoard(page);
     await expect(status).toHaveText(`物理 · 物理旧班：${label}`);
   }
   expect(s.errors).toEqual([]);
@@ -147,7 +147,7 @@ test("realtime recovery disables stale open selection and keeps the active board
   await dialog.locator(".v-card-title").getByRole("button").click();
   await expect(dialog).not.toBeVisible();
   const recovered = s.feeds.length;
-  await s.page.getByRole("button", {name: "刷新", exact: true}).first().click();
+  await refreshBoard(page);
   await expect.poll(() => s.feeds.length).toBeGreaterThan(recovered);
   expect(s.feeds.slice(recovered).every(ids => !ids.includes("old-group"))).toBe(true);
   await expect(s.page.getByText("行政班作业保持可见", {exact: true})).toBeVisible();
@@ -192,9 +192,28 @@ test("changing schools in the selector is a draft until explicitly saved", async
   expect(await page.evaluate(key => localStorage.getItem(key), selectionKey)).toBe(original);
   expect(s.feeds.every(ids => !ids.includes("class-b"))).toBe(true);
   await chooseB();
+  let resume;
+  const gate = new Promise(resolve => { resume = resolve; });
+  await page.route(api + "/api/v2/catalog/administrative-classes/class-b/student-selection/validate", async route => {
+    await gate;
+    await route.fallback();
+  });
   await dialog.getByRole("button", {name: "保存并查看作业"}).click();
+  try {
+    await expect(dialog.getByRole("button", {name: "取消", exact: true})).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    expect(await page.evaluate(key => localStorage.getItem(key), selectionKey)).toBe(original);
+  } finally {
+    resume();
+  }
   await expect(dialog).not.toBeVisible();
   await expect.poll(() => page.evaluate(key => JSON.parse(localStorage.getItem(key)).administrativeClassId, selectionKey)).toBe("class-b");
   await expect.poll(() => s.feeds.some(ids => ids.includes("class-b") && !ids.includes("class-a"))).toBe(true);
   expect(s.errors).toEqual([]);
 });
+
+async function refreshBoard(page) {
+  await page.getByRole("button", {name: "更多", exact: true}).click();
+  await page.getByText("刷新作业", {exact: true}).click();
+}

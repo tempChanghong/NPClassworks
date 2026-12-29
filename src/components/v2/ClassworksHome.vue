@@ -57,7 +57,7 @@
   <v-container
     class="classworks-v2-page py-6"
     :class="{
-      'classworks-v2-page--student-mobile': mode === 'student' && isCompactStudent,
+      'classworks-v2-page--student': mode === 'student',
     }"
     fluid
   >
@@ -94,163 +94,140 @@
     </ClassworksOobe>
 
     <template v-else-if="mode === 'student'">
-      <div class="classworks-overview mb-6">
-        <classroom-time-card
-          v-if="!isCompactStudent"
-          compact
-        />
-        <v-card
-          class="selection-summary rounded-xl"
-          color="primary"
-          variant="tonal"
+      <section
+        class="selection-summary"
+        aria-label="班级和作业日期"
+      >
+        <button
+          class="selection-summary__identity"
+          type="button"
+          title="修改选班"
+          :aria-label="'修改选班 · ' + store.selectedClassName"
+          @click="store.selectionDialog = true"
         >
-          <v-card-text class="selection-summary__content">
-            <div class="selection-summary__identity">
-              <v-avatar
-                v-if="!isCompactStudent"
-                color="primary"
-                size="48"
-                variant="flat"
-              >
-                <v-icon icon="mdi-account-school" />
-              </v-avatar>
-              <div class="selection-summary__copy">
-                <div class="selection-summary__title font-weight-bold">
-                  {{ store.selectedClassName }}
-                </div>
-                <div class="selection-summary__description text-medium-emphasis">
-                  {{ isCompactStudent ? mobileSelectionDescription : selectionDescription }}
-                </div>
-              </div>
-            </div>
-            <div class="selection-summary__actions">
-              <template v-if="isCompactStudent">
-                <v-btn
-                  :disabled="!store.activeWorkspaceIds.length"
-                  prepend-icon="mdi-bag-checked"
-                  size="small"
-                  variant="tonal"
-                  @click="studentTomorrow?.open()"
-                >
-                  明日核对
-                </v-btn>
-                <v-menu
-                  v-model="studentMoreOpen"
-                  @after-leave="completeStudentTool"
-                >
-                  <template #activator="{props: menuProps}">
-                    <v-btn
-                      v-bind="menuProps"
-                      append-icon="mdi-chevron-down"
-                      size="small"
-                      variant="text"
-                    >
-                      更多
-                    </v-btn>
-                  </template>
-                  <v-list
-                    aria-label="学生作业更多操作"
-                    density="compact"
-                  >
-                    <v-list-item
-                      :disabled="!store.activeWorkspaceIds.length"
-                      prepend-icon="mdi-calendar-week"
-                      title="一周总览"
-                      @click="runStudentTool('week')"
-                    />
-                    <v-list-item
-                      :disabled="!store.activeWorkspaceIds.length"
-                      prepend-icon="mdi-beach"
-                      title="放假作业"
-                      @click="runStudentTool('holiday')"
-                    />
-                    <v-list-item
-                      :disabled="!store.activeWorkspaceIds.length"
-                      prepend-icon="mdi-file-document-edit-outline"
-                      title="今日更正"
-                      @click="runStudentTool('corrections')"
-                    />
-                    <v-list-item
-                      :disabled="studentPrint?.disabled"
-                      prepend-icon="mdi-printer-outline"
-                      title="打印清单"
-                      @click="runStudentTool('print')"
-                    />
-                    <v-list-item
-                      :disabled="studentPrint?.disabled"
-                      prepend-icon="mdi-content-copy"
-                      title="复制文字清单"
-                      @click="runStudentTool('text')"
-                    />
-                    <v-divider />
-                    <v-list-item
-                      prepend-icon="mdi-tune-variant"
-                      title="修改选班"
-                      @click="runStudentTool('selection')"
-                    />
-                    <v-list-item
-                      :disabled="store.feedLoading"
-                      prepend-icon="mdi-refresh"
-                      title="刷新作业"
-                      @click="runStudentTool('refresh')"
-                    />
-                  </v-list>
-                </v-menu>
-                <HomeworkWeekButton
-                  ref="studentWeek"
-                  :class-name="store.selectedClassName"
-                  hide-button
-                />
-                <HomeworkHolidayButton
-                  ref="studentHoliday"
-                  :class-name="store.selectedClassName"
-                  hide-button
-                />
-                <HomeworkTomorrowButton
-                  ref="studentTomorrow"
-                  :class-name="store.selectedClassName"
-                  hide-button
-                />
-                <HomeworkCorrectionsButton
-                  ref="studentCorrections"
-                  :class-name="store.selectedClassName"
-                  hide-button
-                />
-                <HomeworkPrintButton
-                  ref="studentPrint"
-                  :class-name="store.selectedClassName"
-                  :scope-label="selectionDescription"
-                  hide-button
-                />
-              </template>
-              <template v-else>
-                <HomeworkWeekButton :class-name="store.selectedClassName" />
-                <HomeworkHolidayButton :class-name="store.selectedClassName" />
-                <HomeworkTomorrowButton :class-name="store.selectedClassName" />
-                <HomeworkCorrectionsButton :class-name="store.selectedClassName" />
-                <HomeworkPrintButton
-                  :class-name="store.selectedClassName"
-                  :scope-label="selectionDescription"
-                />
-                <v-btn
-                  prepend-icon="mdi-tune-variant"
-                  variant="tonal"
-                  @click="store.selectionDialog = true"
-                >
-                  修改选班
-                </v-btn>
-                <v-btn
-                  :loading="store.feedLoading"
-                  icon="mdi-refresh"
-                  title="刷新"
-                  variant="text"
-                  @click="store.loadStudentFeed()"
-                />
-              </template>
-            </div>
-          </v-card-text>
-        </v-card>
-      </div>
+          <span class="selection-summary__title font-weight-bold">{{ store.selectedClassName || '选择班级' }}</span>
+          <v-icon
+            icon="mdi-swap-horizontal"
+            size="18"
+          />
+          <span class="selection-summary__description text-medium-emphasis">{{ mobileSelectionDescription }}</span>
+        </button>
+        <BoardDateNavigator
+          v-if="store.selectedWorkspaceIds.length"
+          compact
+          :date="store.boardDate"
+          @change="store.setBoardDate"
+        />
+        <v-btn
+          class="student-tomorrow"
+          :disabled="!store.activeWorkspaceIds.length"
+          prepend-icon="mdi-bag-checked"
+          size="small"
+          variant="tonal"
+          @click="studentTomorrow?.open()"
+        >
+          明日核对
+        </v-btn>
+        <v-menu
+          v-model="studentMoreOpen"
+          @after-leave="completeStudentTool"
+        >
+          <template #activator="{props: menuProps}">
+            <v-btn
+              v-bind="menuProps"
+              class="student-more"
+              append-icon="mdi-chevron-down"
+              size="small"
+              variant="text"
+            >
+              更多
+            </v-btn>
+          </template>
+          <v-list
+            aria-label="学生作业更多操作"
+            density="compact"
+          >
+            <v-list-item
+              :disabled="!store.activeWorkspaceIds.length"
+              prepend-icon="mdi-calendar-week"
+              title="一周总览"
+              @click="runStudentTool('week')"
+            />
+            <v-list-item
+              :disabled="!store.activeWorkspaceIds.length"
+              prepend-icon="mdi-beach"
+              title="放假作业"
+              @click="runStudentTool('holiday')"
+            />
+            <v-list-item
+              :disabled="!store.activeWorkspaceIds.length"
+              prepend-icon="mdi-file-document-edit-outline"
+              title="今日更正"
+              @click="runStudentTool('corrections')"
+            />
+            <v-list-item
+              :disabled="studentPrint?.disabled"
+              prepend-icon="mdi-printer-outline"
+              title="打印清单"
+              @click="runStudentTool('print')"
+            />
+            <v-list-item
+              :disabled="studentPrint?.disabled"
+              prepend-icon="mdi-content-copy"
+              title="复制文字清单"
+              @click="runStudentTool('text')"
+            />
+            <v-list-item
+              prepend-icon="mdi-clock-outline"
+              :title="clockOpen ? '收起时钟' : '显示时钟'"
+              @click="clockOpen = !clockOpen"
+            />
+            <v-divider />
+            <v-list-item
+              prepend-icon="mdi-tune-variant"
+              title="修改选班"
+              @click="runStudentTool('selection')"
+            />
+            <v-list-item
+              :disabled="store.feedLoading"
+              prepend-icon="mdi-refresh"
+              title="刷新作业"
+              @click="runStudentTool('refresh')"
+            />
+          </v-list>
+        </v-menu>
+        <HomeworkWeekButton
+          ref="studentWeek"
+          :class-name="store.selectedClassName"
+          hide-button
+        />
+        <HomeworkHolidayButton
+          ref="studentHoliday"
+          :class-name="store.selectedClassName"
+          hide-button
+        />
+        <HomeworkTomorrowButton
+          ref="studentTomorrow"
+          :class-name="store.selectedClassName"
+          hide-button
+        />
+        <HomeworkCorrectionsButton
+          ref="studentCorrections"
+          :class-name="store.selectedClassName"
+          hide-button
+        />
+        <HomeworkPrintButton
+          ref="studentPrint"
+          :class-name="store.selectedClassName"
+          :scope-label="selectionDescription"
+          hide-button
+        />
+      </section>
+      <classroom-time-card
+        v-if="clockOpen"
+        class="mb-3"
+        compact
+      />
 
       <v-alert
         v-if="store.studentNotice"
@@ -295,12 +272,6 @@
       />
 
       <template v-else-if="store.selectedWorkspaceIds.length">
-        <BoardDateNavigator
-          class="mb-4"
-          :compact="isCompactStudent"
-          :date="store.boardDate"
-          @change="store.setBoardDate"
-        />
         <v-alert
           v-if="store.feedLoadError && store.studentFeedReadAt"
           class="mb-4"
@@ -316,12 +287,16 @@
             重试
           </v-btn>
         </v-alert>
-        <HomeworkSubjectStatus v-if="!isCompactStudent" />
-        <PreparationBoard v-if="!isCompactStudent" />
-        <div
-          v-if="isCompactStudent"
-          class="student-mobile-context"
-        >
+        <div class="student-mobile-context">
+          <v-btn
+            v-if="hasRecentStudentEdits"
+            variant="tonal"
+            color="warning"
+            prepend-icon="mdi-file-document-edit-outline"
+            @click="studentCorrections?.open()"
+          >
+            核对今日更正
+          </v-btn>
           <PreparationBoard compact />
           <HomeworkSubjectStatus
             attention-only
@@ -336,11 +311,10 @@
         <v-empty-state
           v-else-if="store.feedLoadError && !store.studentFeedReadAt"
           class="student-empty-state rounded-xl"
-          :headline="isCompactStudent ? undefined : '作业加载失败'"
           icon="mdi-cloud-alert-outline"
-          :size="isCompactStudent ? 48 : undefined"
+          size="48"
           :text="store.feedLoadError"
-          :title="isCompactStudent ? '作业加载失败' : undefined"
+          :title="'作业加载失败'"
         >
           <template #actions>
             <v-btn
@@ -356,7 +330,7 @@
 
         <OrganizedHomeworkFeed
           v-else-if="store.isFeedForCurrentDate && store.feed.length"
-          :compact-controls="isCompactStudent"
+          compact-controls
           completion-enabled
           :load-details="store.loadStudentDetails"
           :publications="store.feed"
@@ -366,14 +340,12 @@
         <v-empty-state
           v-else-if="store.isFeedForCurrentDate && !store.feedLoading && !store.studentError"
           class="student-empty-state rounded-xl"
-          :headline="isCompactStudent ? undefined : `${boardDateLabel}尚未录入作业`"
           icon="mdi-check-circle-outline"
-          :size="isCompactStudent ? 48 : undefined"
+          size="48"
           text="可以切换到前一天、后一天或选择其他日期查看"
-          :title="isCompactStudent ? `${boardDateLabel}尚未录入作业` : undefined"
+          :title="`${boardDateLabel}尚未录入作业`"
         />
         <div
-          v-if="isCompactStudent"
           class="student-mobile-support"
         >
           <HomeworkSubjectStatus
@@ -719,6 +691,7 @@
 
   <class-selection-dialog
     v-model="store.selectionDialog"
+    @back="returnToOobe"
   />
   <HomeworkTrashDialog
     ref="trashDialog"
@@ -814,6 +787,7 @@
 </template>
 
 <script setup>
+import {deadlineBoardDate} from "@/utils/homeworkWeek";
 import PreparationBoard from "@/components/v2/PreparationBoard.vue";
 import {computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch} from "vue";
 import {onBeforeRouteLeave, useRoute, useRouter} from "vue-router";
@@ -871,7 +845,7 @@ const PublicationResultDialog = defineAsyncComponent(() => import("@/components/
 
 const store = useClassworksV2Store();
 const {width: viewportWidth} = useDisplay();
-const isCompactStudent = computed(() => viewportWidth.value <= 680);
+const clockOpen = ref(false);
 const isCompactTeacher = computed(() => viewportWidth.value < 1280);
 const studentWeek = ref(null);
 const studentHoliday = ref(null);
@@ -934,6 +908,9 @@ const deliveryPublication = ref(null);
 const publicationResultDialog = ref(false);
 const publicationResult = ref({});
 const currentBoardDay = useCurrentBoardDate();
+// Later pages carry revisions and dates, but not the correction text.
+const hasRecentStudentEdits = computed(() => store.isFeedForCurrentDate && store.boardDate === currentBoardDay.value &&
+  store.feed.some(row => row.type === "ASSIGNMENT" && row.revision > 1 && deadlineBoardDate(row.updatedAt) === currentBoardDay.value));
 const boardDateLabel = computed(() => boardDateRelativeLabel(store.boardDate, currentBoardDay.value));
 const todayTeacherActions = computed(() => todayActionCenter(store.teacherActionCenter, currentBoardDay.value));
 const showTeacherRecords = computed(() => !isCompactTeacher.value || teacherTask.value === "records" ||
@@ -1537,59 +1514,35 @@ async function clonePublication(publication) {
   min-width: 0;
 }
 
-.classworks-overview {
-  display: grid;
-  gap: 16px;
-  grid-template-columns: minmax(310px, 0.78fr) minmax(0, 1.72fr);
-}
-
+.classworks-v2-page--student { padding-top: 12px !important; }
 .selection-summary {
-  min-height: 108px;
-}
-
-.selection-summary__content {
+  display: grid;
   align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 24px;
-  height: 100%;
-  justify-content: space-between;
-  min-height: 108px;
-  padding: 18px 20px;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: 4px 12px;
+  padding: 6px 12px;
+  border-radius: 16px;
+  background: rgb(var(--v-theme-surface));
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  color: rgb(var(--v-theme-on-surface));
+  margin-bottom: 10px;
 }
-
-.selection-summary__identity,
-.selection-summary__actions {
-  align-items: center;
-  display: flex;
-}
-
 .selection-summary__identity {
-  flex: 1 1 230px;
-  gap: 14px;
-  min-width: 0;
+  text-align: left;
+  min-height: 44px;
+  overflow-wrap: anywhere;
 }
-
-.selection-summary__copy {
-  min-width: 0;
+.selection-summary__identity:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); }
+.selection-summary__description { display: block; font-size: .8125rem; }
+.selection-summary :deep(.v-btn) { min-height: 44px; }
+@media (max-width: 800px) {
+  .selection-summary { grid-template-columns: minmax(0, 1fr) auto; gap: 2px 4px; padding: 6px 8px; }
+  .student-more { grid-area: 1 / 2; }
+  .student-tomorrow { padding-inline: 8px; }
 }
-
-.selection-summary__title {
-  font-size: clamp(1.2rem, 0.45vw + 0.95rem, 1.55rem);
-  line-height: 1.2;
-}
-
-.selection-summary__description {
-  font-size: 0.875rem;
-  line-height: 1.4;
-  margin-top: 5px;
-}
-
-.selection-summary__actions {
-  flex: 1 1 360px;
-  flex-wrap: wrap;
-  gap: 8px;
-  justify-content: flex-end;
+@media (max-width: 380px) {
+  .student-tomorrow :deep(.v-btn__prepend) { display: none; }
+  .student-tomorrow { padding-inline: 4px; }
 }
 
 .student-mobile-support {
@@ -1601,89 +1554,30 @@ async function clonePublication(publication) {
 .student-mobile-context {
   display: grid;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 4px;
+}
+.student-mobile-context:empty { display: none; }
+
+.classworks-v2-page--student :deep(.subject-status--compact) {
+  background: rgba(var(--v-theme-surface), 0.94);
 }
 
-@media (max-width: 1050px) {
-  .classworks-overview {
-    grid-template-columns: 1fr;
-  }
+.classworks-v2-page--student .student-empty-state {
+  background: rgba(var(--v-theme-surface), 0.92);
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  min-height: 0;
+  padding: 20px 16px;
+}
+
+.classworks-v2-page--student .student-empty-state :deep(.v-empty-state__title) {
+  line-height: 1.4;
+}
+
+.classworks-v2-page--student .student-empty-state :deep(.v-empty-state__text) {
+  padding: 0;
 }
 
 @media (max-width: 680px) {
-  .classworks-v2-page--student-mobile {
-    padding-top: 12px !important;
-  }
-
-  .classworks-v2-page--student-mobile .classworks-overview {
-    gap: 0;
-    margin-bottom: 12px !important;
-  }
-
-  .classworks-v2-page--student-mobile .selection-summary {
-    background: rgba(var(--v-theme-surface), 0.94);
-    border: 1px solid rgba(var(--v-theme-primary), 0.24);
-    min-height: 0;
-  }
-
-  .classworks-v2-page--student-mobile .selection-summary__content {
-    align-items: center;
-    flex-direction: row;
-    flex-wrap: nowrap;
-    gap: 8px;
-    min-height: 0;
-    padding: 10px 12px;
-  }
-
-  .classworks-v2-page--student-mobile .selection-summary__identity {
-    flex: 1 1 auto;
-  }
-
-  .classworks-v2-page--student-mobile .selection-summary__title {
-    font-size: 1rem;
-    overflow-wrap: anywhere;
-  }
-
-  .classworks-v2-page--student-mobile .selection-summary__description {
-    font-size: 0.75rem;
-    margin-top: 2px;
-    overflow-wrap: anywhere;
-  }
-
-  .classworks-v2-page--student-mobile .selection-summary__actions {
-    flex: 0 0 auto;
-    flex-wrap: nowrap;
-    gap: 2px;
-  }
-
-  .classworks-v2-page--student-mobile .selection-summary__actions :deep(.v-btn) {
-    min-height: 40px;
-  }
-
-  .classworks-v2-page--student-mobile :deep(.board-date-navigator) {
-    background: rgba(var(--v-theme-surface), 0.94);
-    margin-bottom: 10px !important;
-  }
-
-  .classworks-v2-page--student-mobile :deep(.subject-status--compact) {
-    background: rgba(var(--v-theme-surface), 0.94);
-  }
-
-  .classworks-v2-page--student-mobile .student-empty-state {
-    background: rgba(var(--v-theme-surface), 0.92);
-    border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-    min-height: 0;
-    padding: 20px 16px;
-  }
-
-  .classworks-v2-page--student-mobile .student-empty-state :deep(.v-empty-state__title) {
-    line-height: 1.4;
-  }
-
-  .classworks-v2-page--student-mobile .student-empty-state :deep(.v-empty-state__text) {
-    padding: 0;
-  }
-
   .teacher-session-summary {
     align-items: stretch;
     flex-direction: column;
@@ -1701,29 +1595,6 @@ async function clonePublication(publication) {
 
   .teacher-session-summary__actions {
     justify-content: flex-start;
-  }
-
-  .selection-summary__content {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 16px;
-  }
-
-  .selection-summary__actions {
-    justify-content: flex-start;
-  }
-
-  .selection-summary__identity,
-  .selection-summary__actions {
-    flex: 0 1 auto;
-  }
-
-  .classworks-v2-page--student-mobile .selection-summary__identity {
-    flex: 1 1 auto;
-  }
-
-  .classworks-v2-page--student-mobile .selection-summary__actions {
-    flex: 0 0 auto;
   }
 }
 

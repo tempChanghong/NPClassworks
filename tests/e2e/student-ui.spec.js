@@ -31,7 +31,7 @@ async function seedBoard(request, {missingSubject = ""} = {}) {
   }
 }
 
-async function openBoard(browser, width, height, {empty = false, settings = null, feedRoute} = {}) {
+async function openBoard(browser, width, height, {empty = false, settings = null, feedRoute, catalogSubjects = subjects} = {}) {
   const storage = {
     "classworks-v2-oobe": JSON.stringify({version: 1, completed: true, roleHint: "student"}),
     "classworks-v2-screen-display:old": JSON.stringify({columns: 1, fontScale: 200}),
@@ -50,11 +50,11 @@ async function openBoard(browser, width, height, {empty = false, settings = null
   const reply = (route, data) => route.fulfill({json: {data}});
   if (feedRoute) await context.route(`${api}/api/v2/publications/feed?**`, feedRoute);
   await context.route(`${api}/api/v2/catalog/schools`, route => reply(route, [school]));
-  await context.route(`${api}/api/v2/catalog/subjects?**`, route => reply(route, subjects));
+  await context.route(`${api}/api/v2/catalog/subjects?**`, route => reply(route, catalogSubjects));
   await context.route(`${api}/api/v2/catalog/workspaces?**`, route => reply(route, [classroom]));
   await context.route(`${api}/api/v2/catalog/administrative-classes/class-a/course-options`, route => reply(route, {
     administrativeClass: classroom,
-    subjects: subjects.map(subject => ({
+    subjects: catalogSubjects.map(subject => ({
       subject, deliveryMode: "ADMIN_CLASS", courseGroups: [], requiresSelection: false,
     })),
   }));
@@ -223,7 +223,7 @@ for (const theme of ["dark", "light"]) {
             const color = window.getComputedStyle(document.querySelector(selector)).backgroundColor;
             return color.startsWith("rgba") ? Number(color.match(/,\s*([\d.]+)\)$/)[1]) : 1;
           };
-          return {navRight: nav.right, stepperBottom: stepper.bottom, todayRight: today.right,
+          return {navRight: nav.right, stepperTop: stepper.top, stepperRight: stepper.right, todayTop: today.top, todayLeft: today.left,
             fieldLeft: field.left, fieldRight: field.right, fieldTop: field.top,
             titleFits: title.scrollWidth <= title.clientWidth, emptyHeight: empty.height,
             viewportFits: document.documentElement.scrollWidth <= window.innerWidth,
@@ -231,9 +231,9 @@ for (const theme of ["dark", "light"]) {
               .map(surfaceAlpha)};
         });
         expect(layout.titleFits, `${width}px date label`).toBe(true);
-        expect(layout.fieldTop, `${width}px date row`).toBeGreaterThan(layout.stepperBottom);
-        expect(layout.fieldLeft, `${width}px date input`).toBeGreaterThan(layout.todayRight);
-        expect(layout.fieldRight, `${width}px date input`).toBeLessThanOrEqual(layout.navRight - 8);
+        expect(layout.fieldTop, `${width}px inline date`).toBeCloseTo(layout.stepperTop, 0);
+        expect(layout.todayTop > layout.fieldTop || layout.todayLeft >= layout.stepperRight - 1).toBe(true);
+        expect(layout.fieldRight).toBeLessThanOrEqual(layout.navRight);
         expect(layout.emptyHeight, `${width}px empty state`).toBeLessThan(220);
         expect(layout.viewportFits, `${width}px horizontal overflow`).toBe(true);
         expect(layout.surfaces.every(alpha => alpha >= 0.9), `${width}px surfaces over wallpaper`).toBe(true);
@@ -246,7 +246,8 @@ for (const theme of ["dark", "light"]) {
       await expect(page.locator(".board-date-today")).toHaveCount(0);
       const todayField = await page.locator(".board-date-input").boundingBox();
       const stepper = await page.locator(".board-date-stepper").boundingBox();
-      expect(Math.abs(todayField.width - stepper.width)).toBeLessThan(1);
+      expect(todayField.width).toBeLessThan(stepper.width);
+      expect(todayField.width).toBeGreaterThan(90);
       await page.getByTitle("前一天", {exact: true}).click();
       await expect(page.getByLabel("选择日期")).toHaveValue("2026-10-02");
       await page.getByTitle("后一天", {exact: true}).click();
@@ -268,6 +269,126 @@ test("student columns follow the viewport and ignore legacy classroom font setti
     await expect.poll(columns).toBeGreaterThan(1);
     await page.setViewportSize({width: 390, height: 780});
     await expect.poll(columns).toBe(1);
+    expect(errors).toEqual([]);
+  } finally { await context.close(); }
+});
+
+function shortWork(index) {
+  return {id: "item-" + index, subjectId: subjects[1].id, subject: subjects[1], revision: 1,
+    status: "PUBLISHED", type: "ASSIGNMENT", boardDate: date, isCertified: true, priority: "NORMAL",
+    title: "数学练习 " + index, content: "完成练习册第 82–83 页，第 8 题写出两种解法。整理本周错题，标出第一步出错的位置。", contentJson: {optionalContent: "选做第 9 题。"},
+    publishAt: fixed.toISOString(), updatedAt: fixed.toISOString(), dueAt: "2026-10-04T00:00:00Z",
+    targets: [{workspaceId: classroom.id, workspace: classroom}]};
+}
+
+test("student first reading and keyboard order stay stable across seven widths", async ({browser, request}, testInfo) => {
+  await request.post(api + "/__test/reset");
+  const items = [1, 2, 3, 4].map(shortWork);
+  const feedRoute = route => route.fulfill({json: {data: {items, generatedAt: fixed.toISOString()}}});
+  const {context, page, errors} = await openBoard(browser, 320, 568, {feedRoute, catalogSubjects: [subjects[1]]});
+  try {
+    await expect(page.locator(".publication-card")).toHaveCount(4);
+    await expect(page.locator(".feed-section-heading")).toContainText(classroom.name);
+    await expect(page.locator(".publication-card .target-name")).toHaveCount(0);
+    await expect(page.locator(".md3-enter-active")).toHaveCount(0);
+    let previous;
+    for (const [width, height] of [[320, 568], [390, 844], [680, 800], [681, 800], [768, 1024], [960, 800], [1280, 800]]) {
+      await page.setViewportSize({width, height});
+      await page.evaluate(() => document.fonts.ready.then(() => new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(() => resolve())))));
+      const layout = await page.evaluate(() => {
+        const card = document.querySelector(".publication-card");
+        const body = card.querySelector(".publication-content");
+        const range = document.createRange();
+        const offset = body.textContent.indexOf("完成练习册");
+        range.setStart(body.firstChild, offset);
+        range.setEnd(body.firstChild, offset + 1);
+        const button = card.querySelector(".publication-actions button");
+        return {top: Math.round(card.getBoundingClientRect().top), text: Math.round(range.getBoundingClientRect().top),
+          line: parseFloat(window.getComputedStyle(body).lineHeight), action: Math.round(button.getBoundingClientRect().top), bottom: Math.round(button.getBoundingClientRect().bottom),
+          columns: window.getComputedStyle(document.querySelector(".homework-feed-grid")).gridTemplateColumns.split(" ").length,
+          fits: document.documentElement.scrollWidth <= window.innerWidth};
+      });
+      console.log("first reading", width, JSON.stringify(layout));
+      await page.screenshot({path: testInfo.outputPath("student-" + width + ".png")});
+      expect(layout.fits).toBe(true);
+      expect(layout.text + 2 * layout.line).toBeLessThan(height);
+      if ([390, 768].includes(width)) expect(layout.text).toBeLessThan(height / 2);
+      if (height >= 800) expect(layout.bottom).toBeLessThanOrEqual(height);
+      if (width === 681) expect(Math.abs(layout.top - previous.top)).toBeLessThanOrEqual(48);
+      if (width === 768) expect(layout.columns).toBe(2);
+      previous = layout;
+    }
+    const buttons = page.locator(".publication-actions button");
+    await expect(buttons.first()).toHaveAccessibleName(/标记完成.*数学.*数学练习/);
+    await buttons.first().focus();
+    await page.keyboard.press("Enter");
+    await expect(buttons.first()).toBeFocused();
+    await expect(buttons.first()).toHaveAccessibleName(/取消完成/);
+    await expect(page.locator(".student-filter-disclosure [role=status]")).toContainText("1/4");
+    await page.keyboard.press("Tab");
+    await expect(buttons.nth(1)).toBeFocused();
+    const summary = page.locator(".student-filter-disclosure > summary");
+    await summary.click();
+    await page.getByRole("button", {name: "隐藏已完成"}).click();
+    await expect(buttons).toHaveCount(3);
+    await buttons.first().press("Enter");
+    await expect(summary).toBeFocused();
+    await expect(summary).toContainText("2/4");
+    expect(errors).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test("mixed classes keep attribution, long corrections and incomplete export stay explicit", async ({browser, request}) => {
+  await request.post(api + "/__test/reset");
+  const items = Array.from({length: 25}, (_, index) => shortWork(index + 1));
+  items[24].priority = "MINOR";
+  items[24].revision = 2;
+  items[1].targets = [{workspaceId: "group", workspace: {id: "group", type: "COURSE_GROUP", name: "数学走班"}}];
+  items[1].contentJson.correctionReason = "长更正".repeat(60);
+  items[2].publishAt = null;
+  items[2].dueAt = null;
+  let partial = false;
+  const feedRoute = route => {
+    const ids = new URL(route.request().url()).searchParams.get("detailIds");
+    const rows = ids ? items.filter(row => !partial && ids.split(",").includes(row.id)) : items.map(item => ({...item, summaryOnly: true, content: undefined, contentJson: {}}));
+    return route.fulfill({json: {data: {items: rows, generatedAt: fixed.toISOString()}}});
+  };
+  const {context, page, errors} = await openBoard(browser, 768, 1024, {feedRoute});
+  try {
+    const cards = page.locator(".publication-card");
+    await expect(cards.locator(".target-name")).toHaveCount(24);
+    await expect(cards.filter({hasText: "数学走班"})).toContainText(items[1].contentJson.correctionReason);
+    await expect(cards.filter({hasText: "数学练习 3"}).locator(".publication-divider")).toHaveCount(0);
+    await expect(page.getByRole("button", {name: "今日更正"})).toBeVisible();
+    partial = true;
+    await page.getByRole("button", {name: "更多", exact: true}).click();
+    await page.getByText("复制文字清单", {exact: true}).click();
+    await expect(page.locator(".homework-print-dialog")).toContainText("未能核对完整清单");
+    await expect(page.locator(".homework-print-dialog textarea")).toHaveCount(0);
+    expect(errors).toEqual([]);
+  } finally { await context.close(); }
+});
+
+test("student offline refresh keeps a complete same-day list with a visible export warning", async ({browser, request}) => {
+  await request.post(api + "/__test/reset");
+  let offline = false;
+  const feedRoute = route => offline ? route.fulfill({status: 503, json: {message: "服务暂不可用"}})
+    : route.fulfill({json: {data: {items: [shortWork(1)], generatedAt: fixed.toISOString()}}});
+  const {context, page, errors} = await openBoard(browser, 390, 844, {feedRoute});
+  try {
+    offline = true;
+    await page.getByRole("button", {name: "更多", exact: true}).click();
+    await page.getByText("刷新作业", {exact: true}).click();
+    await expect(page.getByText(/作业更新失败/)).toBeVisible();
+    await page.getByRole("button", {name: "更多", exact: true}).click();
+    await page.getByText("复制文字清单", {exact: true}).click();
+    const preview = page.locator(".homework-print-dialog textarea").first();
+    await expect(preview).toHaveValue(/离线缓存内容/);
+    await expect(preview).toHaveValue(/完成练习册/);
+    await page.keyboard.press("Escape");
+    await page.getByTitle("后一天").click();
+    await expect(page.locator(".publication-card")).toHaveCount(0);
+    await expect(page.locator(".student-empty-state")).toContainText("作业加载失败");
     expect(errors).toEqual([]);
   } finally { await context.close(); }
 });

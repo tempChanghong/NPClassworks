@@ -116,3 +116,45 @@ test("forced onboarding loads the school picker without restoring either role", 
   await page.getByText("学生看作业", {exact: true}).click();
   await expect(page.getByRole("dialog").filter({hasText: "选择我的班级"})).toBeVisible();
 });
+
+test("first selection returns to roles and keeps confirmation reachable with eight streamed subjects", async ({page}, testInfo) => {
+  await page.setViewportSize({width: 320, height: 568});
+  await page.addInitScript(() => localStorage.clear());
+  await page.route(api + "/api/v2/catalog/schools", route => route.fulfill({json: {data: [{id: "school", name: "示例学校"}]}}));
+  await page.route(api + "/api/v2/catalog/workspaces?**", route => route.fulfill({json: {data: [{id: "class-a", type: "ADMIN_CLASS", name: "一班"}]}}));
+  await page.route(api + "/api/v2/catalog/administrative-classes/class-a/course-options", route => route.fulfill({json: {data: {
+    administrativeClass: {id: "class-a", name: "一班"},
+    subjects: Array.from({length: 8}, (_, i) => ({
+      subject: {id: "s" + i, name: "选科" + i}, requiresCourseGroupSelection: true,
+      courseGroups: [{id: "g" + i, name: "教学班" + i}],
+    })),
+  }}}));
+  await page.goto(origin);
+  const student = page.getByRole("button", {name: /学生看作业/});
+  await expect(page.getByRole("button", {name: /教师工作台/})).toBeInViewport({ratio: 1});
+  await expect(page.locator(".md3-enter-active")).toHaveCount(0);
+  await page.screenshot({path: testInfo.outputPath("welcome.png")});
+  const dialog = page.getByRole("dialog");
+  for (const escape of [true, false]) {
+    await student.click();
+    const back = dialog.getByRole("button", {name: "返回选择身份"});
+    await expect(back).toBeVisible();
+    if (escape) await page.keyboard.press("Escape");
+    else await back.click();
+    await expect(student).toBeVisible();
+  }
+  await student.click();
+  await dialog.locator(".v-select").filter({hasText: "行政班"}).locator(".v-field").click();
+  await page.getByRole("option", {name: "一班"}).click();
+  await expect(dialog.locator(".selection-actions")).toContainText("选科0");
+  const save = dialog.getByRole("button", {name: "保存并查看作业"});
+  await expect(save).toBeDisabled();
+  for (const [width, height] of [[320, 568], [640, 360], [390, 844]]) {
+    await page.setViewportSize({width, height});
+    if (width === 390) await page.evaluate(() => { document.documentElement.style.fontSize = "125%"; });
+    await dialog.locator(".v-select").last().scrollIntoViewIfNeeded();
+    await expect(save).toBeInViewport({ratio: 1});
+    await expect(dialog.locator(".v-select").last()).toBeInViewport();
+    await page.screenshot({path: testInfo.outputPath("select-" + width + ".png")});
+  }
+});
