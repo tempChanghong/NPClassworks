@@ -56,6 +56,15 @@
           {{ error }}
         </v-alert>
         <v-list v-else-if="result?.screens?.length">
+          <v-list-subheader v-if="hasBanjian">
+            班笺通知回执
+          </v-list-subheader>
+          <p
+            v-if="hasBanjian"
+            class="px-4 mb-2 text-caption text-medium-emphasis"
+          >
+            展示表示通知标题或正文曾在前台可见，不代表师生已读。时间以服务器收到回执为准。
+          </p>
           <v-list-item
             v-for="item in result.screens"
             :key="item.binding.id"
@@ -63,14 +72,35 @@
           >
             <v-list-item-title class="text-wrap">
               {{ item.binding.administrativeClass?.name || item.binding.name }}
+              <template v-if="item.binding.administrativeClass?.name && item.binding.name !== item.binding.administrativeClass.name">
+                · {{ item.binding.name }}
+              </template>
             </v-list-item-title>
-            <v-list-item-subtitle class="text-wrap">
+            <v-list-item-subtitle
+              v-if="hasBanjian"
+              class="text-wrap"
+            >
               {{ deliveryState(item).label }}
+              <template v-if="currentBanjian(item)?.receivedAt">
+                · 收到 {{ formatDateTime(item.banjianDelivery.receivedAt) }}
+              </template>
+              <template v-if="currentBanjian(item)?.displayedAt">
+                · 展示 {{ formatDateTime(item.banjianDelivery.displayedAt) }}
+              </template>
+            </v-list-item-subtitle>
+            <v-list-item-subtitle
+              v-if="!hasBanjian || item.delivery"
+              class="text-wrap"
+            >
+              历史网页 · {{ webDeliveryState(item).label }}
               <template v-if="deliveryTime(item)">
                 · {{ formatDateTime(deliveryTime(item)) }}
               </template>
             </v-list-item-subtitle>
-            <template #append>
+            <template
+              v-if="!hasBanjian"
+              #append
+            >
               <v-chip
                 :color="deliveryState(item).color"
                 size="small"
@@ -93,7 +123,7 @@
             NPEduTools 通知回执
           </h3>
           <p class="text-caption text-medium-emphasis">
-            与历史网页回执分别记录。展示或手动关闭不代表人员已读。
+            与班笺、历史网页分别记录。展示或手动关闭不代表人员已读。
           </p>
           <v-alert
             v-if="nativeNoticeLimit"
@@ -215,12 +245,27 @@ async function load() {
   }
 }
 
+const hasBanjian = computed(() => result.value?.screens?.some(item => Object.hasOwn(item, "banjianDelivery")));
+
+function currentBanjian(item) {
+  const receipt = item.banjianDelivery;
+  return receipt?.revision === result.value?.revision ? receipt : null;
+}
+
 function deliveryState(item) {
+  if (!hasBanjian.value) return webDeliveryState(item);
+  const receipt = currentBanjian(item);
+  if (receipt?.displayedAt) return {label: "已展示", icon: "mdi-eye-check"};
+  if (receipt?.receivedAt) return {label: "已收到，暂无展示回执", icon: "mdi-check"};
+  return {label: "暂无当前版本回执", icon: "mdi-clock-outline"};
+}
+
+function webDeliveryState(item) {
   if (item.delivery?.revision === result.value?.revision && item.delivery?.acknowledgedAt) {
     return {label: "当前版本已由大屏确认", icon: "mdi-check-decagram", color: "success"};
   }
   if (item.delivery?.revision === result.value?.revision && item.delivery?.displayedAt) {
-    return {label: "当前版本已展示，等待大屏确认收到", icon: "mdi-eye-check", color: "info"};
+    return {label: "当前版本已展示", icon: "mdi-eye-check", color: "info"};
   }
   if (item.delivery?.revision === result.value?.revision) {
     return {label: "当前版本已收到", icon: "mdi-check", color: "info"};
@@ -234,8 +279,8 @@ function deliveryTime(item) {
 }
 
 function onlineLabel(value) {
-  if (!value) return "从未在线";
-  return Date.now() - new Date(value).getTime() < 10 * 60 * 1000 ? "最近在线" : "当前可能离线";
+  if (!value) return "暂无活动记录";
+  return Date.now() - new Date(value).getTime() < 10 * 60 * 1000 ? "近期有活动" : "近期无活动记录";
 }
 
 function formatDateTime(value) {

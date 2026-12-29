@@ -28,10 +28,14 @@ test("delivery refresh is disabled while loading and recovers after a request fa
     await expect.poll(() => held.length).toBe(2);
     await expect(refresh).toBeDisabled();
     await held[1].fulfill({json: {data: {revision: 1, screens: [{binding: {id: "screen-a", name: "测试大屏"},
-      delivery: {revision: 1, acknowledgedAt: new Date().toISOString()}}],
+      delivery: {revision: 1, acknowledgedAt: new Date().toISOString()},
+      banjianDelivery: {revision: 1, receivedAt: new Date().toISOString(), displayedAt: new Date().toISOString()}}],
       npepDevices: [{deviceId: 'npep-test', name: '桌面联调设备', className: '测试班', receivedAt: null,
         displayedAt: null, dismissedAt: new Date().toISOString()}]}}});
-    await expect(dialog).toContainText("当前版本已由大屏确认");
+    await expect(dialog).toContainText("班笺通知回执");
+    await expect(dialog).toContainText("已展示");
+    await expect(dialog).toContainText("历史网页 · 当前版本已由大屏确认");
+    await expect(dialog).not.toContainText("等待大屏确认");
     await expect(dialog).toContainText("NPEduTools 通知回执");
     const desktop = dialog.locator('.v-list-item').filter({hasText: '桌面联调设备'});
     await expect(desktop).toContainText('接收：未回执');

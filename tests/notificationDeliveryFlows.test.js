@@ -45,6 +45,25 @@ test("delivery loading coalesces repeated refresh actions and permits a later re
   assert.equal(state.deliveryState(state.result.value.screens[0]).label, "当前版本已由大屏确认");
 });
 
+test("Banjian only reports current receipt and display, independent of historical web confirmation", async () => {
+  const replies = holdDeliveries();
+  const {state} = await h.openNotificationDelivery({id: "notice"});
+  await eventually(() => assert.equal(replies.length, 1));
+  const data = confirmed();
+  data.screens[0].banjianDelivery = null;
+  replies[0](data);
+  await eventually(() => assert.equal(state.loading.value, false));
+  const row = state.result.value.screens[0];
+  const received = {revision: 1, receivedAt: new Date().toISOString()};
+  assert.equal(state.deliveryState(row).label, "暂无当前版本回执");
+  row.banjianDelivery = received;
+  assert.equal(state.deliveryState(row).label, "已收到，暂无展示回执");
+  row.banjianDelivery = {...received, displayedAt: received.receivedAt};
+  assert.equal(state.deliveryState(row).label, "已展示");
+  row.banjianDelivery.revision = 2;
+  assert.equal(state.deliveryState(row).label, "暂无当前版本回执");
+});
+
 test("a late delivery response cannot replace a newer result after reopening the same notice", async () => {
   const replies = holdDeliveries();
   const {state, props} = await h.openNotificationDelivery({id: "notice"});
