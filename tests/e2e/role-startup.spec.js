@@ -141,14 +141,21 @@ test("a late student validation cannot trigger a feed read after switching to te
   try {
     await page.goto(origin);
     await expect.poll(() => paths).toContain(new URL(validation).pathname);
+    const teacherList = response => response.request().method() === "GET" &&
+      response.url().split("?")[0] === api + "/api/v2/publications";
+    const initialList = page.waitForResponse(teacherList);
     await page.locator(".classworks-mode-nav button[value=teacher]").click();
     await expect(page.locator(".teacher-task-nav")).toBeVisible();
-    const response = page.waitForResponse(validation);
+    expect((await initialList).ok()).toBe(true);
+    const response = page.waitForResponse(res => res.url() === validation && res.request().method() !== "OPTIONS");
     release();
     await response;
-    await page.evaluate(() => window.dispatchEvent(new window.Event("online")));
-    const before = paths.filter(path => path === "/api/v2/publications").length;
-    await expect.poll(() => paths.filter(path => path === "/api/v2/publications").length).toBeGreaterThan(before);
+    // Arm the listener first: a fast reconnect can finish before evaluate resolves.
+    const [refreshed] = await Promise.all([
+      page.waitForResponse(teacherList),
+      page.evaluate(() => window.dispatchEvent(new window.Event("online"))),
+    ]);
+    expect(refreshed.ok()).toBe(true);
     expect(paths).not.toContain("/api/v2/publications/feed");
     await page.locator(".classworks-mode-nav button[value=student]").click();
     await expect(page.locator(".student-empty-state")).toBeVisible();
