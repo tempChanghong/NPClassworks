@@ -6,14 +6,12 @@ import generated from '../handwriting/generated-fixtures.json' with {type: 'json
 const work = page => page.locator('.handwriting-workspace:visible');
 const launcher = (page, field = 'content') => page.locator(`.handwriting-launcher[data-field="${field}"]`).getByRole('button', {name: /^手写输入/});
 const result = page => work(page).getByLabel('识别结果，可直接修改', {exact: true});
-const body = (page, role) => page.locator(role === 'screen' ? '.screen-composer textarea' : '.publication-composer textarea').first();
+const body = page => page.locator('.publication-composer textarea').first();
 
-async function setup(browser, role, {twoClasses = false, ...options} = {}) {
+async function setup(browser, {twoClasses = false, ...options} = {}) {
   const values = {
-    'classworks-v2-oobe': JSON.stringify({version: 1, completed: true, roleHint: role}),
-    'classworks-v2-screen-oobe:screen-a': JSON.stringify({version: 1, completed: true}),
-    ...(role === 'screen' ? {'classworks-v2-screen-token': 'screen-token'} :
-      {'classworks-v2-access-token': 'teacher-token', 'classworks-v2-refresh-token': 'teacher-refresh'}),
+    'classworks-v2-oobe': JSON.stringify({version: 1, completed: true, roleHint: 'teacher'}),
+    'classworks-v2-access-token': 'teacher-token', 'classworks-v2-refresh-token': 'teacher-refresh',
   };
   const context = await browser.newContext({viewport: {width: 1280, height: 720}, deviceScaleFactor: 2, hasTouch: true,
     storageState: {cookies: [], origins: [{origin, localStorage: Object.entries(values).map(([name, value]) => ({name, value}))}]}, ...options});
@@ -53,19 +51,17 @@ async function setup(browser, role, {twoClasses = false, ...options} = {}) {
     await page.evaluate(() => navigator.serviceWorker.ready);
     await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   }
-  if (role === 'screen') {
-    await page.getByRole('button', {name: '录入作业', exact: true}).first().click();
-    await page.getByRole('button', {name: '数学', exact: true}).click();
-  } else {
-    await expect(page.getByRole('button', {name: '账号', exact: true}).first()).toBeVisible();
-    const nav = page.locator('.teacher-task-nav');
-    if (await nav.isVisible()) await nav.getByRole('button', {name: '新建发布'}).click();
-    await page.locator('.publication-composer').getByRole('combobox').first().click();
-    await page.getByRole('option', {name: '数学', exact: true}).click();
-    await selectClass(page, '高一一班');
-    await page.locator('.composer-tools summary').filter({hasText: '手写'}).click();
-  }
+  await prepareComposer(page);
   return {page, context, errors, resourceRequests};
+}
+async function prepareComposer(page) {
+  await expect(page.getByRole('button', {name: '账号', exact: true}).first()).toBeVisible();
+  const nav = page.locator('.teacher-task-nav');
+  if (await nav.isVisible()) await nav.getByRole('button', {name: '新建发布'}).click();
+  await page.locator('.publication-composer').getByRole('combobox').first().click();
+  await page.getByRole('option', {name: '数学', exact: true}).click();
+  await selectClass(page, '高一一班');
+  await page.locator('.composer-tools summary').filter({hasText: '手写'}).click();
 }
 async function selectClass(page, name) {
   const input = page.locator('.publication-composer').getByLabel('发布到', {exact: true});
@@ -113,10 +109,10 @@ test.beforeEach(async ({request}) => {
   await request.post(`${api}/__test/reset`);
 });
 
-for (const role of ['screen', 'teacher']) test(`${role}: ordinary text entry and unconfirmed ink never start or download the model`, async ({browser}) => {
-  const s = await setup(browser, role);
+test(`teacher: ordinary text entry and unconfirmed ink never start or download the model`, async ({browser}) => {
+  const s = await setup(browser);
   try {
-    await body(s.page, role).fill('正常键盘录入第10—20页，第1、11题。');
+    await body(s.page).fill('正常键盘录入第10—20页，第1、11题。');
     expect(s.resourceRequests).toEqual([]);
     await noLiveWorkers(s.page);
     await open(s.page);
@@ -126,7 +122,7 @@ for (const role of ['screen', 'teacher']) test(`${role}: ordinary text entry and
     await noLiveWorkers(s.page);
     await work(s.page).getByRole('button', {name: '返回录入', exact: true}).click();
     await expect(work(s.page)).toHaveCount(0);
-    await expect(body(s.page, role)).toHaveValue('正常键盘录入第10—20页，第1、11题。');
+    await expect(body(s.page)).toHaveValue('正常键盘录入第10—20页，第1、11题。');
     expect(s.resourceRequests).toEqual([]);
     await noLiveWorkers(s.page);
     expect(s.errors).toEqual([]);
@@ -134,9 +130,9 @@ for (const role of ['screen', 'teacher']) test(`${role}: ordinary text entry and
 });
 
 for (const restore of [false, true]) test(`teacher credentials: another tab ${restore ? 'rotating and restoring' : 'rotating'} the login revokes the old selection`, async ({browser}) => {
-  const s = await setup(browser, 'teacher');
+  const s = await setup(browser);
   try {
-    await body(s.page, 'teacher').fill('保留教师原正文');
+    await body(s.page).fill('保留教师原正文');
     await open(s.page); await result(s.page).fill('旧登录下未确认的文字');
     const other = await s.context.newPage(); await other.goto(origin);
     await other.evaluate(() => localStorage.setItem('classworks-v2-refresh-token', 'another-login'));
@@ -151,26 +147,26 @@ for (const restore of [false, true]) test(`teacher credentials: another tab ${re
 });
 
 test('teacher credentials: ordinary access-token renewal keeps the current selection usable', async ({browser}) => {
-  const s = await setup(browser, 'teacher');
+  const s = await setup(browser);
   try {
-    await body(s.page, 'teacher').fill('保留教师原正文');
+    await body(s.page).fill('保留教师原正文');
     await open(s.page); await result(s.page).fill('续期后确认的文字');
     const other = await s.context.newPage(); await other.goto(origin);
     // Normal renewal changes only the access token; the login refresh token stays.
     await other.evaluate(() => localStorage.setItem('classworks-v2-access-token', 'renewed-teacher-access'));
     await s.page.bringToFront();
     await insert(s.page);
-    await expect(body(s.page, 'teacher')).toHaveValue('保留教师原正文续期后确认的文字');
+    await expect(body(s.page)).toHaveValue('保留教师原正文续期后确认的文字');
     await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
   } finally { await s.context.close(); }
 });
 
-for (const role of ['screen', 'teacher']) test(`${role}: required and optional confirmation only submits plain text through the existing save`, async ({browser, request}) => {
-  const s = await setup(browser, role);
+test(`teacher: required and optional confirmation only submits plain text through the existing save`, async ({browser, request}) => {
+  const s = await setup(browser);
   try {
     await noLiveWorkers(s.page);
-    await body(s.page, role).fill('题号12');
-    await body(s.page, role).evaluate(el => el.setSelectionRange(4, 4));
+    await body(s.page).fill('题号12');
+    await body(s.page).evaluate(el => el.setSelectionRange(4, 4));
     await open(s.page);
     await paint(s.page, '完成第10—20页，第1、11题。');
     const run = await recognize(s.page);
@@ -178,14 +174,14 @@ for (const role of ['screen', 'teacher']) test(`${role}: required and optional c
     expect(run.text).toContain('10');
     expect((await (await request.get(`${api}/__test/state`)).json()).data.items).toEqual([]);
     await insert(s.page, ' 15\n');
-    await expect(body(s.page, role)).toHaveValue('题号12 15\n');
+    await expect(body(s.page)).toHaveValue('题号12 15\n');
     await noLiveWorkers(s.page);
-    if (role === 'teacher') await s.page.getByRole('button', {name: '添加选做内容', exact: true}).click();
+    await s.page.getByRole('button', {name: '添加选做内容', exact: true}).click();
     await open(s.page, 'optionalContent');
     await insert(s.page, '选做第8题，NaOH与CO2');
     await expect(s.page.getByLabel('选做内容（可选）', {exact: true})).toHaveValue('选做第8题，NaOH与CO2');
-    if (role === 'teacher') await s.page.getByRole('button', {name: '核对并发布', exact: true}).click();
-    await s.page.getByRole('button', {name: role === 'screen' ? '保存作业' : '正式发布', exact: true}).click();
+    await s.page.getByRole('button', {name: '核对并发布', exact: true}).click();
+    await s.page.getByRole('button', {name: '正式发布', exact: true}).click();
     await expect.poll(async () => (await (await request.get(`${api}/__test/state`)).json()).data.items.length).toBe(1);
     const saved = (await (await request.get(`${api}/__test/state`)).json()).data.items[0];
     expect(saved.content.trim()).toBe('题号12 15');
@@ -195,12 +191,13 @@ for (const role of ['screen', 'teacher']) test(`${role}: required and optional c
   } finally { await s.context.close(); }
 });
 
-test('prepared PWA recognizes offline and screen text follows the original offline queue and retry', async ({browser, request}) => {
-  const s = await setup(browser, 'screen');
+test('prepared teacher PWA recognizes offline without publishing', async ({browser, request}) => {
+  const s = await setup(browser);
   try {
     await open(s.page); await paint(s.page, '第10—20页，第1、11题。'); await recognize(s.page);
     await insert(s.page, '联网已确认正文');
     await s.context.setOffline(true);
+    await s.page.getByRole('button', {name: '添加选做内容', exact: true}).click();
     await open(s.page, 'optionalContent');
     await paint(s.page, '第12～15页；第6至8题。');
     const offline = await recognize(s.page);
@@ -208,23 +205,17 @@ test('prepared PWA recognizes offline and screen text follows the original offli
     await expect(work(s.page)).toContainText('识别资源已缓存');
     await expect(work(s.page)).not.toContainText('请保持联网');
     await insert(s.page, '离线识别后确认的选做');
-    await s.page.getByRole('button', {name: '保存作业', exact: true}).click();
-    await expect(s.page.locator('.screen-composer')).toHaveCount(0);
-    const readQueue = () => s.page.evaluate(() => JSON.parse(localStorage.getItem('classworks-v2-screen-publication-queue:screen-a') || '[]'));
-    expect((await readQueue())[0].input.contentJson.optionalContent).toBe('离线识别后确认的选做');
-    expect(JSON.stringify(await readQueue())).not.toMatch(/strokes|modelText|memoryFeature|data:image/);
-    await s.context.setOffline(false);
-    await s.page.evaluate(() => window.dispatchEvent(new window.Event('online')));
-    await expect.poll(async () => (await (await request.get(`${api}/__test/state`)).json()).data.items.length).toBe(1);
-    await expect.poll(readQueue).toEqual([]);
+    await expect(body(s.page)).toHaveValue('联网已确认正文');
+    await expect(s.page.getByLabel('选做内容（可选）', {exact: true})).toHaveValue('离线识别后确认的选做');
+    expect((await (await request.get(`${api}/__test/state`)).json()).data.items).toEqual([]);
     await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
   } finally { await s.context.close(); }
 });
 
 test('offline cold start keeps ink and existing draft instead of claiming recognition success', async ({browser}) => {
-  const s = await setup(browser, 'screen', {serviceWorkers: 'block'});
+  const s = await setup(browser, {serviceWorkers: 'block'});
   try {
-    await body(s.page, 'screen').fill('原有正文'); await open(s.page);
+    await body(s.page).fill('原有正文'); await open(s.page);
     await s.context.setOffline(true); await paint(s.page, '第10页');
     await work(s.page).getByRole('button', {name: '识别文字', exact: true}).click();
     await expect(work(s.page)).toHaveAttribute('data-busy', 'false');
@@ -232,15 +223,15 @@ test('offline cold start keeps ink and existing draft instead of claiming recogn
     await expect(work(s.page)).toContainText('1 笔');
     await noLiveWorkers(s.page);
     await work(s.page).getByRole('button', {name: '返回录入'}).click();
-    await expect(body(s.page, 'screen')).toHaveValue('原有正文');
+    await expect(body(s.page)).toHaveValue('原有正文');
     expect(s.errors).toEqual([]);
   } finally { await s.context.close(); }
 });
 
 test('boundary: cached resources do not promise offline access without a controlling service worker', async ({browser}) => {
-  const s = await setup(browser, 'screen', {serviceWorkers: 'block'});
+  const s = await setup(browser, {serviceWorkers: 'block'});
   try {
-    await body(s.page, 'screen').fill('原正文');
+    await body(s.page).fill('原正文');
     await open(s.page); await paint(s.page, '第10页，第8题。'); await recognize(s.page);
     const resourceHint = await work(s.page).locator('.handwriting-body > small').innerText();
     await work(s.page).getByRole('button', {name: '返回录入'}).click();
@@ -251,7 +242,7 @@ test('boundary: cached resources do not promise offline access without a control
     await expect(work(s.page).locator('.handwriting-status')).toContainText('联网');
     await expect(result(s.page)).toHaveValue('');
     await expect(work(s.page)).toContainText('1 笔');
-    await expect(body(s.page, 'screen')).toHaveValue('原正文');
+    await expect(body(s.page)).toHaveValue('原正文');
     await noLiveWorkers(s.page);
     expect(resourceHint).toContain('已缓存');
     expect(resourceHint).toContain('请保持联网');
@@ -260,31 +251,31 @@ test('boundary: cached resources do not promise offline access without a control
   } finally { await s.context.close(); }
 });
 
-for (const role of ['screen', 'teacher']) test(`boundary: ${role} undo restores the replaced selection for continued typing`, async ({browser}) => {
-  const s = await setup(browser, role);
+test(`boundary: teacher undo restores the replaced selection for continued typing`, async ({browser}) => {
+  const s = await setup(browser);
   try {
-    await body(s.page, role).fill('完成第10—20页');
-    await body(s.page, role).evaluate(el => el.setSelectionRange(3, 5));
+    await body(s.page).fill('完成第10—20页');
+    await body(s.page).evaluate(el => el.setSelectionRange(3, 5));
     await open(s.page); await insert(s.page, '12');
-    await expect(body(s.page, role)).toHaveValue('完成第12—20页');
+    await expect(body(s.page)).toHaveValue('完成第12—20页');
     await s.page.locator('.handwriting-launcher[data-field="content"]').getByRole('button', {name: '撤销本次插入', exact: true}).click();
-    await expect(body(s.page, role)).toHaveValue('完成第10—20页');
-    await expect(body(s.page, role)).toBeFocused();
-    expect(await body(s.page, role).evaluate(el => [el.selectionStart, el.selectionEnd])).toEqual([3, 5]);
+    await expect(body(s.page)).toHaveValue('完成第10—20页');
+    await expect(body(s.page)).toBeFocused();
+    expect(await body(s.page).evaluate(el => [el.selectionStart, el.selectionEnd])).toEqual([3, 5]);
     await s.page.keyboard.insertText('15');
-    await expect(body(s.page, role)).toHaveValue('完成第15—20页');
+    await expect(body(s.page)).toHaveValue('完成第15—20页');
     await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
   } finally { await s.context.close(); }
 });
 
 test('teacher class switch while the editor chunk loads invalidates the old selection', async ({browser}) => {
-  const s = await setup(browser, 'teacher', {serviceWorkers: 'block', twoClasses: true});
+  const s = await setup(browser, {serviceWorkers: 'block', twoClasses: true});
   try {
     // Real control input remains available until the asynchronous editor mounts.
     let release;
     const gate = new Promise(resolve => { release = resolve; });
     await s.page.route('**/assets/HandwritingInput-*.js', async route => { await gate; await route.continue(); });
-    await body(s.page, 'teacher').fill('原班级正文');
+    await body(s.page).fill('原班级正文');
     await launcher(s.page).click();
     const target = s.page.locator('.publication-composer').getByLabel('发布到', {exact: true});
     await target.click();
@@ -294,18 +285,18 @@ test('teacher class switch while the editor chunk loads invalidates the old sele
     release();
     await expect(s.page.locator('.text-input-extension').first()).toContainText('编辑范围已变化');
     await expect(work(s.page)).toHaveCount(0);
-    await expect(body(s.page, 'teacher')).toHaveValue('原班级正文');
+    await expect(body(s.page)).toHaveValue('原班级正文');
     await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
   } finally { await s.context.close(); }
 });
 
-for (const role of ['screen', 'teacher']) test(`race: ${role} only opens the latest field requested during the editor download`, async ({browser}) => {
-  const s = await setup(browser, role, {serviceWorkers: 'block'});
+test(`race: teacher only opens the latest field requested during the editor download`, async ({browser}) => {
+  const s = await setup(browser, {serviceWorkers: 'block'});
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   try {
-    if (role === 'teacher') await s.page.getByRole('button', {name: '添加选做内容', exact: true}).click();
-    await body(s.page, role).fill('保留原有必做正文');
+    await s.page.getByRole('button', {name: '添加选做内容', exact: true}).click();
+    await body(s.page).fill('保留原有必做正文');
     await s.page.route('**/assets/HandwritingInput-*.js', async route => { await gate; await route.continue(); });
     await launcher(s.page).click();
     await launcher(s.page, 'optionalContent').click();
@@ -316,71 +307,54 @@ for (const role of ['screen', 'teacher']) test(`race: ${role} only opens the lat
     await expect(work(s.page).getByRole('heading', {name: '手写选做正文', exact: true})).toBeVisible();
     await insert(s.page, '选做第8题');
     await expect(work(s.page)).toHaveCount(0);
-    await expect(body(s.page, role)).toHaveValue('保留原有必做正文');
+    await expect(body(s.page)).toHaveValue('保留原有必做正文');
     await expect(s.page.getByLabel('选做内容（可选）', {exact: true})).toHaveValue('选做第8题');
     // The retired first button must be usable again, without another download.
     await open(s.page); await insert(s.page, '，补充第11题');
-    await expect(body(s.page, role)).toHaveValue('保留原有必做正文，补充第11题');
+    await expect(body(s.page)).toHaveValue('保留原有必做正文，补充第11题');
     await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
   } finally { release(); await s.context.close(); }
 });
 
-test('screen draft retains confirmed text across closing, and discards unconfirmed ink', async ({browser}) => {
-  const s = await setup(browser, 'screen');
-  try {
-    await open(s.page); await insert(s.page, '已确认的草稿正文');
-    await open(s.page, 'optionalContent');
-    await paint(s.page, '尚未确认'); await result(s.page).fill('未确认的选做');
-    await work(s.page).getByRole('button', {name: '返回录入'}).click();
-    await expect(s.page.getByLabel('选做内容（可选）', {exact: true})).toHaveValue('');
-    await s.page.locator('.screen-composer').getByRole('button', {name: '取消', exact: true}).click();
-    await s.page.getByRole('button', {name: '录入作业', exact: true}).first().click();
-    await expect(body(s.page, 'screen')).toHaveValue('已确认的草稿正文');
-    await expect(s.page.getByLabel('选做内容（可选）', {exact: true})).toHaveValue('');
-    const drafts = await s.page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.includes('screen-homework-draft')));
-    expect(JSON.stringify(drafts)).not.toMatch(/未确认|strokes|data:image|modelText|memoryFeature/);
-    await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
-  } finally { await s.context.close(); }
-});
-
 test('teacher offline save retains confirmed text and never pretends it was published', async ({browser, request}) => {
-  const s = await setup(browser, 'teacher');
+  const s = await setup(browser);
   try {
     await open(s.page); await insert(s.page, '断网后仍保留的教师正文');
     await s.context.setOffline(true);
     await s.page.getByRole('button', {name: '保存草稿', exact: true}).click();
     await expect(s.page.locator('.publication-composer .v-alert')).toContainText('暂时无法确认提交结果，输入已保留');
-    await expect(body(s.page, 'teacher')).toHaveValue('断网后仍保留的教师正文');
+    await expect(body(s.page)).toHaveValue('断网后仍保留的教师正文');
     expect((await (await request.get(`${api}/__test/state`)).json()).data.items).toEqual([]);
     await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
   } finally { await s.context.close(); }
 });
 
 test('a failed editor download can retry without refreshing or discarding the original body', async ({browser}) => {
-  const s = await setup(browser, 'screen', {serviceWorkers: 'block'});
+  const s = await setup(browser, {serviceWorkers: 'block'});
   let attempts = 0;
   try {
     await s.page.route('**/assets/HandwritingInput-*.js', route => {
       attempts++;
       return attempts === 1 ? route.fulfill({status: 503, contentType: 'text/javascript', body: ''}) : route.continue();
     });
-    await body(s.page, 'screen').fill('模块失败也保留原文');
+    await body(s.page).fill('模块失败也保留原文');
     await launcher(s.page).click();
     await expect(s.page.locator('.text-input-extension').first()).toContainText('手写输入暂不可用');
-    await expect(body(s.page, 'screen')).toHaveValue('模块失败也保留原文');
+    await s.page.getByRole('dialog').filter({hasText: '新版页面资源载入失败'}).getByRole('button', {name: '暂时关闭'}).click();
+    await expect(body(s.page)).toHaveValue('模块失败也保留原文');
     await open(s.page); await insert(s.page, '恢复后的文字');
-    await expect(body(s.page, 'screen')).toHaveValue('模块失败也保留原文恢复后的文字');
+    await expect(body(s.page)).toHaveValue('模块失败也保留原文恢复后的文字');
     expect(attempts).toBe(2); await noLiveWorkers(s.page);
   } finally { await s.context.close(); }
 });
 
-for (const role of ['screen', 'teacher']) test(`editor loading: ${role} can cancel a silent download and retry without losing the body`, async ({browser}) => {
-  const s = await setup(browser, role, {serviceWorkers: 'block', viewport: {width: 640, height: 480}});
+test(`editor loading: teacher can cancel a silent download and retry without losing the body`, async ({browser}) => {
+  const s = await setup(browser, {serviceWorkers: 'block', viewport: {width: 640, height: 480}});
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   try {
     await s.page.route('**/assets/HandwritingInput-*.js', async route => { await gate; await route.continue(); });
-    await body(s.page, role).fill('保留第10—20页、第1题正文');
+    await body(s.page).fill('保留第10—20页、第1题正文');
     await launcher(s.page).click();
     const extension = s.page.locator('.text-input-extension').first();
     const cancel = extension.getByRole('button', {name: '取消打开', exact: true});
@@ -391,15 +365,15 @@ for (const role of ['screen', 'teacher']) test(`editor loading: ${role} can canc
     const arrived = s.page.waitForResponse('**/assets/HandwritingInput-*.js');
     release(); await arrived;
     await expect(work(s.page)).toHaveCount(0);
-    await expect(body(s.page, role)).toHaveValue('保留第10—20页、第1题正文');
+    await expect(body(s.page)).toHaveValue('保留第10—20页、第1题正文');
     await open(s.page); await insert(s.page, '，另做第11题');
-    await expect(body(s.page, role)).toHaveValue('保留第10—20页、第1题正文，另做第11题');
+    await expect(body(s.page)).toHaveValue('保留第10—20页、第1题正文，另做第11题');
     expect(s.resourceRequests).toEqual([]); await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
   } finally { release(); await s.context.close(); }
 });
 
 test('editor loading: a timed-out import uses a fresh retry entry and ignores the late original', async ({browser}) => {
-  const s = await setup(browser, 'screen', {serviceWorkers: 'block'});
+  const s = await setup(browser, {serviceWorkers: 'block'});
   let release, attempts = 0;
   const gate = new Promise(resolve => { release = resolve; });
   try {
@@ -408,7 +382,7 @@ test('editor loading: a timed-out import uses a fresh retry entry and ignores th
       if (++attempts === 1) await gate;
       await route.continue();
     });
-    await body(s.page, 'screen').fill('超时仍保留正文');
+    await body(s.page).fill('超时仍保留正文');
     await launcher(s.page).click();
     await expect.poll(() => attempts).toBe(1);
     await s.page.clock.fastForward(90001);
@@ -418,14 +392,14 @@ test('editor loading: a timed-out import uses a fresh retry entry and ignores th
     const arrived = s.page.waitForResponse('**/assets/HandwritingInput-*.js');
     release(); await arrived;
     await expect(work(s.page)).toHaveCount(0);
-    await expect(body(s.page, 'screen')).toHaveValue('超时仍保留正文，恢复第10题');
+    await expect(body(s.page)).toHaveValue('超时仍保留正文，恢复第10题');
     expect(attempts).toBe(2); expect(s.resourceRequests).toEqual([]);
     await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
   } finally { release(); await s.context.close(); }
 });
 
 test('follow-up: unchanged ink retains manually corrected text when recognition is clicked again', async ({browser}) => {
-  const s = await setup(browser, 'screen');
+  const s = await setup(browser);
   try {
     await open(s.page); await paint(s.page, '完成第10—20页。'); await recognize(s.page);
     await result(s.page).fill('完成第10—20页，另做第8题。');
@@ -435,13 +409,13 @@ test('follow-up: unchanged ink retains manually corrected text when recognition 
     await expect(result(s.page)).toHaveValue('完成第10—20页，另做第8题。');
     expect(await s.page.evaluate(() => window.ocrTest.results.length)).toBe(count);
     await insert(s.page);
-    await expect(body(s.page, 'screen')).toHaveValue('完成第10—20页，另做第8题。');
+    await expect(body(s.page)).toHaveValue('完成第10—20页，另做第8题。');
     await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
   } finally { await s.context.close(); }
 });
 
 test('follow-up: recognizing changed ink asks before replacing a manual correction', async ({browser}) => {
-  const s = await setup(browser, 'teacher');
+  const s = await setup(browser);
   try {
     await open(s.page); await paint(s.page, '第10页，第1题。'); await recognize(s.page);
     await result(s.page).fill('老师校对后的第10页，第11题。');
@@ -460,14 +434,14 @@ test('follow-up: recognizing changed ink asks before replacing a manual correcti
   } finally { await s.context.close(); }
 });
 
-for (const role of ['screen', 'teacher']) test(`follow-up: ${role} continues typing at the confirmed insertion cursor`, async ({browser}) => {
-  const s = await setup(browser, role);
+test(`follow-up: teacher continues typing at the confirmed insertion cursor`, async ({browser}) => {
+  const s = await setup(browser);
   try {
     // Begin from a non-text control, as when selecting a subject/class by touch.
     await open(s.page); await insert(s.page, '完成第10页');
-    await expect(body(s.page, role)).toBeFocused();
+    await expect(body(s.page)).toBeFocused();
     await s.page.keyboard.insertText('，第8题');
-    await expect(body(s.page, role)).toHaveValue('完成第10页，第8题');
+    await expect(body(s.page)).toHaveValue('完成第10页，第8题');
     await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
   } finally { await s.context.close(); }
 });
@@ -477,7 +451,7 @@ test('follow-up: reused homework confirms only new body text and leaves its sour
   await request.post(`${api}/api/v2/publications`, {data: {subjectId: 'math', targetWorkspaceIds: ['class-a'],
     title: '手写复用来源', content: '原历史必做', contentJson: {optionalContent: '原历史选做'},
     boardDate: date, publishAt: new Date(Date.now() - 60000).toISOString()}});
-  const s = await setup(browser, 'teacher');
+  const s = await setup(browser);
   try {
     await s.page.getByRole('button', {name: '复用历史作业', exact: true}).click();
     const reuse = s.page.locator('.homework-reuse-dialog');
@@ -514,7 +488,7 @@ test('follow-up: reused homework confirms only new body text and leaves its sour
 });
 
 test('follow-up: repeated confirmation releases real workers and each reopen can recognize again', async ({browser}) => {
-  const s = await setup(browser, 'screen'), control = await browser.newBrowserCDPSession();
+  const s = await setup(browser), control = await browser.newBrowserCDPSession();
   const workers = async () => (await control.send('Target.getTargets')).targetInfos.filter(t => t.type === 'worker' && t.url.startsWith(origin));
   try {
     for (let i = 0; i < 4; i++) {
@@ -529,7 +503,7 @@ test('follow-up: repeated confirmation releases real workers and each reopen can
 });
 
 test('follow-up: background interruption retains correction and ink before a fresh foreground recognition', async ({browser}) => {
-  const s = await setup(browser, 'screen');
+  const s = await setup(browser);
   try {
     await open(s.page); await paint(s.page, '第10—20页，第1、11题。'); await recognize(s.page);
     await result(s.page).fill('已校对：第10—20页，第11题。');
@@ -552,7 +526,7 @@ test('follow-up: background interruption retains correction and ink before a fre
 });
 
 test('lifecycle: canceled cold preparation can retry before its delayed download finishes', async ({browser}) => {
-  const s = await setup(browser, 'screen', {serviceWorkers: 'block'});
+  const s = await setup(browser, {serviceWorkers: 'block'});
   let release, entered, requests = 0;
   const gate = new Promise(resolve => { release = resolve; });
   const downloading = new Promise(resolve => { entered = resolve; });
@@ -561,7 +535,7 @@ test('lifecycle: canceled cold preparation can retry before its delayed download
       if (++requests === 1) { entered(); await gate; }
       await route.continue();
     });
-    await body(s.page, 'screen').fill('保留原正文');
+    await body(s.page).fill('保留原正文');
     await open(s.page); await paint(s.page, '第10—20页，第1、11题。');
     await result(s.page).fill('尚未插入的校对文字');
     await work(s.page).getByRole('button', {name: '识别文字', exact: true}).click();
@@ -574,14 +548,14 @@ test('lifecycle: canceled cold preparation can retry before its delayed download
     expect(run.text).toContain('10');
     release();
     await expect(work(s.page).locator('.handwriting-status')).toContainText('识别完成');
-    await expect(body(s.page, 'screen')).toHaveValue('保留原正文');
+    await expect(body(s.page)).toHaveValue('保留原正文');
     await insert(s.page);
     await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
   } finally { release(); await s.context.close(); }
 });
 
-for (const [role, width] of [['screen', 1280], ['teacher', 640]]) test(`cancellation: ${role} can stop a silent model from the fixed header and retry the same ink`, async ({browser}) => {
-  const s = await setup(browser, role, {viewport: {width, height: 360}});
+for (const width of [1280, 640]) test(`cancellation: teacher can stop a silent model from the fixed header and retry the same ink at ${width}px`, async ({browser}) => {
+  const s = await setup(browser, {viewport: {width, height: 360}});
   try {
     await s.page.evaluate(() => {
       const post = window.Worker.prototype.postMessage;
@@ -593,7 +567,7 @@ for (const [role, width] of [['screen', 1280], ['teacher', 640]]) test(`cancella
         return post.call(this, message, ...rest);
       };
     });
-    await body(s.page, role).fill('原正文保留');
+    await body(s.page).fill('原正文保留');
     await open(s.page); await paint(s.page, '第10—20页，第1、11题。');
     await result(s.page).fill('尚未插入的校对文字');
     await work(s.page).getByRole('button', {name: '识别文字', exact: true}).click();
@@ -608,13 +582,13 @@ for (const [role, width] of [['screen', 1280], ['teacher', 640]]) test(`cancella
     await noLiveWorkers(s.page);
     await expect(work(s.page).getByRole('button', {name: '识别文字', exact: true})).toBeEnabled();
     expect((await recognize(s.page)).text).toContain('10');
-    await expect(body(s.page, role)).toHaveValue('原正文保留');
+    await expect(body(s.page)).toHaveValue('原正文保留');
     await insert(s.page); await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
   } finally { await s.context.close(); }
 });
 
-for (const [role, reopen] of [['screen', false], ['teacher', true]]) test(`lock handoff: ${role} can ${reopen ? 'reopen and ' : ''}retry while its previous native lock is releasing`, async ({browser}) => {
-  const s = await setup(browser, role);
+for (const reopen of [false, true]) test(`lock handoff: teacher can ${reopen ? 'reopen and ' : ''}retry while its previous native lock is releasing`, async ({browser}) => {
+  const s = await setup(browser);
   try {
     await s.page.evaluate(() => {
       const native = navigator.locks.request.bind(navigator.locks);
@@ -642,7 +616,7 @@ for (const [role, reopen] of [['screen', false], ['teacher', true]]) test(`lock 
         return post.call(this, message, ...args);
       };
     });
-    await body(s.page, role).fill('原正文保留');
+    await body(s.page).fill('原正文保留');
     await open(s.page); await paint(s.page, '第10—20页，第1、11题。');
     await work(s.page).getByRole('button', {name: '识别文字', exact: true}).click();
     await s.page.waitForFunction(() => window.ocrTest.modelHeld);
@@ -658,7 +632,7 @@ for (const [role, reopen] of [['screen', false], ['teacher', true]]) test(`lock 
     await s.page.evaluate(() => window.ocrTest.acknowledgeRelease());
     await expect(work(s.page)).toHaveAttribute('data-busy', 'false', {timeout: 90000});
     expect(await result(s.page).inputValue()).toContain('10');
-    await expect(body(s.page, role)).toHaveValue('原正文保留');
+    await expect(body(s.page)).toHaveValue('原正文保留');
     await insert(s.page); await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
   } finally {
     await s.page.evaluate(() => window.ocrTest.acknowledgeRelease?.()).catch(() => {});
@@ -667,15 +641,14 @@ for (const [role, reopen] of [['screen', false], ['teacher', true]]) test(`lock 
 });
 
 test('lifecycle: a second window retains its ink and can recognize after the owning window closes', async ({browser}) => {
-  const s = await setup(browser, 'screen');
+  const s = await setup(browser);
   try {
     await open(s.page); await paint(s.page, '第10页，第8题。'); await recognize(s.page);
     const other = await s.context.newPage();
     other.on('pageerror', error => s.errors.push(error.message));
     other.on('dialog', dialog => dialog.accept());
     await other.goto(origin);
-    await other.getByRole('button', {name: '录入作业', exact: true}).first().click();
-    await other.getByRole('button', {name: '数学', exact: true}).click();
+    await prepareComposer(other);
     await open(other); await paint(other, '第12—15页，第11题。');
     await work(other).getByRole('button', {name: '识别文字', exact: true}).click();
     await expect(work(other)).toHaveAttribute('data-busy', 'false');
@@ -691,7 +664,7 @@ test('lifecycle: a second window retains its ink and can recognize after the own
 });
 
 for (const width of [1280, 640, 390, 320]) test(`DPR2 layout and real touch capture at ${width} CSS px retain reachable actions`, async ({browser}, info) => {
-  const s = await setup(browser, 'screen', {viewport: {width, height: width === 1280 ? 720 : 480}});
+  const s = await setup(browser, {viewport: {width, height: width === 1280 ? 720 : 480}});
   try {
     await open(s.page);
     const canvas = work(s.page).locator('canvas');
@@ -715,7 +688,7 @@ for (const width of [1280, 640, 390, 320]) test(`DPR2 layout and real touch capt
 });
 
 test('new mixed-text strokes keep the validated model output without worker overlap or retained workers', async ({browser}, info) => {
-  const s = await setup(browser, 'screen');
+  const s = await setup(browser);
   test.setTimeout(120000);
   const fixtures = generated.cases;
   const runs = [];

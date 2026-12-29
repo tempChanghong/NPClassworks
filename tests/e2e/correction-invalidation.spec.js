@@ -8,8 +8,9 @@ for (const pending of [false, true]) {
     await request.post(`${api}/__test/reset`);
     await request.post(`${api}/api/v2/publications`, {data: {content: "第一版正文", boardDate: preparationToday()}});
     await request.patch(`${api}/api/v2/publications/pub-1`, {headers: {"If-Match": '"1"'}, data: {content: "第二版正文"}});
-    const values = {"classworks-v2-oobe": JSON.stringify({version: 1, completed: true, roleHint: "screen"}),
-      "classworks-v2-screen-oobe:screen-a": JSON.stringify({version: 1, completed: true}), "classworks-v2-screen-token": "screen-token"};
+    const values = {"classworks-v2-oobe": JSON.stringify({version: 1, completed: true, roleHint: "student"}),
+      "classworks-v2-student-selection": JSON.stringify({schoolId: "school", administrativeClassId: "class-a",
+        administrativeClassName: "高一一班", courseGroupIds: {}, declinedSubjectIds: []})};
     const context = await browser.newContext({serviceWorkers: "block", storageState: {cookies: [], origins: [
       {origin, localStorage: Object.entries(values).map(([name, value]) => ({name, value}))},
     ]}});
@@ -18,7 +19,7 @@ for (const pending of [false, true]) {
     let release, started = false, latest = false;
     const gate = new Promise(resolve => { release = resolve; });
     try {
-      await page.route(`${api}/api/v2/classroom-screens/feed/pub-1/corrections?*`, async route => {
+      await page.route(`${api}/api/v2/publications/feed/pub-1/corrections?*`, async route => {
         const revision = latest ? 3 : 2;
         started = true;
         if (pending && !latest) await gate;
@@ -27,13 +28,13 @@ for (const pending of [false, true]) {
       });
       await page.goto(origin);
       await expect(page.locator(".publication-content")).toContainText("第二版正文");
-      await page.getByTitle("更多", {exact: true}).click();
-      await page.getByText("查看今日更正", {exact: true}).click();
+      await page.getByRole("button", {name: "更多", exact: true}).click();
+      await page.getByText("今日更正", {exact: true}).click();
       await expect.poll(() => started).toBe(true);
       const dialog = page.locator(".homework-corrections-dialog");
       if (!pending) await expect(dialog.locator(".correction-entry")).toHaveCount(1);
       const changedFeed = page.waitForResponse(async response => {
-        if (!response.url().includes("/classroom-screens/feed?") || !response.ok()) return false;
+        if (!response.url().includes("/publications/feed?") || !response.ok()) return false;
         try { return (await response.json()).data.items.some(item => item.revision === 3); } catch { return false; }
       });
       await request.patch(`${api}/api/v2/publications/pub-1`, {headers: {"If-Match": '"2"'}, data: pending ? {content: "第三版正文"} : {status: "WITHDRAWN"}});

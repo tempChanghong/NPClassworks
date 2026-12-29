@@ -6,7 +6,6 @@ async function openBoard(browser, role, serviceWorkers = "allow", fixedTime = nu
   const values = {
     "classworks-v2-oobe": JSON.stringify({version: 1, completed: true, roleHint: role}),
     ...(role === "teacher" ? {"classworks-v2-access-token": "teacher-token", "classworks-v2-refresh-token": "teacher-refresh"}
-      : role === "screen" ? {"classworks-v2-screen-token": "screen-token", "classworks-v2-screen-oobe:screen-a": JSON.stringify({version: 1, completed: true})}
         : {"classworks-v2-student-selection": JSON.stringify({schoolId: "school", administrativeClassId: "class-a",
           administrativeClassName: "高一一班", courseGroupIds: {}, declinedSubjectIds: []})}),
   };
@@ -40,125 +39,45 @@ test.beforeEach(async ({request}) => {
   expect((await request.post(`${api}/__test/reset`)).ok()).toBe(true);
 });
 
-for (const role of ["screen", "student"]) {
-  for (const hour of [15, 16]) {
-    test(`${role} shows only confirmed badges while retaining uncertified homework and preparations at ${hour}:30 UTC`, async ({browser, request}) => {
-      // The board uses browser-local dates; preparations use Asia/Shanghai dates.
-      // Keep both sides of Shanghai midnight independent of the runner's clock.
-      const fixed = new Date(`2026-09-21T${hour}:30:00Z`);
-      const date = "2026-09-21", preparationDate = preparationToday(fixed);
-      const pending = await seed(request, {boardDate: date, content: "仍然展示的未确认作业",
-        contentJson: {preparation: {date: preparationDate, text: "未确认的需带物品"}}});
-      expect((await request.patch(`${api}/api/v2/publications/${pending.id}`, {
-        headers: {"If-Match": '"1"'}, data: {isCertified: false},
-      })).ok()).toBe(true);
-      await seed(request, {boardDate: date, content: "已确认作业正文"});
-      const board = await openBoard(browser, role, "block", fixed);
-      try {
-        await expect(board.page.getByLabel("选择日期")).toHaveValue(date);
-        const cards = board.page.locator(".publication-card");
-        const pendingCard = cards.filter({hasText: "仍然展示的未确认作业"});
-        await expect(pendingCard).toBeVisible();
-        await expect(pendingCard).not.toContainText("待教师确认");
-        await expect(pendingCard).not.toContainText("教师已确认");
-        await expect(cards.filter({hasText: "已确认作业正文"})).toContainText("教师已确认");
-        if (role === "screen") await board.page.locator(".preparation-summary").click();
-        await expect(board.page.locator(".preparation-board")).toContainText("未确认的需带物品");
-        await expect(board.page.locator(".preparation-board")).not.toContainText("待教师确认");
-        expect(board.errors).toEqual([]);
-      } finally { await board.context.close(); }
-    });
-  }
+for (const hour of [15, 16]) {
+  test(`student shows only confirmed badges while retaining uncertified homework and preparations at ${hour}:30 UTC`, async ({browser, request}) => {
+    // The board uses browser-local dates; preparations use Asia/Shanghai dates.
+    // Keep both sides of Shanghai midnight independent of the runner's clock.
+    const fixed = new Date(`2026-09-21T${hour}:30:00Z`);
+    const date = "2026-09-21", preparationDate = preparationToday(fixed);
+    const pending = await seed(request, {boardDate: date, content: "仍然展示的未确认作业",
+      contentJson: {preparation: {date: preparationDate, text: "未确认的需带物品"}}});
+    expect((await request.patch(`${api}/api/v2/publications/${pending.id}`, {
+      headers: {"If-Match": '"1"'}, data: {isCertified: false},
+    })).ok()).toBe(true);
+    await seed(request, {boardDate: date, content: "已确认作业正文"});
+    const board = await openBoard(browser, "student", "block", fixed);
+    try {
+      await expect(board.page.getByLabel("选择日期")).toHaveValue(date);
+      const cards = board.page.locator(".publication-card");
+      const pendingCard = cards.filter({hasText: "仍然展示的未确认作业"});
+      await expect(pendingCard).toBeVisible();
+      await expect(pendingCard).not.toContainText("待教师确认");
+      await expect(pendingCard).not.toContainText("教师已确认");
+      await expect(cards.filter({hasText: "已确认作业正文"})).toContainText("教师已确认");
+      await expect(board.page.locator(".preparation-board")).toContainText("未确认的需带物品");
+      await expect(board.page.locator(".preparation-board")).not.toContainText("待教师确认");
+      expect(board.errors).toEqual([]);
+    } finally { await board.context.close(); }
+  });
 }
 
-test("screen separates a connected socket from failed content refresh and reports the cached content timestamp", async ({browser, request}) => {
-  const board = await openBoard(browser, "screen", "block");
-  let release;
-  const gate = new Promise(resolve => { release = resolve; });
+test("teacher explicitly declares no homework, student distinguishes missing and warns about later conflicting homework", async ({browser, request}) => {
+  const teacher = await openBoard(browser, "teacher"), student = await openBoard(browser, "student");
   try {
-    const date = await board.page.getByLabel("选择日期").inputValue();
-    await seed(request, {boardDate: date, content: "需要保留的内容"});
-    await expect(board.page.getByText("需要保留的内容", {exact: true})).toBeVisible();
-    const chip = board.page.locator(".screen-sync-chip");
-    await expect(chip).toHaveText("实时同步");
-    await chip.click();
-    const dialog = board.page.getByRole("dialog");
-    const timestamp = await dialog.locator(".screen-content-status p").last().textContent();
-    expect(timestamp).not.toContain("暂无成功记录");
-    await board.page.keyboard.press("Escape");
-    await expect(dialog).not.toBeVisible();
-    await board.page.route("**/api/v2/classroom-screens/feed?**", async route => {
-      await gate;
-      await route.fulfill({status: 503, json: {message: "测试内容服务暂不可用"}});
-    });
-    await board.page.getByRole("button", {name: "刷新", exact: true}).first().click();
-    await expect(chip).toHaveText("正在更新内容");
-    release();
-    await expect(chip).toHaveText("内容更新失败");
-    await chip.click();
-    await expect(dialog.locator(".screen-content-status")).toContainText("实时连接已建立");
-    await expect(dialog.locator(".screen-content-status")).toContainText("上次同步的内容");
-    await expect(dialog.locator(".screen-content-status p").last()).toHaveText(timestamp);
-    await expect(dialog).toContainText("没有待提交作业");
-    await expect(dialog).not.toContainText("当前大屏上的作业已经与服务器同步");
-    await board.page.keyboard.press("Escape");
-    await board.page.unroute("**/api/v2/classroom-screens/feed?**");
-    await board.page.getByRole("button", {name: "刷新", exact: true}).first().click();
-    await expect(chip).toHaveText("实时同步");
-    expect(board.errors).toEqual([]);
-  } finally { release(); await board.context.close(); }
-});
-
-test("real-shaped screen session resolves missing subject names; new homework is silent until edited", async ({browser, request}) => {
-  const board = await openBoard(browser, "screen");
-  try {
-    // Reload starts on today; seed that date instead of a historical fixed day.
-    const boardDate = await board.page.getByLabel("选择日期").inputValue();
-    await board.page.locator(".subject-status-summary").click();
-    await expect(board.page.getByText("数学 · 高一一班：尚未录入", {exact: true})).toBeVisible();
-    const session = (await (await request.get(`${api}/api/v2/classroom-screens/session`, {
-      headers: {"X-Classworks-Screen-Token": "screen-token"},
-    })).json()).data;
-    expect(session).not.toHaveProperty("subjects");
-    const item = await seed(request, {content: "刚录入的作业", boardDate});
-    await expect(board.page.getByText("数学 · 高一一班：1 项作业", {exact: true})).toBeVisible();
-    await expect(board.page.getByText("刚录入的作业", {exact: true})).toBeVisible();
-    const banner = board.page.locator(".screen-homework-changes");
-    await expect(banner).toHaveCount(0);
-    const response = await request.patch(`${api}/api/v2/publications/${item.id}`, {
-      headers: {"If-Match": '"1"'}, data: {content: "老师更正后的作业"},
-    });
-    expect(response.ok()).toBe(true);
-    await expect(banner).toContainText("正文：刚录入的作业 → 老师更正后的作业");
-    await expect(banner).toContainText("数学 · 作业更正");
-    await board.page.evaluate(async () => { await navigator.serviceWorker.ready; });
-    await expect.poll(() => board.page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
-    await board.context.setOffline(true);
-    await board.page.reload();
-    await board.page.locator(".subject-status-summary").click();
-    await expect(board.page.getByText("数学 · 高一一班：1 项作业", {exact: true})).toBeVisible();
-    await board.page.getByRole("button", {name: "录入作业", exact: true}).first().click();
-    const composer = board.page.locator(".screen-composer");
-    await composer.getByRole("button", {name: "数学", exact: true}).click();
-    await composer.getByRole("textbox", {name: "作业内容 作业内容", exact: true}).fill("断网刷新后继续录入的作业");
-    await composer.getByRole("button", {name: "保存作业", exact: true}).click();
-    await expect(composer).not.toBeVisible();
-    await expect.poll(() => board.page.evaluate(() => {
-      const queued = JSON.parse(localStorage.getItem("classworks-v2-screen-publication-queue:screen-a") || "[]");
-      return queued.some(item => item.input.content === "断网刷新后继续录入的作业");
-    })).toBe(true);
-    await board.context.setOffline(false);
-    await expect(board.page.getByText("断网刷新后继续录入的作业", {exact: true})).toBeVisible();
-    expect(board.errors).toEqual([]);
-  } finally { await board.context.close(); }
-});
-
-test("teacher explicitly declares no homework, screen distinguishes missing and warns about later conflicting homework", async ({browser, request}) => {
-  const teacher = await openBoard(browser, "teacher"), screen = await openBoard(browser, "screen");
-  try {
-    await screen.page.getByLabel("选择日期").fill("2026-09-07");
-    await screen.page.locator(".subject-status-summary").click();
-    await expect(screen.page.getByText("数学 · 高一一班：尚未录入", {exact: true})).toBeVisible();
+    await student.page.getByLabel("选择日期").fill("2026-09-07");
+    const checkStatus = async text => {
+      const item = student.page.getByText("数学 · 高一一班：" + text, {exact: true});
+      await expect(item).toBeAttached();
+      if (!await item.isVisible()) await student.page.locator(".subject-status-summary").click();
+      await expect(item).toBeVisible();
+    };
+    await checkStatus("尚未录入");
     await teacher.page.locator(".v-select").filter({hasText: "科目"}).first().click();
     await teacher.page.getByRole("option", {name: "数学", exact: true}).click();
     await teacher.page.getByRole("combobox", {name: "发布到 发布到", exact: true}).click();
@@ -175,18 +94,18 @@ test("teacher explicitly declares no homework, screen distinguishes missing and 
     await toggle.check();
     await teacher.page.getByRole("button", {name: "核对并发布", exact: true}).click();
     await teacher.page.getByRole("button", {name: "正式发布", exact: true}).click();
-    await expect(screen.page.getByText("数学 · 高一一班：今日无作业 · 教师已确认", {exact: true})).toBeVisible();
+    await checkStatus("今日无作业 · 教师已确认");
     const state = (await (await request.get(`${api}/__test/state`)).json()).data;
     expect(state.items[0].contentJson).toEqual({kind: "NO_HOMEWORK", version: 1});
     expect(state.items[0].dueAt).toBeNull();
     await seed(request, {content: "后来补充的真实作业"});
-    await expect(screen.page.getByText("数学 · 高一一班：作业与无作业标记并存，请核对", {exact: true})).toBeVisible();
-    await expect(screen.page.getByText("后来补充的真实作业", {exact: true})).toBeVisible();
-    const dialog = await openWeek(screen.page);
+    await checkStatus("作业与无作业标记并存，请核对");
+    await expect(student.page.getByText("后来补充的真实作业", {exact: true})).toBeVisible();
+    const dialog = await openWeek(student.page);
     await expect(dialog.getByText(/同科目作业与无作业标记并存/)).toBeVisible();
     await expect(dialog.getByText("后来补充的真实作业", {exact: true})).toBeVisible();
-    expect(teacher.errors).toEqual([]); expect(screen.errors).toEqual([]);
-  } finally { await teacher.context.close(); await screen.context.close(); }
+    expect(teacher.errors).toEqual([]); expect(student.errors).toEqual([]);
+  } finally { await teacher.context.close(); await student.context.close(); }
 });
 
 test("student switches weekly board/deadline views including earlier homework due this week, with missing-backend and offline errors", async ({browser, request}, testInfo) => {

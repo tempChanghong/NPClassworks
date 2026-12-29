@@ -3,7 +3,7 @@ import {api} from "../e2e/environment.js";
 import {preparationToday} from "../../src/utils/homeworkPreparation.js";
 import {shiftBoardDate} from "../../src/utils/boardDate.js";
 
-test("teacher previews each class without publishing, then submission instructions and reasons reach screen and history", async ({classroom}, testInfo) => {
+test("teacher previews each class without publishing, then submission instructions and reasons reach student and history", async ({classroom}, testInfo) => {
   const teacher = await classroom.open("teacher");
   const second = await classroom.prisma.workspace.create({data: {
     termId: classroom.workspace.termId, gradeId: classroom.workspace.gradeId, code: "C2", name: "高一二班", type: "ADMIN_CLASS",
@@ -12,7 +12,7 @@ test("teacher previews each class without publishing, then submission instructio
     teachingAssignments: {create: {accountId: classroom.account.id, subjectId: classroom.subject.id}},
   }});
   await teacher.page.reload();
-  const screen = await classroom.open("screen"), composer = teacher.page.locator(".publication-composer");
+  const student = await classroom.open("student"), composer = teacher.page.locator(".publication-composer");
   const today = preparationToday(), tomorrow = shiftBoardDate(today, 1);
   await composer.locator(".v-select").filter({hasText: "科目"}).click();
   await teacher.page.getByRole("option", {name: "数学", exact: true}).click();
@@ -31,7 +31,7 @@ test("teacher previews each class without publishing, then submission instructio
   const countWrite = request => { if (request.url().includes("/api/v2/publications") && request.method() === "POST") writes++; };
   teacher.page.on("request", countWrite);
   await composer.getByRole("button", {name: "预览作业", exact: true}).click();
-  const preview = teacher.page.getByRole("dialog", {name: "发布前大屏预览"});
+  const preview = teacher.page.getByRole("dialog", {name: "发布前作业预览"});
   await expect(preview).toContainText("尚未发布");
   await expect(preview.locator(".publication-card")).toContainText("高一一班");
   await expect(preview.locator(".submission-details")).toHaveText("提交说明：早读交给数学课代表");
@@ -52,14 +52,17 @@ test("teacher previews each class without publishing, then submission instructio
   teacher.page.off("request", countWrite);
   await composer.getByRole("button", {name: "核对并发布", exact: true}).click();
   await composer.page().locator(".publication-preview").getByRole("button", {name: "正式发布", exact: true}).click();
-  await expect(screen.page.locator(".submission-details")).toContainText("早读交给数学课代表");
+  await expect(student.page.locator(".submission-details")).toContainText("早读交给数学课代表");
   await teacher.page.getByRole("dialog").filter({hasText: "作业发布结果"}).getByRole("button", {name: "完成", exact: true}).click();
   await teacher.page.locator(".publication-list-item button").filter({has: teacher.page.locator(".mdi-dots-vertical")}).click();
   await teacher.page.getByText("编辑", {exact: true}).click();
   await body.fill("只完成前三题");
   await composer.getByLabel("本次更正原因（可选）", {exact: true}).fill("课堂进度调整");
   await composer.getByRole("button", {name: "保存修改", exact: true}).click();
-  await expect(screen.page.locator(".screen-homework-changes")).toContainText("更正原因：课堂进度调整");
+  await student.page.getByRole("button", {name: "更多", exact: true}).click();
+  await student.page.getByText("今日更正", {exact: true}).click();
+  await expect(student.page.locator(".homework-corrections-dialog")).toContainText("课堂进度调整");
+  await student.page.keyboard.press("Escape");
   await teacher.page.getByRole("dialog").filter({hasText: "作业发布结果"}).getByRole("button", {name: "完成", exact: true}).click();
   const [row] = await classroom.rows();
   expect(row.revisions[1].snapshot.contentJson.correctionReason).toBe("课堂进度调整");
@@ -71,12 +74,12 @@ test("teacher previews each class without publishing, then submission instructio
   await teacher.page.getByText("编辑", {exact: true}).click();
   await expect(composer.getByLabel("本次更正原因（可选）", {exact: true})).toHaveValue("");
   await composer.getByRole("button", {name: "取消编辑", exact: true}).click();
-  await screen.page.getByTitle("更多", {exact: true}).click();
-  await screen.page.getByText("打印作业清单", {exact: true}).click();
-  await expect(screen.page.frameLocator('iframe[title="作业清单打印预览"]').getByText("提交说明：早读交给数学课代表")).toBeVisible();
-  await screen.page.getByRole("button", {name: "生成清单图片", exact: true}).click();
-  await expect(screen.page.locator(".homework-image-results img")).toHaveCount(1);
-  expect([...teacher.errors, ...screen.errors]).toEqual([]);
+  await student.page.getByRole("button", {name: "更多", exact: true}).click();
+  await student.page.getByText("打印清单", {exact: true}).click();
+  await expect(student.page.frameLocator('iframe[title="作业清单打印预览"]').getByText("提交说明：早读交给数学课代表")).toBeVisible();
+  await student.page.getByRole("button", {name: "生成清单图片", exact: true}).click();
+  await expect(student.page.locator(".homework-image-results img")).toHaveCount(1);
+  expect([...teacher.errors, ...student.errors]).toEqual([]);
 });
 
 test("reasons never carry into copies, restores or screen edits; legacy template updates preserve submission instructions", async ({classroom, request}) => {

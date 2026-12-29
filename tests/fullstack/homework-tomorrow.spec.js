@@ -19,12 +19,11 @@ test("tomorrow checklist reads old due work and packing items from PostgreSQL an
   await create({boardDate: old, content: "历史未设截止不应混入"});
   await create({content: "后天截止不应混入", dueAt: `${shiftBoardDate(today, 2)}T00:00:00+08:00`});
   await create({status: "DRAFT", content: "未发布不能显示", dueAt: `${tomorrow}T07:30:00+08:00`});
-  const screen = await classroom.open("screen");
-  await screen.page.getByLabel("选择日期").fill(old);
-  await expect(screen.page.locator(".publication-content").filter({hasText: "很早布置明天上交"})).toBeVisible();
-  await screen.page.getByTitle("更多", {exact: true}).click();
-  await screen.page.getByText("明日要交与需带", {exact: true}).click();
-  const dialog = screen.page.locator(".homework-tomorrow-dialog");
+  const student = await classroom.open("student");
+  await student.page.getByLabel("选择日期").fill(old);
+  await expect(student.page.locator(".publication-content").filter({hasText: "很早布置明天上交"})).toBeVisible();
+  await student.page.getByText("明日核对", {exact: true}).click();
+  const dialog = student.page.locator(".homework-tomorrow-dialog");
   await expect(dialog.locator(".tomorrow-due .tomorrow-row")).toHaveCount(1);
   await expect(dialog.locator(".tomorrow-due")).toContainText("很早布置明天上交");
   await expect(dialog.locator(".tomorrow-due")).toContainText("早读前交给课代表");
@@ -36,12 +35,12 @@ test("tomorrow checklist reads old due work and packing items from PostgreSQL an
   await expect(dialog).not.toContainText("未发布不能显示");
   await expect(dialog).toContainText(tomorrow);
   await dialog.getByRole("button", {name: "打印作业清单", exact: true}).click();
-  const print = screen.page.locator(".homework-print-dialog"), body = print.frameLocator("iframe").locator("body");
+  const print = student.page.locator(".homework-print-dialog"), body = print.frameLocator("iframe").locator("body");
   for (const text of ["放学前核对清单", "明日要交", "截止未设置，请核对", "很早布置明天上交", "早读前交给课代表", "选做拓展题", "圆规和实验材料"]) await expect(body).toContainText(text);
   await print.getByRole("button", {name: "生成清单图片", exact: true}).click();
   await expect(print.locator(".homework-image-results img").first()).toBeVisible();
-  const noticeRefresh = screen.page.waitForResponse(async response => {
-    if (!response.url().includes("/classroom-screens/feed?") || !response.ok()) return false;
+  const noticeRefresh = student.page.waitForResponse(async response => {
+    if (!response.url().includes("/publications/feed?") || !response.ok()) return false;
     try { return (await response.json()).data.items.some(item => item.content === "不影响清单的次要通知"); } catch { return false; }
   });
   await create({type: "NOTICE", subjectId: null, priority: "MINOR", content: "不影响清单的次要通知", publishAt: new Date().toISOString(),
@@ -51,17 +50,16 @@ test("tomorrow checklist reads old due work and packing items from PostgreSQL an
   await expect(print.locator(".homework-image-results img").first()).toBeVisible();
   await print.getByRole("button", {name: "关闭", exact: true}).click();
   await dialog.getByRole("button", {name: "关闭", exact: true}).click();
-  await screen.page.getByLabel("选择日期").fill(today);
-  await expect(screen.page.locator(".publication-content").filter({hasText: "今日截止时间未设置"})).toBeVisible();
-  await screen.page.getByTitle("更多", {exact: true}).click();
-  await screen.page.getByText("明日要交与需带", {exact: true}).click();
+  await student.page.getByLabel("选择日期").fill(today);
+  await expect(student.page.locator(".publication-content").filter({hasText: "今日截止时间未设置"})).toBeVisible();
+  await student.page.getByText("明日核对", {exact: true}).click();
   await expect(dialog.locator(".tomorrow-due")).toContainText("很早布置明天上交");
   expect((await request.post(`${api}/api/v2/publications/${due.id}/withdraw`, {headers: {...headers, "If-Match": '"1"'}, data: {}})).status()).toBe(200);
   await expect(dialog).toContainText("作业已变化");
   await expect(dialog.getByRole("button", {name: "打印作业清单", exact: true})).toHaveCount(0);
   await dialog.getByRole("button", {name: "刷新核对清单", exact: true}).click();
   await expect(dialog.locator(".tomorrow-due")).toContainText("没有明天截止的作业");
-  expect(screen.errors).toEqual([]);
+  expect(student.errors).toEqual([]);
 
   const teacher = await classroom.open("teacher");
   await teacher.page.locator(".teacher-session-summary").getByText("更多").click();

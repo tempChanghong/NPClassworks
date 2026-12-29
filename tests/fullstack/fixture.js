@@ -31,14 +31,14 @@ export const test = base.extend({
       }});
       const credentials = await generateTokenPair(account);
       async function open(role, contextOptions = {}) {
+        if (!["teacher", "student"].includes(role)) throw new Error("Browser fixtures support only students and teachers");
         const values = {
           "classworks-v2-oobe": JSON.stringify({version: 1, completed: true, roleHint: role}),
-          [`classworks-v2-screen-oobe:${binding.id}`]: JSON.stringify({version: 1, completed: true}),
           "classworks-v2-student-selection": JSON.stringify({schoolId: school.id,
             administrativeClassId: workspace.id, administrativeClassName: workspace.name,
             courseGroupIds: {}, declinedSubjectIds: []}),
           ...(role === "teacher" ? {"classworks-v2-access-token": credentials.accessToken, "classworks-v2-refresh-token": credentials.refreshToken}
-            : {"classworks-v2-screen-token": screenToken}),
+            : {}),
         };
         const context = await browser.newContext({viewport: {width: 1440, height: 1000}, serviceWorkers: "allow", timezoneId: "Asia/Shanghai",
           storageState: {cookies: [], origins: [{origin, localStorage: Object.entries(values).map(([name, value]) => ({name, value}))}]},
@@ -56,7 +56,7 @@ export const test = base.extend({
           }
         });
         await page.goto(origin);
-        await expect(page.getByRole("button", {name: role === "screen" ? "录入作业" : "账号", exact: true}).first()).toBeVisible();
+        await expect(page.getByRole("button", {name: role === "student" ? /修改选班/ : "账号"}).first()).toBeVisible();
         if (role === "teacher") await expect(page.getByText("已授权 1 个教学空间", {exact: true})).toBeVisible();
         return {page, context, errors, frames};
       }
@@ -71,11 +71,3 @@ export const test = base.extend({
   },
 });
 export {expect};
-
-export async function enterHomework(page, content) {
-  await page.getByRole("button", {name: "录入作业", exact: true}).first().click();
-  await page.getByRole("button", {name: "数学", exact: true}).click();
-  await page.getByRole("textbox", {name: "作业内容 作业内容", exact: true}).fill(content);
-  await page.getByRole("button", {name: "保存作业", exact: true}).click();
-  await expect(page.locator(".screen-composer")).not.toBeVisible();
-}

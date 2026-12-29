@@ -88,3 +88,21 @@ test.describe("installed application", () => {
     expect(await page.evaluate(key => localStorage.getItem(key), queue)).toContain("第一题");
   });
 });
+
+test("a stale screen binding does not loop between setup and home on an uninitialized instance", async ({browser}) => {
+  const context = await browser.newContext({serviceWorkers: 'block'});
+  const s = {context, page: await context.newPage(), errors: []};
+  s.page.on('pageerror', e => s.errors.push(e.message));
+  await s.page.addInitScript(() => localStorage.setItem('classworks-v2-screen-token', 'old'));
+  let checks = 0;
+  await s.context.route(`${api}/api/v2/setup/status`, r => {
+    checks++; return r.fulfill({json: {data: {state: "NEW", canStart: true}}});
+  });
+  try {
+    await s.page.goto(origin);
+    await expect(s.page).toHaveURL(/\/setup/);
+    await expect(s.page.locator(".v-application").first()).toBeVisible();
+    expect(checks).toBeLessThan(5);
+    expect(s.errors).toEqual([]);
+  } finally { await s.context.close(); }
+});

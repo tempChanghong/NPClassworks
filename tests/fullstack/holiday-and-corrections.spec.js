@@ -13,7 +13,7 @@ async function create(classroom, request, input = {}) {
 }
 
 test("teacher optional homework reaches the board, templates and exports and can be explicitly cleared", async ({classroom, request}) => {
-  const teacher = await classroom.open("teacher"), screen = await classroom.open("screen");
+  const teacher = await classroom.open("teacher"), student = await classroom.open("student");
   const composer = teacher.page.locator(".publication-composer");
   await composer.locator(".v-select").filter({hasText: "科目"}).click();
   await teacher.page.getByRole("option", {name: "数学", exact: true}).click();
@@ -25,8 +25,8 @@ test("teacher optional homework reaches the board, templates and exports and can
   await composer.getByLabel("选做内容（可选）", {exact: true}).fill("挑战题6，可自愿完成");
   await composer.getByRole("button", {name: "核对并发布", exact: true}).click();
   await composer.page().locator(".publication-preview").getByRole("button", {name: "正式发布", exact: true}).click();
-  await expect(screen.page.locator(".optional-homework")).toContainText("挑战题6");
-  await expect(screen.page.locator(".publication-content")).toContainText("必做：");
+  await expect(student.page.locator(".optional-homework")).toContainText("挑战题6");
+  await expect(student.page.locator(".publication-content")).toContainText("必做：");
   const [row] = await classroom.rows();
   expect(row.contentJson.optionalContent).toBe("挑战题6，可自愿完成");
   const template = await request.post(`${api}/accounts/preferences/homework-templates`, {headers: auth(classroom), data: {name: "分层练习", title: "", content: "基础题", optionalContent: "拓展〔题号〕"}});
@@ -43,20 +43,18 @@ test("teacher optional homework reaches the board, templates and exports and can
   await templates.getByLabel("填写：题号", {exact: true}).fill("9");
   await templates.getByRole("button", {name: "套用到编辑器", exact: true}).click();
   await expect(composer.getByLabel("选做内容（可选）", {exact: true})).toHaveValue("拓展9");
-  await screen.page.getByRole("button", {name: "更多", exact: true}).click();
-  await screen.page.getByText("打印作业清单", {exact: true}).click();
-  const print = screen.page.locator(".homework-print-dialog");
+  await student.page.getByRole("button", {name: "更多", exact: true}).click();
+  await student.page.getByText("打印清单", {exact: true}).click();
+  const print = student.page.locator(".homework-print-dialog");
   await expect(print.frameLocator("iframe").locator("body")).toContainText("选做：挑战题6");
   await print.getByRole("button", {name: "关闭", exact: true}).click();
   const changed = await request.patch(`${api}/api/v2/publications/${row.id}`, {headers: {...auth(classroom), "If-Match": '"1"'}, data: {contentJson: {optionalContent: ""}}});
   expect(changed.status()).toBe(200);
-  await expect(screen.page.locator(".optional-homework")).toHaveCount(0);
-  await screen.page.getByRole("button", {name: "版本历史", exact: true}).click();
-  await expect(screen.page.getByRole("dialog").filter({hasText: "不可删除的版本历史"})).toContainText("选做：挑战题6");
-  expect(teacher.errors).toEqual([]); expect(screen.errors).toEqual([]);
+  await expect(student.page.locator(".optional-homework")).toHaveCount(0);
+  expect(teacher.errors).toEqual([]); expect(student.errors).toEqual([]);
 });
 
-test("late screens can review server corrections while draft history, private fields and withdrawn work remain hidden", async ({classroom, request}) => {
+test("students can review server corrections while draft history, private fields and withdrawn work remain hidden", async ({classroom, request}) => {
   const row = await create(classroom, request, {status: "DRAFT", content: "私密草稿"});
   const endpoint = `${api}/api/v2/publications/${row.id}`;
   const change = async (revision, data) => {
@@ -77,10 +75,10 @@ test("late screens can review server corrections while draft history, private fi
   expect(data.items).toHaveLength(1);
   expect(JSON.stringify(data)).not.toMatch(/私密|editorAccountId|targetWorkspaceIds/);
   expect((await request.get(url, {params: {...params, workspaceIds: "missing"}})).status()).toBe(403);
-  const screen = await classroom.open("screen");
-  await screen.page.getByTitle("更多", {exact: true}).click();
-  await screen.page.getByText("查看今日更正", {exact: true}).click();
-  const dialog = screen.page.locator(".homework-corrections-dialog");
+  const student = await classroom.open("student");
+  await student.page.getByRole("button", {name: "更多", exact: true}).click();
+  await student.page.getByText("今日更正", {exact: true}).click();
+  const dialog = student.page.locator(".homework-corrections-dialog");
   await expect(dialog).toContainText("公开前五题");
   await expect(dialog).toContainText("公开前三题");
   await expect(dialog).toContainText("课堂进度调整");
@@ -91,24 +89,24 @@ test("late screens can review server corrections while draft history, private fi
   await expect(dialog).toContainText("作业已变化");
   await dialog.getByRole("button", {name: "刷新更正", exact: true}).click();
   await expect(dialog.locator(".correction-entry")).toHaveCount(0);
-  expect(screen.errors).toEqual([]);
+  expect(student.errors).toEqual([]);
 });
 
 test("holiday selection includes older due work and manually selected pre-holiday work in printable images", async ({classroom, request}) => {
   const end = shiftBoardDate(today(), 6);
   await create(classroom, request, {boardDate: shiftBoardDate(today(), -20), content: "很早布置假期截止", dueAt: `${end}T08:00:00+08:00`, contentJson: {optionalContent: "假期选做拓展"}});
   await create(classroom, request, {boardDate: shiftBoardDate(today(), -1), content: "放假前补充内容"});
-  const screen = await classroom.open("screen");
-  await screen.page.getByTitle("更多", {exact: true}).click();
-  await screen.page.getByText("放假作业汇总", {exact: true}).click();
-  const dialog = screen.page.locator(".homework-holiday-dialog");
+  const student = await classroom.open("student");
+  await student.page.getByRole("button", {name: "更多", exact: true}).click();
+  await student.page.getByText("放假作业", {exact: true}).click();
+  const dialog = student.page.locator(".homework-holiday-dialog");
   await dialog.getByLabel("清单名称", {exact: true}).fill("假期核对清单");
   await dialog.getByRole("button", {name: "查找作业", exact: true}).click();
   await expect(dialog.locator(".holiday-assignment")).toHaveCount(2);
   await expect(dialog).toContainText("已选 1 / 2 项");
   await dialog.locator(".holiday-assignment").filter({hasText: "放假前补充内容"}).getByRole("checkbox").check();
   await dialog.getByRole("button", {name: "打印作业清单", exact: true}).click();
-  const print = screen.page.locator(".homework-print-dialog"), body = print.frameLocator("iframe").locator("body");
+  const print = student.page.locator(".homework-print-dialog"), body = print.frameLocator("iframe").locator("body");
   await expect(body).toContainText("假期核对清单");
   await expect(body).toContainText("很早布置假期截止");
   await expect(body).toContainText("放假前补充内容");
@@ -120,5 +118,5 @@ test("holiday selection includes older due work and manually selected pre-holida
   await expect(dialog.getByRole("button", {name: "打印作业清单", exact: true})).toHaveCount(0);
   await dialog.getByRole("button", {name: "查找作业", exact: true}).click();
   await expect(dialog).toContainText("请填写有效日期");
-  expect(screen.errors).toEqual([]);
+  expect(student.errors).toEqual([]);
 });

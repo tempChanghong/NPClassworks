@@ -27,7 +27,7 @@ for(const online of [true,false]) test('retired scheduled PWA display stays clos
       provider:'native',online,supported:true,applied:true,status:{state:'Active',owner:'Schedule',reason:'WINDOW_ACTIVE'},reports:[],commands:[]}}});
   });
   await page.goto(origin);
-  await expect(page.getByRole('button',{name:'录入作业',exact:true}).first()).toBeVisible();
+  await expect(page.getByText('学生看作业',{exact:true})).toBeVisible();
   await page.evaluate(()=>window.dispatchEvent(new CustomEvent('classworks-noise-schedule-settings-changed',{detail:{bindingId:'screen-a'}})));
   await page.clock.fastForward(151*60000);
   await expect(page.locator('.scheduled-noise-display')).toHaveCount(0);
