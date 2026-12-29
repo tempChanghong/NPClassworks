@@ -16,11 +16,12 @@
     </v-app-bar-title>
     <v-btn-toggle
       v-if="showMainNavigation"
-      v-model="mode"
+      :model-value="mode"
       class="classworks-mode-nav"
       color="primary"
       mandatory
       variant="tonal"
+      @update:model-value="requestModeChange"
     >
       <v-btn
         title="看作业"
@@ -114,10 +115,15 @@
 
     <ClassworksOobe
       v-else-if="oobeLanding"
-      :school-count="schoolListReady ? store.schools.length : null"
       @admin="router.push(schoolManagementEntryPath)"
       @select="beginOobeRole"
-    />
+    >
+      <SchoolListFeedback
+        :error="Boolean(schoolListError)"
+        :message="schoolListMessage"
+        @retry="retrySchools"
+      />
+    </ClassworksOobe>
 
     <ScreenOobeChecklist
       v-else-if="screenOobePending && store.screenSession"
@@ -444,11 +450,17 @@
         @diagnostics="openScreenDiagnosticDialog"
         @exit="openScreenExitDialog"
       />
+      <SchoolListFeedback
+        v-if="!store.screenSession"
+        :error="Boolean(schoolListError)"
+        :message="schoolListMessage"
+        @retry="retrySchools"
+      />
       <ScreenAccountLogin
         v-if="!store.screenSession"
         :error="store.screenError"
         :loading="store.screenLoading"
-        :schools="store.schools"
+        :schools="schoolListReady ? store.schools : []"
         @login="loginScreen"
       />
     </template>
@@ -487,7 +499,7 @@
         <v-btn
           v-if="!store.account"
           variant="text"
-          @click="store.signOutTeacher()"
+          @click="signOutTeacher"
         >
           退出账号
         </v-btn>
@@ -519,11 +531,18 @@
           </div>
           <v-select
             v-model="loginSchoolId"
+            :disabled="!schoolListReady || !store.schools.length || localLoginBusy"
             :items="teacherSchoolOptions"
             item-title="title"
             item-value="value"
             label="学校"
+            :loading="!schoolListReady && !schoolListError"
             variant="outlined"
+          />
+          <SchoolListFeedback
+            :error="Boolean(schoolListError)"
+            :message="schoolListMessage"
+            @retry="retrySchools"
           />
           <template v-if="loginSchool?.teacherAuthMode !== 'OAUTH_EMAIL'">
             <v-text-field
@@ -546,6 +565,7 @@
             <v-btn
               block
               color="primary"
+              :disabled="!loginSchool"
               :loading="localLoginBusy"
               size="large"
               @click="loginTeacher"
@@ -644,7 +664,7 @@
                   <v-list-item
                     prepend-icon="mdi-logout"
                     title="退出教师账号"
-                    @click="store.signOutTeacher()"
+                    @click="signOutTeacher"
                   />
                 </v-list>
               </v-menu>
@@ -730,6 +750,7 @@
               :confirm-after-save="certifyAfterEditPublicationId === editingPublication?.id"
               :editing-publication="editingPublication"
               @cancel="cancelTeacherEditor"
+              @draft-blocked="showDraftProblem"
               @published="showPublishedMessage"
               @reload-latest="editingPublication = $event"
             />
@@ -934,7 +955,7 @@
 <script setup>
 import PreparationBoard from "@/components/v2/PreparationBoard.vue";
 import {computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch} from "vue";
-import {useRoute, useRouter} from "vue-router";
+import {onBeforeRouteLeave, useRoute, useRouter} from "vue-router";
 import {useDisplay} from "vuetify";
 import {useClassworksV2Store} from "@/stores/classworksV2";
 import {
@@ -960,6 +981,7 @@ import HomeworkPrintButton from "@/components/v2/HomeworkPrintButton.vue";
 import OrganizedHomeworkFeed from "@/components/v2/OrganizedHomeworkFeed.vue";
 import BoardDateNavigator from "@/components/v2/BoardDateNavigator.vue";
 import ClassworksOobe from "@/components/v2/ClassworksOobe.vue";
+import SchoolListFeedback from "@/components/v2/SchoolListFeedback.vue";
 import ScreenOobeChecklist from "@/components/v2/ScreenOobeChecklist.vue";
 import {boardDateRelativeLabel} from "@/utils/boardDate";
 import {useCurrentBoardDate} from "@/composables/useCurrentBoardDate";
@@ -1023,6 +1045,10 @@ const route = useRoute();
 const router = useRouter();
 const mode = ref("");
 const schoolListReady = ref(false);
+const schoolListError = ref("");
+const schoolListAttempt = ref(0);
+const schoolListMessage = computed(() => schoolListError.value ||
+  (schoolListReady.value && !store.schools.length ? "当前服务器尚未配置学校。请由学校管理员完成首次初始化。" : ""));
 const providersLoading = ref(false);
 const appReady = ref(false);
 const oobeState = ref(loadClassworksOobeState());
@@ -1088,7 +1114,7 @@ function showFeedback({
   title,
   detail = "",
   color = "success",
-  icon = "mdi-check-circle-outline",
+  icon = color === "error" || color === "warning" ? "mdi-alert-outline" : "mdi-check-circle-outline",
 }) {
   snackbarText.value = title;
   snackbarDetail.value = detail;
@@ -1101,7 +1127,7 @@ const teacherSchoolOptions = computed(() => store.schools.map((school) => ({
   title: school.name,
   value: school.id,
 })));
-const loginSchool = computed(() => store.schools.find((school) => school.id === loginSchoolId.value));
+const loginSchool = computed(() => schoolListReady.value && store.schools.find((school) => school.id === loginSchoolId.value));
 const showTeacherLogin = computed(() => mode.value === "teacher" && !store.isTeacherSignedIn &&
   !store.teacherRecovery && !store.teacherLoading);
 const showOAuthLogin = computed(() => Boolean(
@@ -1159,7 +1185,8 @@ function beginOobeRole(role) {
   mode.value = role;
 }
 
-function returnToOobe() {
+async function returnToOobe() {
+  if (!await confirmTeacherLeave()) return;
   store.selectionDialog = false;
   oobeState.value = saveClassworksOobeState({
     ...oobeState.value,
@@ -1188,6 +1215,35 @@ function finishScreenOobe() {
 
 function openSettings(context = mode.value) {
   router.push({path: "/settings", query: {context}});
+}
+
+function showDraftProblem(message) {
+  teacherTask.value = "compose";
+  showFeedback({title: message, color: "warning", icon: "mdi-alert-outline"});
+}
+
+async function confirmTeacherLeave() {
+  const editor = teacherComposer.value;
+  if (!editor) return true;
+  if (editor.requestBusy || changePinBusy.value) {
+    showFeedback({title: "请等待当前操作完成", color: "warning", icon: "mdi-file-clock-outline"});
+    return false;
+  }
+  const version = store.teacherSessionVersion;
+  const allowed = await editor.confirmLeave();
+  if (disposed || editor !== teacherComposer.value || version !== store.teacherSessionVersion) return false;
+  if (!allowed && editor.hasUnsavedChanges) teacherTask.value = "compose";
+  return allowed;
+}
+
+onBeforeRouteLeave(confirmTeacherLeave);
+
+async function requestModeChange(role) {
+  if (role && role !== mode.value && await confirmTeacherLeave()) mode.value = role;
+}
+
+async function signOutTeacher() {
+  if (await confirmTeacherLeave()) await store.signOutTeacher();
 }
 
 const activeRole = computed(() => appReady.value && !oobeLanding.value ? mode.value : "");
@@ -1219,21 +1275,28 @@ watch(activeRole, async (role, previous, onCleanup) => {
 
 // These entry points used to get the school picker as a side effect of
 // bootstrapping the student board. They need only the public school list.
-watch(() => appReady.value && (oobeLanding.value ||
+const needsPublicSchools = computed(() => appReady.value && (oobeLanding.value ||
   (mode.value === "screen" && !store.screenSession) ||
-  showTeacherLogin.value),
-async (needed, _, onCleanup) => {
-  if (!needed) return;
-  let current = true;
-  onCleanup(() => { current = false; });
+  showTeacherLogin.value));
+function retrySchools() {
+  if (schoolListMessage.value) schoolListAttempt.value++;
+}
+watch([needsPublicSchools, schoolListAttempt], async ([needed], _, onCleanup) => {
+  schoolListError.value = "";
   schoolListReady.value = false;
+  if (!needed) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
   try {
-    const schools = await classworksV2Api.schools();
-    if (!current) return;
+    const schools = await classworksV2Api.schools({signal: controller.signal});
+    if (controller.signal.aborted) return;
     store.schools = schools;
     schoolListReady.value = true;
   } catch (error) {
-    if (current) showFeedback({title: describeApiError(error, "加载学校失败，请重试"), color: "error"});
+    if (controller.signal.aborted) return;
+    schoolListError.value = error.isAxiosError && !error.response
+      ? "暂时无法连接学校服务，请检查网络后重试。"
+      : describeApiError(error, "无法读取学校列表，请稍后重试。");
   }
 });
 watch(() => store.schools, (schools) => {
@@ -1351,7 +1414,8 @@ function openScreenDiagnosticDialog() {
   screenExitDialog.value = true;
 }
 
-function returnToScreen() {
+async function returnToScreen() {
+  if (!await confirmTeacherLeave()) return;
   endScreenTemporaryExit();
   mode.value = "screen";
 }
@@ -1426,6 +1490,7 @@ function performScreenProtectedAction() {
 }
 
 async function loginTeacher() {
+  if (!schoolListReady.value || localLoginBusy.value) return;
   if (!loginSchool.value || !loginUsername.value || !loginPassword.value) {
     store.teacherError = "请选择学校并输入教师短账号和口令";
     return;
@@ -1451,6 +1516,7 @@ async function loginTeacher() {
 }
 
 async function loginScreen(input) {
+  if (!schoolListReady.value) return;
   const school = store.schools.find((item) => item.id === input.schoolId);
   if (!school) {
     store.screenError = "请选择学校";
@@ -1470,6 +1536,7 @@ async function loginScreen(input) {
 }
 
 async function changePin() {
+  if (changePinBusy.value || !await confirmTeacherLeave()) return;
   changePinBusy.value = true;
   store.teacherError = "";
   try {
@@ -1538,22 +1605,12 @@ function openNotificationDelivery(publication) {
 }
 
 async function openTeacherEditor(publication, {certifyAfterSave = false} = {}) {
-  if (teacherComposer.value?.requestBusy && !teacherComposer.value?.canSwitchDuringSave) {
-    showFeedback({title: "请等待当前保存完成", color: "warning", icon: "mdi-file-clock-outline"});
+  if (teacherComposer.value?.hasUnsavedChanges && editingPublication.value?.id === publication.id) {
+    teacherTask.value = "compose";
     return;
   }
-  if (teacherComposer.value?.hasUnsavedChanges && !teacherComposer.value?.canSwitchDuringSave) {
-    if (editingPublication.value?.id === publication.id) {
-      teacherTask.value = "compose";
-      return;
-    }
-    if (!await confirmAction({
-      title: "切换编辑内容？",
-      message: "当前编辑区有未保存的输入。继续会放弃这些输入；需要保留时，请先保存草稿。",
-      confirmText: "放弃输入并编辑",
-      color: "warning",
-    })) return;
-  }
+  // Only an in-place editor switch keeps the previous request and its receipt alive.
+  if (!teacherComposer.value?.canSwitchDuringSave && !await confirmTeacherLeave()) return;
   editingPublication.value = publication;
   certifyAfterEditPublicationId.value = certifyAfterSave ? publication.id : "";
   teacherTask.value = "compose";

@@ -587,6 +587,7 @@
       </v-btn>
       <v-btn
         v-if="isEditing"
+        :disabled="requestBusy"
         variant="text"
         @click="cancelEditing"
       >
@@ -645,7 +646,7 @@ import {
   duplicateAssignmentDescription,
   publicationDuplicateState,
 } from "@/utils/publicationDuplicate";
-import {confirmAction} from "@/utils/actionDialog";
+import {chooseAction, confirmAction} from "@/utils/actionDialog";
 import {isNoHomework, NO_HOMEWORK_TITLE, NO_HOMEWORK_CONTENT} from "@/utils/noHomework";
 
 const props = defineProps({
@@ -657,7 +658,7 @@ const props = defineProps({
   reuseDraft: {type: Object, default: null},
   validateReuse: {type: Function, default: null},
 });
-const emit = defineEmits(["published", "cancel", "reload-latest"]);
+const emit = defineEmits(["published", "cancel", "reload-latest", "draft-blocked"]);
 const store = useClassworksV2Store();
 const editingBase = ref(null);
 const nativeNoticeLimit = computed(() => nativeNoticeLengthIssue(editingBase.value));
@@ -774,7 +775,9 @@ const canSwitchDuringSave = computed(() => Boolean(
   && submittedFormSnapshot.value
   && JSON.stringify(form) === submittedFormSnapshot.value
 ));
-defineExpose({requestBusy, hasUnsavedChanges, canSwitchDuringSave});
+const canSaveDraft = computed(() => (!editingBase.value || editingBase.value.status === "DRAFT")
+  && !conflict.value && !duplicateWarning.value && !store.teacherRulesLoading && !store.teacherRecovery);
+defineExpose({requestBusy, hasUnsavedChanges, canSwitchDuringSave, confirmLeave});
 watch(() => [store.account?.id, store.teacherSessionVersion, credentialEpoch.value, props.editingPublication, form.type, form.noHomework], () => { templatesOpen.value = false; screenPreview.value = null; }, {flush: "sync"});
 const releaseReloadProtection = registerAppReloadBlocker(() => {
   if (saving.value || publishing.value || conflictApplying.value || conflictCopying.value || conflictReloading.value) {
@@ -990,9 +993,41 @@ function completeSave(publication, edit, details) {
   }
   if (edit.current()) saveNotice.value = clearEditor ? "" : "本次提交已保存；之后输入的修改仍未保存。";
   emit("published", publication, {...details, clearEditor, confirmAfterSave: edit.confirmAfterSave});
+  return clearEditor;
 }
 
-function cancelEditing() {
+// A completed request only permits leaving if it saved this exact editor snapshot.
+let deciding = false;
+async function confirmLeave() {
+  if (deciding || requestBusy.value) return false;
+  if (!hasUnsavedChanges.value) return true;
+  const edit = captureEditor();
+  const offerDraft = canSaveDraft.value;
+  deciding = true;
+  try {
+    const choice = await chooseAction({
+      title: "还有修改未保存",
+      message: offerDraft ? "可以将当前内容保存到教师草稿，稍后继续编辑。"
+        : "当前修改无法直接保存为草稿。请返回编辑区处理，或放弃本次修改。",
+      cancelText: "继续编辑",
+      alternativeText: offerDraft ? "放弃修改" : "",
+      confirmText: offerDraft ? "保存草稿并离开" : "放弃修改",
+      color: offerDraft ? "primary" : "error",
+    });
+    if (!choice || !edit.unchanged() || requestBusy.value) return false;
+    if (!offerDraft || choice === "alternative") return true;
+    if (!canSaveDraft.value) return false;
+    const saved = await submit("DRAFT");
+    if (saved === true && edit.alive() && !hasUnsavedChanges.value) return true;
+    if (edit.alive()) emit("draft-blocked", localError.value || saveNotice.value || "请先核对编辑区中的提示");
+    return false;
+  } finally {
+    deciding = false;
+  }
+}
+
+async function cancelEditing() {
+  if (!await confirmLeave()) return;
   editorGeneration++;
   editingBase.value = null;
   reset();
@@ -1115,7 +1150,7 @@ async function submit(status, allowDuplicate = false) {
       : await store.publish(input);
     if (!edit.alive()) return;
     store.rememberTeacherTargetCombination(edit.targets);
-    completeSave(publication, edit, {operation});
+    return completeSave(publication, edit, {operation});
   } catch (error) {
     if (!edit.current()) return;
     const duplicate = publicationDuplicateState(error);

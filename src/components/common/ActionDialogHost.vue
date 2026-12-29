@@ -46,10 +46,20 @@
           @keyup.enter="confirm"
         />
       </v-card-text>
-      <v-card-actions class="px-5 pb-5">
-        <v-spacer />
+      <v-card-actions
+        class="px-5 pb-5 flex-wrap"
+        :class="{'flex-column align-stretch': stacked}"
+      >
+        <v-spacer v-if="!stacked" />
         <v-btn @click="settleActionDialog(false)">
           {{ actionDialogState.cancelText }}
+        </v-btn>
+        <v-btn
+          v-if="actionDialogState.mode === 'choice' && actionDialogState.alternativeText"
+          color="error"
+          @click="settleActionDialog(false, true)"
+        >
+          {{ actionDialogState.alternativeText }}
         </v-btn>
         <v-btn
           :color="actionDialogState.color"
@@ -66,9 +76,12 @@
 
 <script setup>
 import {computed, ref, watch} from "vue";
+import {useDisplay} from "vuetify";
 import {actionDialogState, settleActionDialog} from "@/utils/actionDialog";
 
 const showSecret = ref(false);
+const {xs} = useDisplay();
+const stacked = computed(() => xs.value && actionDialogState.mode === "choice");
 const inputValid = computed(() => actionDialogState.rules.every((rule) => rule(actionDialogState.value) === true));
 
 function confirm() {

@@ -172,7 +172,7 @@ export function startTestBackend(port = apiPort, {site = origin, createHttpServe
       const existing = body.clientRequestId && items.find((item) => item.clientRequestId === body.clientRequestId);
       if (existing) return reply(existing);
       const now = nowIso();
-      const publication = {...body, id: `pub-${items.length + 1}`, type: body.type || "ASSIGNMENT", status: "PUBLISHED", revision: 1,
+      const publication = {...body, id: `pub-${items.length + 1}`, type: body.type || "ASSIGNMENT", status: body.status || "PUBLISHED", revision: 1,
         isCertified: path === "/api/v2/publications", author: account, subject, priority: body.priority || "NORMAL",
         publishAt: body.publishAt || now, updatedAt: now, createdAt: now,
         targets: [{workspaceId: workspace.id, workspace}]};

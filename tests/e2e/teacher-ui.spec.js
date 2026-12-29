@@ -66,15 +66,15 @@ test("teacher mobile opens record editing in the composer", async ({browser, req
     await nav.getByRole("button", {name: "发布记录"}).click();
     await manager.locator(".publication-list-item").first().locator(".v-btn").last().click();
     await page.getByText("编辑", {exact: true}).click();
-    const confirmation = page.getByRole("dialog").filter({hasText: "切换编辑内容？"});
+    const confirmation = page.getByRole("dialog").filter({hasText: "还有修改未保存"});
     await expect(confirmation).toBeVisible();
-    await confirmation.getByRole("button", {name: "取消"}).click();
+    await confirmation.getByRole("button", {name: "继续编辑"}).click();
     await nav.getByRole("button", {name: "新建发布"}).click();
     await expect(body).toHaveValue("这段本机输入不能直接丢失");
     await nav.getByRole("button", {name: "发布记录"}).click();
     await manager.locator(".publication-list-item").first().locator(".v-btn").last().click();
     await page.getByText("编辑", {exact: true}).click();
-    await confirmation.getByRole("button", {name: "放弃输入并编辑"}).click();
+    await confirmation.getByRole("button", {name: "放弃修改"}).click();
     const composer = page.locator(".publication-composer");
     await expect(composer).toBeVisible();
     await expect(nav.getByRole("button", {name: "编辑发布"}))

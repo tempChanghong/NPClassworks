@@ -11,14 +11,7 @@
       <p>请选择这台设备的使用方式。</p>
     </div>
 
-    <v-alert
-      v-if="schoolCount === 0"
-      class="mb-5"
-      type="warning"
-      variant="tonal"
-    >
-      当前服务器尚未配置学校。请由学校管理员完成首次初始化。
-    </v-alert>
+    <slot />
 
     <div class="oobe-role-grid">
       <button
@@ -109,7 +102,6 @@
 </template>
 
 <script setup>
-defineProps({schoolCount: {type: Number, default: 0}});
 defineEmits(["select", "admin"]);
 </script>
 

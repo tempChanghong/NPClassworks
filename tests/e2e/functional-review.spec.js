@@ -447,6 +447,7 @@ test("opening settings during a pending favorite sync recovers and manual sync r
     await expect.poll(() => started).toBe(true);
     const profile = page.waitForResponse(response => response.url() === `${api}/accounts/profile`);
     await page.getByRole("button", {name: "设置", exact: true}).click();
+    await page.getByRole("dialog").getByRole("button", {name: "放弃修改"}).click();
     await profile;
     release();
     // Teacher settings should load its own context without requesting student selection.

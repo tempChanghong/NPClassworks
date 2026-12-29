@@ -8,6 +8,7 @@ const defaultState = () => ({
   details: [],
   confirmText: "确认",
   cancelText: "取消",
+  alternativeText: "",
   color: "primary",
   label: "",
   value: "",
@@ -31,17 +32,25 @@ export async function confirmAction(options = {}) {
   return (await openDialog({...options, mode: "confirm"})) === true;
 }
 
+export function chooseAction(options) {
+  return openDialog({...options, mode: "choice"});
+}
+
 export async function promptAction(options = {}) {
   return await openDialog({...options, mode: "prompt"});
 }
 
-export function settleActionDialog(confirmed) {
+export function settleActionDialog(confirmed, alternative = false) {
   if (!resolver) return;
   const resolve = resolver;
   resolver = null;
-  const result = confirmed
-    ? actionDialogState.mode === "prompt" ? actionDialogState.value : true
-    : null;
+  let result = null;
+  if (actionDialogState.mode === "choice") {
+    if (alternative) result = "alternative";
+    else if (confirmed) result = "confirm";
+  } else if (confirmed) {
+    result = actionDialogState.mode === "prompt" ? actionDialogState.value : true;
+  }
   if (actionDialogState.secret) actionDialogState.value = "";
   actionDialogState.open = false;
   resolve(result);
