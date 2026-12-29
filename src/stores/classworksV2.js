@@ -25,6 +25,7 @@ export const useClassworksV2Store = defineStore("classworks-v2", {
     feedAudience: "student",
     studentLoading: false,
     studentBootstrapVersion: 0,
+    studentScopePending: false,
     studentRecovery: "",
     studentFeedScope: "",
     studentFeedReadAt: null,
@@ -54,6 +55,7 @@ export const useClassworksV2Store = defineStore("classworks-v2", {
     },
     schoolMemberships: [],
     teacherLoading: false,
+    teacherRulesLoading: false,
     teacherRecovery: false,
     teacherHistoryError: "",
     teacherActionsError: "",
@@ -110,6 +112,7 @@ export const useClassworksV2Store = defineStore("classworks-v2", {
       return state.screenSession?.workspaces || [];
     },
     activeWorkspaceIds(state) {
+      if (state.feedAudience === "teacher" || (state.feedAudience === "student" && state.studentScopePending)) return [];
       if (state.feedAudience === "screen") {
         return (state.screenSession?.workspaces || []).map((workspace) => workspace.id);
       }

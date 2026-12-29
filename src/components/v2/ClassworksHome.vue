@@ -106,9 +106,15 @@
       返回选择使用方式
     </v-btn>
 
+    <v-progress-linear
+      v-if="!appReady"
+      aria-label="正在确认使用方式"
+      indeterminate
+    />
+
     <ClassworksOobe
-      v-if="oobeLanding"
-      :school-count="store.schools.length"
+      v-else-if="oobeLanding"
+      :school-count="schoolListReady ? store.schools.length : null"
       @admin="router.push(schoolManagementEntryPath)"
       @select="beginOobeRole"
     />
@@ -486,7 +492,7 @@
       </v-alert>
 
       <v-card
-        v-if="!store.isTeacherSignedIn && !store.teacherRecovery"
+        v-if="showTeacherLogin"
         class="mx-auto rounded-xl"
         max-width="680"
       >
@@ -576,7 +582,7 @@
             </v-btn>
           </div>
           <v-alert
-            v-if="loginSchool?.teacherAuthMode === 'OAUTH_EMAIL' && !store.oauthProviders.length && !store.teacherLoading"
+            v-if="loginSchool?.teacherAuthMode === 'OAUTH_EMAIL' && !store.oauthProviders.length && !providersLoading"
             class="mt-5"
             type="warning"
             variant="tonal"
@@ -914,6 +920,7 @@ import {useClassworksV2Store} from "@/stores/classworksV2";
 import {
   classworksV2Api,
   describeApiError,
+  getAccountTokens,
   getOAuthProviders,
   loginWithSchoolAccount,
   watchAccountSessionChange,
@@ -956,7 +963,6 @@ import {
   loadClassworksOobeState,
   rememberClassworksOobeRole,
   saveClassworksOobeState,
-  shouldShowClassworksOobe,
 } from "@/utils/classworksOobe";
 
 const ClassroomToolsDialog = defineAsyncComponent(() => import("@/components/v2/ClassroomToolsDialog.vue"));
@@ -995,7 +1001,9 @@ function completeStudentTool() {
 }
 const route = useRoute();
 const router = useRouter();
-const mode = ref("student");
+const mode = ref("");
+const schoolListReady = ref(false);
+const providersLoading = ref(false);
 const appReady = ref(false);
 const oobeState = ref(loadClassworksOobeState());
 const oobeLanding = ref(false);
@@ -1053,7 +1061,7 @@ const todayTeacherActions = computed(() => todayActionCenter(store.teacherAction
 const showTeacherRecords = computed(() => !isCompactTeacher.value || teacherTask.value === "records" ||
   (teacherTask.value === "actions" && !todayTeacherActions.value.summary.total));
 watch(currentBoardDay, () => {
-  if (store.account) void store.refreshTeacherActionCenter();
+  if (mode.value === "teacher" && store.account) void store.refreshTeacherActionCenter();
 });
 
 function showFeedback({
@@ -1074,6 +1082,8 @@ const teacherSchoolOptions = computed(() => store.schools.map((school) => ({
   value: school.id,
 })));
 const loginSchool = computed(() => store.schools.find((school) => school.id === loginSchoolId.value));
+const showTeacherLogin = computed(() => mode.value === "teacher" && !store.isTeacherSignedIn &&
+  !store.teacherRecovery && !store.teacherLoading);
 const showOAuthLogin = computed(() => Boolean(
   store.oauthProviders.length &&
   (loginSchool.value?.teacherAuthMode === "OAUTH_EMAIL" || loginSchool.value?.allowOAuthTeacherLogin),
@@ -1127,7 +1137,6 @@ function beginOobeRole(role) {
   oobeState.value = rememberClassworksOobeRole(role);
   oobeLanding.value = false;
   mode.value = role;
-  if (role === "student") store.selectionDialog = true;
 }
 
 function returnToOobe() {
@@ -1161,22 +1170,54 @@ function openSettings(context = mode.value) {
   router.push({path: "/settings", query: {context}});
 }
 
-watch(mode, async (value) => {
-  if (value === "screen" && screenTemporarilyUnlocked.value) endScreenTemporaryExit();
-  if (value === "teacher" && !store.teacherLoading) {
-    const retry = store.teacherRecovery && appReady.value && navigator.onLine !== false;
-    if (retry || (!store.teacherRecovery && !store.account)) void store.bootstrapTeacher();
+const activeRole = computed(() => appReady.value && !oobeLanding.value ? mode.value : "");
+watch(activeRole, async (role, previous, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
+  store.stopRealtime();
+  if (previous === "teacher") {
+    loginPassword.value = "";
+    store.clearTeacherSessionState();
   }
-  if (value === "screen") store.selectionDialog = false;
-  if (value === "screen") await store.setFeedAudience("screen");
-  if (value === "student") {
-    if (store.studentRecovery && store.feedAudience === "student") {
-      if (!store.studentLoading && navigator.onLine !== false) await store.bootstrapStudent({promptForSelection: false});
-    } else await store.setFeedAudience("student");
+  if (role !== "student") store.selectionDialog = false;
+  if (role === "screen" && screenTemporarilyUnlocked.value) endScreenTemporaryExit();
+  const feed = store.setFeedAudience(role);
+  if (!role) return;
+  if (previous && route.query.mode && route.query.mode !== role) {
+    const query = {...route.query};
+    delete query.mode;
+    void router.replace({path: "/", query});
+  }
+  const startup = role === "teacher" ? store.bootstrapTeacher() : feed;
+  store.startRealtime({activeRole: () => activeRole.value, startup});
+  await startup;
+  if (!current || role !== "student" || screenTemporarilyUnlocked.value ||
+    store.studentError || store.studentRecovery) return;
+  if (!store.selection.administrativeClassId || !oobeState.value.completed) store.selectionDialog = true;
+  else if (oobeState.value.roleHint !== "student") finishRoleOobe("student");
+});
+
+// These entry points used to get the school picker as a side effect of
+// bootstrapping the student board. They need only the public school list.
+watch(() => appReady.value && (oobeLanding.value ||
+  (mode.value === "screen" && !store.screenSession) ||
+  showTeacherLogin.value),
+async (needed, _, onCleanup) => {
+  if (!needed) return;
+  let current = true;
+  onCleanup(() => { current = false; });
+  schoolListReady.value = false;
+  try {
+    const schools = await classworksV2Api.schools();
+    if (!current) return;
+    store.schools = schools;
+    schoolListReady.value = true;
+  } catch (error) {
+    if (current) showFeedback({title: describeApiError(error, "加载学校失败，请重试"), color: "error"});
   }
 });
 watch(() => store.schools, (schools) => {
-  if (!loginSchoolId.value && schools.length) loginSchoolId.value = schools[0].id;
+  if (!schools.some(school => school.id === loginSchoolId.value)) loginSchoolId.value = schools[0]?.id || "";
 }, {deep: true, immediate: true});
 watch(screenTemporarilyUnlocked, (unlocked) => {
   if (!unlocked && store.screenSession) {
@@ -1185,8 +1226,9 @@ watch(screenTemporarilyUnlocked, (unlocked) => {
   }
 });
 watch(() => store.screenSession, (session, previous) => {
+  if (!appReady.value) return;
   if (session && mode.value !== "screen" && !screenTemporarilyUnlocked.value) mode.value = "screen";
-  else if (session && !previous && mode.value === "screen" && !screenTemporarilyUnlocked.value && store.feedAudience !== "screen") {
+  else if (session && !previous && mode.value === "screen" && !screenTemporarilyUnlocked.value) {
     // The operator can select screen mode before this browser has an authenticated binding.
     void store.setFeedAudience("screen");
   }
@@ -1197,19 +1239,23 @@ watch(() => store.screenSession, (session, previous) => {
   if (!session && mode.value === "screen") mode.value = "student";
 });
 watch(() => store.account, (account) => {
-  if (account && mode.value === "teacher") finishRoleOobe("teacher");
+  if (account && activeRole.value === "teacher") finishRoleOobe("teacher");
   if (!account) cancelTeacherEditor();
 });
-// A restored session skipped provider discovery. Load login options on logout.
-watch(() => Boolean(store.account || store.teacherRecovery),
-  async (hasSession, previous) => {
-    if (hasSession || !previous || store.oauthProviders.length) return;
-    const version = store.teacherSessionVersion;
-    try {
-      const providers = await getOAuthProviders();
-      if (version === store.teacherSessionVersion) store.oauthProviders = providers;
-    } catch { /* Password login remains usable. */ }
-  });
+// Discovery is optional for password login and runs only for OAuth schools.
+watch(() => showTeacherLogin.value && !oobeLanding.value &&
+  (loginSchool.value?.teacherAuthMode === "OAUTH_EMAIL" || loginSchool.value?.allowOAuthTeacherLogin),
+async (needed, _, onCleanup) => {
+  if (!needed || store.oauthProviders.length) return;
+  let current = true;
+  onCleanup(() => { current = false; providersLoading.value = false; });
+  providersLoading.value = true;
+  try {
+    const providers = await getOAuthProviders();
+    if (current) store.oauthProviders = providers;
+  } catch { /* Password login remains usable. */ }
+  finally { if (current) providersLoading.value = false; }
+});
 watch(() => store.selection.administrativeClassId, (administrativeClassId) => {
   if (administrativeClassId && mode.value === "student" && !screenTemporarilyUnlocked.value) {
     finishRoleOobe("student");
@@ -1237,52 +1283,32 @@ onMounted(async () => {
       store.clearTeacherSessionState();
     }
   });
-  await Promise.all([
-    store.bootstrapStudent({promptForSelection: false}),
-    store.bootstrapTeacher(),
-    store.bootstrapClassroomScreen(),
-  ]);
+  // Resolve the screen lock first. A token can select a surface but only
+  // bootstrapTeacher may restore an authenticated workspace.
+  await store.bootstrapClassroomScreen({isCurrent: () => !disposed});
   if (disposed) return;
-  const hasStudentSelection = Boolean(store.selection.administrativeClassId);
+  const hasSelection = Boolean(store.selection.administrativeClassId);
   const forceOobe = route.query.oobe === "1";
+  const state = oobeState.value;
   if (store.screenSession) {
     mode.value = screenTemporarilyUnlocked.value ? "student" : "screen";
-    oobeLanding.value = false;
     screenOobePending.value = forceOobe || !isScreenOobeComplete(store.screenSession.binding.id);
   } else if (forceOobe) {
-    oobeState.value = saveClassworksOobeState({...oobeState.value, completed: false});
+    oobeState.value = saveClassworksOobeState({...state, completed: false});
     oobeLanding.value = true;
-  } else if (route.query.mode === "teacher") {
+  } else if (["teacher", "student", "screen"].includes(route.query.mode)) {
+    mode.value = route.query.mode;
+  } else if (getAccountTokens().accessToken && (!hasSelection || state.roleHint === "teacher")) {
     mode.value = "teacher";
-    oobeLanding.value = false;
-  } else if ((store.isTeacherSignedIn || store.teacherRecovery) && (!hasStudentSelection || oobeState.value.roleHint === "teacher")) {
-    mode.value = "teacher";
-    if (store.isTeacherSignedIn) finishRoleOobe("teacher");
-    else oobeLanding.value = false;
-  } else if (hasStudentSelection) {
+  } else if (hasSelection) {
     mode.value = "student";
     finishRoleOobe("student");
-  } else if (
-    oobeState.value.version === CLASSWORKS_OOBE_VERSION &&
-    oobeState.value.completed &&
-    oobeState.value.roleHint
-  ) {
-    mode.value = oobeState.value.roleHint;
-    oobeLanding.value = false;
-    if (mode.value === "student") store.selectionDialog = true;
+  } else if (state.version === CLASSWORKS_OOBE_VERSION && state.completed && state.roleHint) {
+    mode.value = state.roleHint;
   } else {
-    oobeLanding.value = shouldShowClassworksOobe({
-      state: oobeState.value,
-      hasStudentSelection,
-      isTeacherSignedIn: store.isTeacherSignedIn,
-      hasScreenSession: Boolean(store.screenSession),
-    });
+    oobeLanding.value = true;
   }
-  // Let the initial mode watcher settle before treating later role switches as retries.
-  await nextTick();
-  if (disposed) return;
   appReady.value = true;
-  store.startRealtime({activeRole: () => mode.value});
 });
 
 onUnmounted(() => {
@@ -1384,6 +1410,8 @@ async function loginTeacher() {
     store.teacherError = "请选择学校并输入教师短账号和口令";
     return;
   }
+  const version = store.teacherSessionVersion;
+  const current = () => !disposed && activeRole.value === "teacher" && version === store.teacherSessionVersion;
   localLoginBusy.value = true;
   store.teacherError = "";
   try {
@@ -1391,11 +1419,12 @@ async function loginTeacher() {
       schoolCode: loginSchool.value.code,
       username: loginUsername.value,
       password: loginPassword.value,
-    });
+    }, current);
+    if (!current()) return;
     loginPassword.value = "";
     await store.bootstrapTeacher();
   } catch (error) {
-    store.teacherError = describeApiError(error, "教师登录失败");
+    if (current()) store.teacherError = describeApiError(error, "教师登录失败");
   } finally {
     localLoginBusy.value = false;
   }

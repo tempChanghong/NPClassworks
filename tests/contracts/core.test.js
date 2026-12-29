@@ -162,6 +162,7 @@ test("the actual course-options producer supplies every selected streamed subjec
       {id: "math-b", name: "数学B班", code: "MB", type: "COURSE_GROUP", subjectId: "math"},
     ]});
   store.feedAudience = "student";
+  store.studentScopePending = false;
   store.selection = {schoolId: "school", administrativeClassId: "class-a", courseGroupIds: {math: "math-a"}};
   store.administrativeClasses = [workspace];
   store.courseOptions = catalog;

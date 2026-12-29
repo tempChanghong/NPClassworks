@@ -636,18 +636,21 @@ export async function getLocalAuthStatus() {
   return unwrap(await client.get("/accounts/local/status"));
 }
 
-export async function loginWithSchoolAccount({schoolCode, username, password}) {
+export async function loginWithSchoolAccount({schoolCode, username, password}, isCurrent = () => true) {
+  const version = accountSessionVersion;
   const context = screenAccountContext();
   assertScreenAccountContext(context);
   const {getVisitorId} = await import("@/utils/visitorId");
   const deviceId = await getVisitorId();
   assertScreenAccountContext(context);
+  if (!isCurrent() || version !== accountSessionVersion) throw staleAccountRequest();
   const result = unwrap(await client.post("/accounts/local/login", {
     schoolCode,
     username,
     password,
   }, {headers: {"X-Classworks-Device-ID": deviceId}}));
   assertScreenAccountContext(context);
+  if (!isCurrent() || version !== accountSessionVersion) throw staleAccountRequest();
   saveAccountTokens({
     accessToken: result.access_token,
     refreshToken: result.refresh_token,

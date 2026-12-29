@@ -31,7 +31,11 @@ if (readScreenTemporaryExit().bound && window.performance.getEntriesByType('navi
 }
 getAccountTokens()
 async function bootstrap() {
-  await captureOAuthCallback()
+  const oauthCallback = await captureOAuthCallback()
+  if (oauthCallback && window.location.pathname === '/') {
+    // The router was created before the callback removed its query parameters.
+    router.options.history.replace('/?mode=teacher')
+  }
   startPerformanceBaseline()
   installAppReloadProtection()
 

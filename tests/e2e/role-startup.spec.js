@@ -1,0 +1,118 @@
+import {test, expect} from "@playwright/test";
+import {api, origin} from "./environment.js";
+
+test.use({viewport: {width: 390, height: 844}, serviceWorkers: "block",
+  storageState: {cookies: [], origins: [{origin, localStorage: [
+    {name: "classworks-v2-oobe", value: JSON.stringify({version: 1, completed: true, roleHint: "student"})},
+    {name: "classworks-v2-student-selection", value: JSON.stringify({
+      schoolId: "school", administrativeClassId: "class-a", courseGroupIds: {}, declinedSubjectIds: [],
+    })},
+    {name: "classworks-v2-access-token", value: "teacher-token"},
+    {name: "classworks-v2-refresh-token", value: "teacher-refresh"},
+  ]}]},
+});
+
+test.beforeEach(async ({request}) => {
+  await request.post(origin + "/__test/release", {data: {release: "previous"}});
+  await request.post(api + "/__test/reset");
+});
+
+function requests(page) {
+  const paths = [];
+  page.on("request", request => {
+    if (request.method() !== "OPTIONS") paths.push(new URL(request.url()).pathname);
+  });
+  return paths;
+}
+
+test("student startup and resume skip teacher APIs even with a saved teacher session", async ({page}) => {
+  const paths = requests(page);
+  await page.goto(origin);
+  await expect(page.locator(".student-empty-state")).toBeVisible();
+  const feed = "/api/v2/publications/feed";
+  const count = () => paths.filter(path => path === feed).length;
+  const before = count();
+  await page.evaluate(() => window.dispatchEvent(new window.Event("online")));
+  await expect.poll(count).toBeGreaterThan(before);
+  expect(paths).not.toContain("/accounts/profile");
+  expect(paths).not.toContain("/accounts/oauth/providers");
+  expect(paths).not.toContain("/api/v2/publications");
+  expect(paths).not.toContain("/api/v2/publications/action-required");
+  await page.locator(".classworks-mode-nav button[value=teacher]").click();
+  await expect(page.locator(".teacher-task-nav")).toBeVisible();
+  await expect.poll(() => paths).toContain("/api/v2/publications");
+});
+
+test("teacher can type before rules and history arrive, and save once rules are known", async ({page}) => {
+  const paths = requests(page);
+  let releaseRules, releaseHistory;
+  const rules = new Promise(resolve => { releaseRules = resolve; });
+  const history = new Promise(resolve => { releaseHistory = resolve; });
+  await page.route(api + "/api/v2/publications?**", async route => { await history; await route.continue(); });
+  await page.route(api + "/api/v2/catalog/schools/*/homework-settings", async route => {
+    await rules;
+    await route.continue();
+  });
+  try {
+    await page.goto(origin + "/?mode=teacher");
+    await page.locator(".teacher-task-nav button[value=compose]").click();
+    const composer = page.locator(".publication-composer");
+    const body = composer.getByRole("textbox", {name: "正文 正文", exact: true});
+    await body.fill("保留正在输入的正文");
+    const save = composer.getByRole("button", {name: "保存草稿", exact: true});
+    await expect(save).toBeDisabled();
+    releaseRules();
+    await expect(save).toBeEnabled();
+    expect(paths).toContain("/api/v2/publications");
+    expect(paths.some(path => path.includes("student-selection") || path.endsWith("/feed"))).toBe(false);
+    releaseHistory();
+    await expect(body).toHaveValue("保留正在输入的正文");
+  } finally { releaseRules(); releaseHistory(); }
+});
+
+test("a late student validation cannot trigger a feed read after switching to teacher", async ({page}) => {
+  const paths = requests(page);
+  const validation = api + "/api/v2/catalog/administrative-classes/class-a/student-selection/validate";
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route(validation, async route => { await gate; await route.continue(); });
+  try {
+    await page.goto(origin);
+    await expect.poll(() => paths).toContain(new URL(validation).pathname);
+    await page.locator(".classworks-mode-nav button[value=teacher]").click();
+    await expect(page.locator(".teacher-task-nav")).toBeVisible();
+    const response = page.waitForResponse(validation);
+    release();
+    await response;
+    await page.evaluate(() => window.dispatchEvent(new window.Event("online")));
+    const before = paths.filter(path => path === "/api/v2/publications").length;
+    await expect.poll(() => paths.filter(path => path === "/api/v2/publications").length).toBeGreaterThan(before);
+    expect(paths).not.toContain("/api/v2/publications/feed");
+    await page.locator(".classworks-mode-nav button[value=student]").click();
+    await expect(page.locator(".student-empty-state")).toBeVisible();
+  } finally { release(); }
+});
+
+test("a rejected teacher session restores the school and OAuth login choices", async ({page}) => {
+  await page.route(api + "/accounts/profile", route => route.fulfill({status: 403, json: {message: "拒绝访问"}}));
+  await page.route(api + "/api/v2/catalog/schools", route => route.fulfill({json: {data: [
+    {id: "school", name: "学校登录测试", teacherAuthMode: "OAUTH_EMAIL"},
+  ]}}));
+  await page.route(api + "/accounts/oauth/providers", route =>
+    route.fulfill({json: {data: [{id: "school", displayName: "统一认证"}]}}));
+  await page.goto(origin + "/?mode=teacher");
+  await expect(page.getByText("登录教师工作台", {exact: true})).toBeVisible();
+  await expect(page.getByRole("button", {name: "使用 统一认证 登录"})).toBeVisible();
+  await expect(page.locator(".teacher-task-nav")).toHaveCount(0);
+});
+
+test("forced onboarding loads the school picker without restoring either role", async ({page}) => {
+  const paths = requests(page);
+  await page.goto(origin + "/?oobe=1");
+  await expect(page.locator(".oobe-shell")).toBeVisible();
+  await expect.poll(() => paths).toContain("/api/v2/catalog/schools");
+  expect(paths).not.toContain("/accounts/profile");
+  expect(paths).not.toContain("/api/v2/publications/feed");
+  await page.getByText("学生看作业", {exact: true}).click();
+  await expect(page.getByRole("dialog").filter({hasText: "选择我的班级"})).toBeVisible();
+});

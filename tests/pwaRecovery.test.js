@@ -225,3 +225,73 @@ test("one early online event can recover when the API becomes reachable a little
   assert.equal(attempts, 3);
   assert.equal(h.requests.filter(req => req.method === "POST").length, 0);
 });
+
+test("a slow class directory does not delay validation or expose unchecked rooms", async () => {
+  const store = student();
+  const release = deferred(), started = deferred();
+  h.routes.set("GET /api/v2/catalog/workspaces", async (_req, reply) => {
+    started.resolve();
+    await release.promise;
+    reply([]);
+  });
+  const loading = store.bootstrapStudent();
+  try {
+    await started.promise;
+    await eventually(() => assert.ok(h.requests.some(req => req.path.endsWith("/student-selection/validate"))));
+    assert.deepEqual(store.realtimeWorkspaceIds, []);
+    await store.loadStudentFeed();
+    assert.equal(h.requests.some(req => req.path.endsWith("/feed")), false);
+  } finally { release.resolve(); await loading; }
+  assert.deepEqual(store.selection, {});
+  assert.equal(h.requests.some(req => req.path.endsWith("/feed")), false);
+});
+
+test("parallel validation cannot add a group missing from the class options", async () => {
+  const store = student();
+  h.routes.set(validate, (_req, reply) => reply({
+    normalized: {courseGroupIds: {math: "unavailable"}, declinedSubjectIds: []},
+  }));
+  await store.bootstrapStudent();
+  assert.ok(store.studentRecovery);
+  assert.deepEqual(store.realtimeWorkspaceIds, []);
+  assert.equal(h.requests.some(req => req.path.endsWith("/feed")), false);
+});
+
+test("leaving the login surface before a response prevents saving credentials", async () => {
+  const release = deferred(), started = deferred();
+  h.routes.set("POST /accounts/local/login", async (_req, reply) => {
+    started.resolve();
+    await release.promise;
+    reply({access_token: "late", refresh_token: "late", account: {id: "teacher"}});
+  });
+  let current = true;
+  const login = h.api.loginWithSchoolAccount({schoolCode: "school", username: "test", password: "test"}, () => current);
+  await started.promise;
+  current = false;
+  release.resolve();
+  await assert.rejects(login, {code: "ERR_CANCELED"});
+  assert.ok(!h.api.getAccountTokens().accessToken);
+});
+
+test("an invalidation during the initial feed waits for it and replaces the outdated result", async () => {
+  const store = student();
+  const started = deferred(), release = deferred();
+  let reads = 0;
+  h.routes.set(feed, async (_req, reply) => {
+    const id = ++reads === 1 ? "initial" : "new";
+    if (id === "initial") { started.resolve(); await release.promise; }
+    reply({items: [{id}]});
+  });
+  const startup = store.bootstrapStudent();
+  store.startRealtime({startup});
+  try {
+    await started.promise;
+    h.realtime.emitServerEvent("publication.updated");
+    h.realtime.emitServerEvent("publication.created");
+    assert.equal(reads, 1);
+    release.resolve();
+    await startup;
+    await eventually(() => assert.equal(store.feed[0]?.id, "new"));
+    assert.equal(reads, 2);
+  } finally { release.resolve(); store.stopRealtime(); }
+});

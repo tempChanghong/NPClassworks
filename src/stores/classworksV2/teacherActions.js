@@ -4,7 +4,6 @@ import {
   consumeOAuthError,
   describeApiError,
   getAccountTokens,
-  getOAuthProviders,
   endLocalAccountSession,
 } from "@/utils/classworksV2Client";
 import {joinWorkspaces, leaveWorkspaces} from "@/utils/socketClient";
@@ -48,12 +47,11 @@ export const teacherActions = {
   async bootstrapTeacher() {
     const sessionVersion = ++this.teacherSessionVersion;
     this.teacherLoading = true;
+    this.teacherRulesLoading = true;
     this.teacherError = consumeOAuthError();
     try {
       if (!getAccountTokens().accessToken) {
         this.teacherRecovery = false;
-        const providers = await getOAuthProviders();
-        if (sessionVersion === this.teacherSessionVersion) this.oauthProviders = providers;
         return;
       }
       // Only identity and permissions determine whether this is a teacher session.
@@ -81,12 +79,15 @@ export const teacherActions = {
           schoolId,
           await classworksV2Api.publicSchoolHomeworkSettings(schoolId),
         ])),
-        lists,
       ]);
       if (sessionVersion !== this.teacherSessionVersion) return;
       this.teacherSubjects = subjectLists.flat();
       this.teacherHomeworkSettingsBySchool = Object.fromEntries(homeworkSettings);
       this.teacherRecovery = false;
+      // Writes depend on permissions and rules, not on historical pages or
+      // target preferences. Keep the full completion contract for callers.
+      this.teacherRulesLoading = false;
+      await lists;
     } catch (error) {
       if (sessionVersion !== this.teacherSessionVersion) return;
       this.teacherError = describeApiError(error, "加载教师工作台失败");
@@ -96,7 +97,10 @@ export const teacherActions = {
         this.clearTeacherSessionState();
       }
     } finally {
-      if (sessionVersion === this.teacherSessionVersion) this.teacherLoading = false;
+      if (sessionVersion === this.teacherSessionVersion) {
+        this.teacherLoading = false;
+        this.teacherRulesLoading = false;
+      }
     }
   },
 
@@ -318,6 +322,7 @@ export const teacherActions = {
   },
 
   async refreshTeacherPublications({initial = false} = {}) {
+    if (!this.isTeacherSignedIn) return;
     const isCurrent = collectionRequest(this, "teacherPublicationsRequestVersion");
     this.teacherPublicationsLoading = true;
     try {
@@ -413,6 +418,7 @@ export const teacherActions = {
 
   clearTeacherSessionState() {
     this.teacherSessionVersion += 1;
+    this.teacherRulesLoading = false;
     this.teacherRecovery = false;
     this.teacherHistoryError = "";
     this.teacherActionsError = "";

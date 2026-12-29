@@ -586,7 +586,7 @@
       <v-spacer />
       <v-btn
         v-if="!isEditing || editingBase.status === 'DRAFT'"
-        :disabled="Boolean(conflict || duplicateWarning || requestBusy || store.teacherLoading || store.teacherRecovery)"
+        :disabled="Boolean(conflict || duplicateWarning || requestBusy || store.teacherRulesLoading || store.teacherRecovery)"
         :loading="saving"
         variant="tonal"
         @click="submit('DRAFT')"
@@ -594,7 +594,7 @@
         保存草稿
       </v-btn>
       <v-btn
-        :disabled="Boolean(conflict || duplicateWarning || requestBusy || store.teacherLoading || store.teacherRecovery)"
+        :disabled="Boolean(conflict || duplicateWarning || requestBusy || store.teacherRulesLoading || store.teacherRecovery)"
         :loading="publishing"
         color="primary"
         prepend-icon="mdi-send"
@@ -1053,7 +1053,7 @@ function openScreenPreview() {
 }
 
 async function submit(status, allowDuplicate = false) {
-  if (requestBusy.value || store.teacherLoading || store.teacherRecovery) return;
+  if (requestBusy.value || store.teacherRulesLoading || store.teacherRecovery) return;
   localError.value = "";
   saveNotice.value = "";
   if (props.reuseDraft && !reuseDatesConfirmed.value) {

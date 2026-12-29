@@ -37,6 +37,12 @@ function temporaryCatalogFailure(error) {
   return (error.response || error.isAxiosError) && isTransientScreenRequestError(error);
 }
 
+// A parallel request can fail before a prerequisite proves it is needed.
+// Observe rejection immediately, then handle errors in dependency order.
+function pendingResult(promise) {
+  return promise.then(value => ({value}), error => ({error}));
+}
+
 function resetTransitionTracking() {
   lastTransitionKey = "";
   sameTransitionRepeats = 0;
@@ -58,10 +64,24 @@ export const boardActions = {
     const version = ++this.studentBootstrapVersion;
     const current = () => version === this.studentBootstrapVersion;
     this.studentLoading = true;
+    this.studentScopePending = true;
     this.studentRecovery = "";
     this.studentError = "";
     try {
-      const schools = await classworksV2Api.schools();
+      const saved = this.selection;
+      const candidate = saved.administrativeClassId;
+      const classId = typeof candidate === "string" && !/[/\\?#%]/.test(candidate) &&
+        !/^\.{1,2}$/.test(candidate) ? candidate : "";
+      const schoolsRequest = classworksV2Api.schools();
+      // Saved IDs are hints for validation only. Do not join rooms or fetch
+      // homework until the current term, active class and course options agree.
+      const catalogRequest = saved.schoolId && pendingResult(this.fetchSchoolCatalog(saved.schoolId));
+      const optionsRequest = classId && pendingResult(classworksV2Api.courseOptions(classId));
+      const validationRequest = classId && pendingResult(classworksV2Api.validateStudentSelection(classId, {
+        courseGroupIds: saved.courseGroupIds || {},
+        declinedSubjectIds: saved.declinedSubjectIds || [],
+      }));
+      const schools = await schoolsRequest;
       if (!current()) return;
       this.schools = schools;
       const savedSchoolExists = this.schools.some((school) => school.id === this.selection.schoolId);
@@ -78,68 +98,60 @@ export const boardActions = {
         this.selectionDialog = promptForSelection;
         return;
       }
-      await this.loadSchool(schoolId, {preserveSelection: true, isCurrent: current});
+      const catalog = savedSchoolExists && catalogRequest ? await catalogRequest
+        : await pendingResult(this.fetchSchoolCatalog(schoolId));
       if (!current()) return;
+      if (catalog.error) throw catalog.error;
+      this.applySchoolCatalog(catalog.value);
       if (this.feedAudience === "student" && this.studentFeedScope !== studentFeedScope(this)) this.clearFeedSnapshot();
-      if (this.selection.administrativeClassId) {
-        const exists = this.administrativeClasses.some(
-          (workspace) => workspace.id === this.selection.administrativeClassId,
-        );
-        if (exists) {
-          const options = await classworksV2Api.courseOptions(
-            this.selection.administrativeClassId,
-          );
-          if (!current()) return;
-          this.courseOptions = options;
-          const sanitized = sanitizeCourseGroupIds(
-            this.courseOptions,
-            this.selection.courseGroupIds,
-          );
-          if (JSON.stringify(sanitized) !== JSON.stringify(this.selection.courseGroupIds || {})) {
-            if (this.feedAudience === "student") this.clearFeedSnapshot();
-            this.selection = {...this.selection, courseGroupIds: sanitized};
-            saveSelection(this.selection);
-            this.studentNotice = "班级配置已经更新，已移除失效的走班选择，请确认当前选班。";
-          }
-          try {
-            const validation = await classworksV2Api.validateStudentSelection(
-              this.selection.administrativeClassId,
-              {
-                courseGroupIds: this.selection.courseGroupIds || {},
-                declinedSubjectIds: this.selection.declinedSubjectIds || [],
-              },
-            );
-            if (!current()) return;
-            this.selectionIssues = validation.issues || [];
-            this.selectionNeedsConfirmation = false;
-            this.selection = {
-              ...this.selection,
-              courseGroupIds: validation.normalized.courseGroupIds,
-              declinedSubjectIds: validation.normalized.declinedSubjectIds,
-              confirmedAt: validation.confirmedAt,
-            };
-            saveSelection(this.selection);
-          } catch (validationError) {
-            if (!current()) return;
-            if (validationError.response?.data?.code !== "STUDENT_SELECTION_INVALID") {
-              if (!temporaryCatalogFailure(validationError)) throw validationError;
-              this.studentRecovery = "暂时无法核对走班，已保留原选择。";
-              if (this.feedAudience === "student") await this.loadStudentFeed();
-              return;
-            }
-            const validation = validationError.response?.data?.data;
-            this.selectionIssues = validation?.issues || [];
-            this.selectionNeedsConfirmation = true;
-            this.studentNotice = "请重新确认走班选择：每个走班科目都要选择教学班或明确标记为不修读。";
-            this.selectionDialog = promptForSelection;
-          }
-          if (this.feedAudience === "student") await this.loadStudentFeed();
-        } else {
-          this.clearStudentSelection();
-          this.selectionDialog = promptForSelection;
-        }
-      } else {
+      if (!classId || !this.selection.administrativeClassId || !this.administrativeClasses.some(item => item.id === classId)) {
+        if (this.selection.administrativeClassId) this.clearStudentSelection();
         this.selectionDialog = promptForSelection;
+        return;
+      }
+
+      const options = await optionsRequest;
+      if (!current()) return;
+      if (options.error) throw options.error;
+      this.courseOptions = options.value;
+      const sanitized = sanitizeCourseGroupIds(this.courseOptions, saved.courseGroupIds);
+      if (JSON.stringify(sanitized) !== JSON.stringify(saved.courseGroupIds || {})) {
+        if (this.feedAudience === "student") this.clearFeedSnapshot();
+        this.selection = {...this.selection, courseGroupIds: sanitized};
+        saveSelection(this.selection);
+        this.studentNotice = "班级配置已经更新，已移除失效的走班选择，请确认当前选班。";
+      }
+      const {value: validation, error} = await validationRequest;
+      if (!current()) return;
+      if (!error) {
+        const groups = validation.normalized.courseGroupIds;
+        if ((validation.administrativeClass && validation.administrativeClass.id !== classId)
+          || Object.entries(groups).some(([subject, id]) => sanitized[subject] !== id)) {
+          this.studentRecovery = "选班配置刚刚发生变化，请重新核对。";
+          if (this.feedAudience === "student") this.clearFeedSnapshot();
+          return;
+        }
+        this.selectionIssues = validation.issues || [];
+        this.selectionNeedsConfirmation = false;
+        this.selection = {
+          ...this.selection,
+          courseGroupIds: groups,
+          declinedSubjectIds: validation.normalized.declinedSubjectIds,
+          confirmedAt: validation.confirmedAt,
+        };
+        saveSelection(this.selection);
+      } else if (error.response?.data?.code === "STUDENT_SELECTION_INVALID") {
+        this.selectionIssues = error.response.data.data?.issues || [];
+        this.selectionNeedsConfirmation = true;
+        this.studentNotice = "请重新确认走班选择：每个走班科目都要选择教学班或明确标记为不修读。";
+        this.selectionDialog = promptForSelection;
+      } else if (temporaryCatalogFailure(error)) {
+        this.studentRecovery = "暂时无法核对走班，已保留原选择。";
+      } else throw error;
+      this.studentScopePending = false;
+      if (this.feedAudience === "student") {
+        joinWorkspaces(this.realtimeWorkspaceIds);
+        await this.loadStudentFeed({isCurrent: current});
       }
     } catch (error) {
       if (!current()) return;
@@ -168,15 +180,13 @@ export const boardActions = {
     return {schoolId, term, grades, administrativeClasses, subjects};
   },
 
-  async loadSchool(schoolId, {preserveSelection = false, isCurrent = () => true} = {}) {
-    const catalog = await this.fetchSchoolCatalog(schoolId);
-    if (!isCurrent()) return;
+  applySchoolCatalog(catalog) {
     this.term = catalog.term;
     this.grades = catalog.grades;
     this.administrativeClasses = catalog.administrativeClasses;
     this.studentSubjects = catalog.subjects;
-    if (!preserveSelection || this.selection.schoolId !== schoolId) {
-      this.selection = {schoolId, courseGroupIds: {}};
+    if (this.selection.schoolId !== catalog.schoolId) {
+      this.selection = {schoolId: catalog.schoolId, courseGroupIds: {}};
       this.courseOptions = null;
       this.selectionIssues = [];
       this.selectionNeedsConfirmation = false;
@@ -229,6 +239,7 @@ export const boardActions = {
     }
     if (!isCurrent()) return;
     this.studentBootstrapVersion++;
+    this.studentScopePending = false;
     this.studentLoading = false;
     this.studentRecovery = "";
     const oldWorkspaceIds = this.selectedWorkspaceIds;
@@ -263,6 +274,7 @@ export const boardActions = {
 
   clearStudentSelection() {
     this.studentBootstrapVersion++;
+    this.studentScopePending = false;
     this.studentLoading = false;
     this.studentRecovery = "";
     if (this.feedAudience === "student") leaveWorkspaces(this.selectedWorkspaceIds);
@@ -283,7 +295,7 @@ export const boardActions = {
   },
 
   async loadStudentFeed({isCurrent = () => true} = {}) {
-    if (!isCurrent() || this.feedAudience !== "student") return;
+    if (!isCurrent() || this.studentScopePending || this.feedAudience !== "student") return;
     const requestId = ++feedRequest;
     if (this.selectedWorkspaceIds.length === 0) {
       this.clearFeedSnapshot();
@@ -299,7 +311,7 @@ export const boardActions = {
     if (!this.studentFeedReadAt) this.feedLoadError = "";
     this.feedUsingCache = false;
     let selectionSnapshot = JSON.stringify(this.selection);
-    const current = () => requestId === feedRequest && this.feedAudience === "student" && isCurrent()
+    const current = () => requestId === feedRequest && !this.studentScopePending && this.feedAudience === "student" && isCurrent()
       && studentFeedScope(this) === scope && JSON.stringify(this.selection) === selectionSnapshot;
     try {
       let result;
@@ -479,15 +491,21 @@ export const boardActions = {
   },
 
   async setFeedAudience(audience) {
-    const nextAudience = audience === "screen" && this.screenSession ? "screen" : "student";
-    if (nextAudience === this.feedAudience) return this.loadActiveFeed();
-    const oldWorkspaceIds = this.activeWorkspaceIds;
-    leaveWorkspaces(oldWorkspaceIds);
-    this.feedAudience = nextAudience;
-    resetTransitionTracking();
-    this.clearFeedSnapshot();
-    joinWorkspaces(this.realtimeWorkspaceIds);
-    return this.loadActiveFeed();
+    if (this.feedAudience !== audience) {
+      leaveWorkspaces(this.activeWorkspaceIds);
+      this.studentBootstrapVersion++;
+      this.studentLoading = false;
+      this.feedLoading = false;
+      feedRequest++;
+      this.feedAudience = audience;
+      resetTransitionTracking();
+      this.clearFeedSnapshot();
+    }
+    if (audience === "student") return this.bootstrapStudent({promptForSelection: false});
+    if (audience === "screen" && this.screenSession) {
+      joinWorkspaces(this.realtimeWorkspaceIds);
+      return this.loadScreenFeed();
+    }
   },
 
   scheduleFeedTransition(nextTransitionAt, {generatedAt = null, online = true} = {}) {
@@ -518,7 +536,7 @@ export const boardActions = {
     transitionTimer = setTimeout(() => this.loadActiveFeed(), delay);
   },
 
-  startRealtime({activeRole = () => this.feedAudience} = {}) {
+  startRealtime({activeRole = () => this.feedAudience, startup} = {}) {
     realtimeCleanup.forEach((cleanup) => cleanup?.());
     realtimeCleanup = [];
     clearTimeout(refreshTimer);
@@ -527,6 +545,7 @@ export const boardActions = {
     fallbackTimer = null;
     let disposed = false;
     let running = null;
+    let starting = Boolean(startup);
     let pending = false;
     let pendingPublications = false;
     let pendingResume = false;
@@ -558,12 +577,12 @@ export const boardActions = {
           const tasks = [];
           if (recoverStudent) {
             if (!this.studentLoading) tasks.push(() => this.bootstrapStudent({promptForSelection: false}));
-          } else {
+          } else if (activeRole() !== "teacher") {
             tasks.push(() => this.loadActiveFeed({isCurrent: () => !disposed}));
           }
           if (resume && this.teacherRecovery && activeRole() === "teacher") {
             if (!this.teacherLoading) tasks.push(() => this.bootstrapTeacher());
-          } else if (this.isTeacherSignedIn && !this.teacherLoading) {
+          } else if (activeRole() === "teacher" && this.isTeacherSignedIn && !this.teacherLoading) {
             if (publications) tasks.push(() => this.refreshTeacherPublications());
             tasks.push(() => this.refreshTeacherActionCenter());
           }
@@ -608,6 +627,10 @@ export const boardActions = {
     }
     realtimeCleanup.push(onConnect(() => {
       joinWorkspaces(this.realtimeWorkspaceIds);
+      // During initial discovery there are no reads to reconcile yet. Each
+      // role will join its rooms and read after verifying the selection/account.
+      if (starting && ((activeRole() === "student" && this.studentScopePending) ||
+        (activeRole() === "teacher" && !this.account && this.teacherLoading))) return;
       // Socket events missed during a disconnect are not replayed by the server.
       requestRefresh({resume: true});
     }));
@@ -622,8 +645,20 @@ export const boardActions = {
     realtimeCleanup.push(() => window.removeEventListener("online", resume));
     realtimeCleanup.push(() => window.removeEventListener("visibilitychange", resume));
     realtimeCleanup.push(() => window.removeEventListener("pageshow", pageShown));
-    joinWorkspaces(this.realtimeWorkspaceIds);
-    retryAfterResume();
+    // Subscribe before the first read settles. Coalesce invalidations received
+    // during that read, but never let an old role refresh the new one.
+    if (startup) {
+      running = Promise.allSettled([startup]).then(() => {
+        starting = false;
+        running = null;
+        if (disposed) return;
+        if (pending) return drain();
+        retryAfterResume();
+      });
+    } else {
+      joinWorkspaces(this.realtimeWorkspaceIds);
+      retryAfterResume();
+    }
     fallbackTimer = setInterval(() => {
       if (document.visibilityState !== "hidden") {
         if (this.activeWorkspaceIds.length > 0 || this.isTeacherSignedIn || this.teacherRecovery || this.studentRecovery) {
