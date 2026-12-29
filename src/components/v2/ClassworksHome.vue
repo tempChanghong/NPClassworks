@@ -302,7 +302,7 @@
           />
         </div>
         <v-skeleton-loader
-          v-if="store.feedLoading && (!store.isFeedForCurrentDate || !store.feed.length)"
+          v-if="store.feedLoading && !store.isFeedForCurrentDate"
           class="mt-4"
           type="article, article"
         />
@@ -336,7 +336,7 @@
         />
 
         <v-empty-state
-          v-else-if="store.isFeedForCurrentDate && !store.feedLoading && !store.studentError"
+          v-else-if="store.isFeedForCurrentDate && !store.studentError"
           class="student-empty-state rounded-xl"
           icon="mdi-check-circle-outline"
           size="48"
