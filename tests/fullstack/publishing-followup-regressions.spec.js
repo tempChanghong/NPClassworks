@@ -106,9 +106,11 @@ test("applying cleared template fields removes old editor requirements before pu
   await composer.getByRole("combobox", {name: "发布到 发布到", exact: true}).click();
   await teacher.page.getByRole("option", {name: /高一一班/}).click();
   await teacher.page.keyboard.press("Escape");
+  await composer.locator(".composer-tools summary").filter({hasText: "需带与提交说明"}).click();
   await composer.getByLabel("提交说明（可选）", {exact: true}).fill("旧上交方式");
   await composer.getByLabel("需带物品（可选）", {exact: true}).fill("旧物品");
   await composer.getByLabel("携带日期", {exact: true}).fill(shiftBoardDate(preparationToday(), 1));
+  await composer.locator(".composer-tools summary").filter({hasText: "手写"}).click();
   await composer.getByRole("button", {name: "个人作业模板", exact: true}).click();
   const templates = teacher.page.locator(".homework-templates");
   await templates.getByRole("button", {name: "编辑", exact: true}).click();
@@ -129,7 +131,8 @@ test("applying cleared template fields removes old editor requirements before pu
   await expect(composer.getByLabel("需带物品（可选）", {exact: true})).toHaveValue("");
   await expect(composer.getByLabel("携带日期", {exact: true})).toHaveValue("");
   await teacher.page.screenshot({path: testInfo.outputPath("template-cleared-fields.png")});
-  await composer.getByRole("button", {name: "正式发布", exact: true}).click();
+  await composer.getByRole("button", {name: "核对并发布", exact: true}).click();
+  await composer.page().locator(".publication-preview").getByRole("button", {name: "正式发布", exact: true}).click();
   await expect.poll(async () => (await classroom.rows()).length).toBe(1);
   const [saved] = await classroom.rows();
   expect(saved.content).toBe("口头复习");

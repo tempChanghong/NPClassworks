@@ -16,6 +16,7 @@ for (const restore of [false, true]) for (const operation of ['save', 'merge', '
       targets: [{workspaceId: 'class-a'}]};
     h.api.saveAccountTokens({accessToken: 'teacher-a', refreshToken: 'refresh-a'});
     store.account = {id: 'teacher-a'};
+    store.teacherSubjects = [{id: "math", name: "数学"}];
     store.eligibleTeacherWorkspaces = () => [h.workspace];
     store.rememberTeacherTargetCombination = () => true;
     const {state: s, events} = await h.openComponent('/src/components/v2/PublicationComposer.vue', {editingPublication: original});
@@ -58,6 +59,7 @@ for (const operation of ['save', 'reload']) test(`teacher ${operation}: access-t
     targets: [{workspaceId: 'class-a'}]};
   h.api.saveAccountTokens({accessToken: 'teacher-a', refreshToken: 'refresh-a'});
   store.account = {id: 'teacher-a'};
+  store.teacherSubjects = [{id: "math", name: "数学"}];
   store.eligibleTeacherWorkspaces = () => [h.workspace];
   store.rememberTeacherTargetCombination = () => true;
   const {state: s, events} = await h.openComponent('/src/components/v2/PublicationComposer.vue', {editingPublication: original});

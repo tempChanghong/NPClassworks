@@ -26,9 +26,12 @@ test("teacher mobile switches tasks without discarding an unsaved publication", 
     const composer = page.locator(".publication-composer");
     const manager = page.locator(".teacher-publication-manager");
     await expect(nav).toBeVisible();
-    await expect(center).toBeVisible();
+    await expect(center).toBeHidden();
     await expect(manager).toBeVisible();
     await expect(composer).toBeHidden();
+    await nav.getByRole("button", {name: /待处理/}).click();
+    await expect(center).toBeVisible();
+    await expect(manager).toBeHidden();
 
     await nav.getByRole("button", {name: "新建发布"}).click();
     await expect(composer).toBeVisible();
@@ -318,5 +321,121 @@ test.describe("bounded publication rendering", () => {
     await page.locator('.teacher-task-nav button[value="records"]').click();
     await expect(notice).toContainText("已过期");
     await expect(manager.locator(".manager-more-states")).toContainText("已过期 1");
+  });
+});
+
+test.describe("compact teacher publishing", () => {
+  test.use({storageState, serviceWorkers: "block", viewport: {width: 390, height: 844}});
+
+  for (const width of [320, 390, 768]) test("first screen and keyboard at " + width, async ({page}, testInfo) => {
+    const height = width === 320 ? 568 : 844;
+    await page.setViewportSize({width, height});
+    await page.goto(origin);
+    await page.locator(".teacher-task-nav").getByText("新建发布").click();
+    const card = page.locator(".publication-composer");
+    const body = card.locator(".composer-body textarea").first();
+    await expect(card).toContainText("先选科目，再选班级");
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      window.scrollTo({top: 0, behavior: "instant"});
+      await new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve)));
+    });
+    await page.screenshot({path: testInfo.outputPath("editor-" + width + ".png"), animations: "disabled"});
+    const save = await card.getByText("保存草稿", {exact: true}).boundingBox();
+    const publish = await card.getByText("核对并发布", {exact: true}).boundingBox();
+    expect(publish.x).toBeGreaterThan(save.x);
+    expect(publish.y).toBeCloseTo(save.y, 0);
+    expect(publish.y + publish.height).toBeLessThanOrEqual(height);
+    expect((await body.boundingBox()).y + 32).toBeLessThan(publish.y);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await body.fill("键盘弹出后保留正文");
+    await page.evaluate(() => {
+      Object.defineProperty(window.visualViewport, "height", {configurable: true, value: 350});
+      window.visualViewport.dispatchEvent(new window.Event("resize"));
+    });
+    await expect.poll(async () => {
+      const box = await card.locator(".composer-actions").boundingBox();
+      return box.y + box.height;
+    }).toBeLessThanOrEqual(351);
+    const input = await body.boundingBox();
+    expect(input.y + input.height).toBeLessThanOrEqual((await card.locator(".composer-actions").boundingBox()).y);
+  });
+
+  test("teacher tools open from More without resetting the current editor", async ({page}) => {
+    await page.goto(origin);
+    await page.locator(".teacher-task-nav").getByText("新建发布").click();
+    const body = page.locator(".composer-body textarea").first();
+    await body.fill("稍后再写");
+    for (const [label, dialog] of [["明日核对", "tomorrow"], ["放假作业", "holiday"]]) {
+      await page.locator(".teacher-session-summary").getByText("更多").click();
+      await page.getByText(label, {exact: true}).click();
+      const card = page.locator(".homework-" + dialog + "-dialog");
+      await expect(card).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(card).toBeHidden();
+      await expect(body).toHaveValue("稍后再写");
+    }
+  });
+
+  test("review includes every class and is reversible until confirmed", async ({page}, testInfo) => {
+    const longName = "高一数学拓展走班实验课程第二组";
+    await page.route("**/api/v2/me/workspaces**", async route => {
+      const response = await route.fetch(), payload = await response.json();
+      const a = payload.data[0];
+      payload.data.push({...a, workspace: {...a.workspace, id: "class-b", name: longName, code: "B"}});
+      await route.fulfill({response, json: payload});
+    });
+    const writes = [];
+    page.on("request", r => {
+      if (r.method() === "POST" && r.url() === api + "/api/v2/publications") writes.push(r.postDataJSON());
+    });
+    await page.goto(origin);
+    await page.locator(".teacher-task-nav").getByText("新建发布").click();
+    const card = page.locator(".publication-composer");
+    await card.locator(".v-select").first().click();
+    await page.getByRole("option", {name: "数学", exact: true}).click();
+    for (const name of ["高一一班", longName]) {
+      await card.locator(".v-autocomplete input").first().fill(name);
+      await page.getByRole("option").filter({hasText: name}).first().click();
+      await page.keyboard.press("Escape");
+    }
+    await card.locator(".composer-context summary").click();
+    await expect(card.locator(".composer-context ul")).toContainText(longName);
+    const body = card.locator(".composer-body textarea").first();
+    await body.fill("第 12 页");
+    await card.getByText("核对并发布").click();
+    const review = page.locator(".publication-preview");
+    await expect(review).toContainText(longName);
+    await expect(review).toContainText("高一一班");
+    await page.screenshot({path: testInfo.outputPath("review.png"), animations: "disabled"});
+    await review.getByText("返回修改").click();
+    await expect(body).toHaveValue("第 12 页");
+    expect(writes).toHaveLength(0);
+    await body.fill("第 13 页");
+    await card.getByText("核对并发布").click();
+    await review.getByText("正式发布").click();
+    await expect(body).toHaveValue("");
+    expect(writes).toMatchObject([{content: "第 13 页", targetWorkspaceIds: ["class-a", "class-b"], status: "PUBLISHED"}]);
+  });
+
+  test("initial pending work selects actions, live updates respect manual navigation", async ({page, request}) => {
+    let total = 1;
+    await page.route(api + "/api/v2/publications/action-required?*", route => {
+      const params = new URL(route.request().url()).searchParams;
+      const items = total ? [{id: "a", severity: "LOW", reason: "OTHER_UNCERTIFIED",
+        publication: {id: "a", content: "仅一项", type: "ASSIGNMENT", boardDate: params.get("boardDate"), updatedAt: new Date()}}] : [];
+      return route.fulfill({json: {data: {view: "teacher", items, limit: 20, skip: 0, total, summary: {total, other: total}}}});
+    });
+    await page.goto(origin);
+    await expect(page.locator(".teacher-action-center")).toContainText("仅一项");
+    const nav = page.locator(".teacher-task-nav");
+    await nav.getByText("发布记录").click();
+    for (const count of [0, 1, 0]) {
+      total = count;
+      await request.post(api + "/__test/invalidation-burst");
+      await expect(nav.locator(".v-badge")).toHaveCount(count);
+      await expect(page.locator(".teacher-publication-manager")).toBeVisible();
+      await expect(page.locator(".teacher-action-center")).toBeHidden();
+    }
   });
 });

@@ -140,6 +140,7 @@ test("batch four: actual PWA update refuses dirty teacher input and a pending sa
       if (route.request().method() === "POST") await gate;
       await route.continue();
     });
+    await page.getByRole("button", {name: "核对并发布", exact: true}).click();
     await page.getByRole("button", {name: "正式发布", exact: true}).click();
     await page.getByRole("button", {name: "立即刷新", exact: true}).click();
     await expect(page.getByText(/正在保存或载入发布内容/)).toBeVisible();
@@ -273,7 +274,7 @@ test("teacher sees popup setting conflicts before explicitly saving the local ch
     await expect(difference).toContainText("我的：否");
     await composer.getByRole("button", {name: "以我的输入生成新版本"}).click();
     await page.getByRole("button", {name: "保存新版本", exact: true}).click();
-    await expect(composer).toContainText("新建发布");
+    await expect(composer.getByRole("button", {name: "核对并发布"})).toBeVisible();
     await expect(composer.locator(".conflict-comparison")).toHaveCount(0);
     const saved = (await (await request.get(`${api}/api/v2/publications/${notice.id}`)).json()).data;
     expect(saved.revision).toBe(3);
@@ -587,6 +588,7 @@ test("teacher publishes using the UI and a separate screen receives a real Socke
     await teacher.page.getByRole("option", {name: /高一一班/}).click();
     await teacher.page.keyboard.press("Escape");
     await teacher.page.getByRole("textbox", {name: "正文 正文", exact: true}).fill("浏览器测试：完成数学第十页");
+    await teacher.page.getByRole("button", {name: "核对并发布", exact: true}).click();
     await teacher.page.getByRole("button", {name: "正式发布", exact: true}).click();
     await expect(screen.page.getByText("浏览器测试：完成数学第十页", {exact: true})).toBeVisible();
     const state = (await (await request.get(`${api}/__test/state`)).json()).data;

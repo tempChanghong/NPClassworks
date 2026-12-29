@@ -3,6 +3,7 @@
     v-if="!updateVisible"
     v-model="installVisible"
     color="surface"
+    class="pwa-lifecycle-prompt"
     location="bottom"
     :timeout="-1"
   >
@@ -32,6 +33,7 @@
   <v-snackbar
     v-model="updateVisible"
     color="primary"
+    class="pwa-lifecycle-prompt"
     location="bottom"
     :timeout="-1"
   >
@@ -147,3 +149,10 @@ onUnmounted(() => {
   window.clearInterval(updateTimer);
 });
 </script>
+
+<style>
+/* Keep the persistent prompt clear of the publisher's sticky save actions. */
+.v-snackbar.pwa-lifecycle-prompt { margin-bottom: calc(72px + env(safe-area-inset-bottom, 0px)); }
+.pwa-lifecycle-prompt .v-snackbar__wrapper { min-width: min(344px, 100%); }
+.pwa-lifecycle-prompt .v-btn { min-height: 44px; }
+</style>

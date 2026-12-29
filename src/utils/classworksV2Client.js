@@ -406,7 +406,9 @@ client.interceptors.response.use((response) => {
   if (session && !isCurrentAccountSession(session)) return Promise.reject(staleAccountRequest());
   const accountAuthenticated = session?.accessToken && !original?.headers?.["X-Classworks-Screen-Token"]
     && !["/accounts/local/login", "/accounts/local/bootstrap", "/accounts/local/recover-owner", "/accounts/oauth/exchange"].includes(original?.url);
-  if (error.response?.status === 401 && !original?._v2Retried && accountAuthenticated && session.refreshToken) {
+  // A rejected current PIN does not expire the authenticated session. Never replay this attempt.
+  const incorrectPin = original?.url === "/accounts/local/change-pin" && error.response?.data?.code === "CURRENT_PIN_INCORRECT";
+  if (error.response?.status === 401 && !incorrectPin && !original?._v2Retried && accountAuthenticated && session.refreshToken) {
     original._v2Retried = true;
     try {
       const token = getAccountTokens().accessToken !== session.accessToken

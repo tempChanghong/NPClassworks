@@ -13,13 +13,15 @@ test("teacher preparations reach a screen across board dates, survive offline re
   await teacher.page.getByRole("option", {name: /高一一班/}).click();
   await teacher.page.keyboard.press("Escape");
   await composer.getByRole("textbox", {name: "正文 正文", exact: true}).fill("明天上课使用圆规");
+  await composer.locator(".composer-tools summary").filter({hasText: "需带与提交说明"}).click();
   await composer.getByLabel("需带物品（可选）", {exact: true}).fill("圆规与实验材料");
-  await composer.getByRole("button", {name: "正式发布", exact: true}).click();
+  await composer.getByRole("button", {name: "核对并发布", exact: true}).click();
   await expect(composer).toContainText("请为需带物品选择有效的携带日期");
   expect(await classroom.rows()).toHaveLength(0);
   await composer.getByLabel("携带日期", {exact: true}).fill(tomorrow);
   const created = teacher.page.waitForResponse(r => r.url() === `${api}/api/v2/publications` && r.request().method() === "POST");
-  await composer.getByRole("button", {name: "正式发布", exact: true}).click();
+  await composer.getByRole("button", {name: "核对并发布", exact: true}).click();
+  await composer.page().locator(".publication-preview").getByRole("button", {name: "正式发布", exact: true}).click();
   expect((await created).status()).toBe(201);
   const [row] = await classroom.rows();
   expect(row.contentJson.preparation).toEqual({text: "圆规与实验材料", date: tomorrow});
@@ -82,8 +84,10 @@ test("preparation feed paging and template updates retain metadata without leaki
   }
   const teacher = await classroom.open("teacher");
   const composer = teacher.page.locator(".publication-composer");
+  await composer.locator(".composer-tools summary").filter({hasText: "需带与提交说明"}).click();
   await composer.getByLabel("需带物品（可选）", {exact: true}).fill("原物品");
   await composer.getByLabel("携带日期", {exact: true}).fill(tomorrow);
+  await composer.locator(".composer-tools summary").filter({hasText: "手写"}).click();
   await composer.getByRole("button", {name: "个人作业模板", exact: true}).click();
   const templates = teacher.page.locator(".homework-templates");
   await templates.getByRole("button", {name: "填写使用", exact: true}).click();

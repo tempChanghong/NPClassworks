@@ -10,6 +10,7 @@ beforeEach(() => h.reset());
 
 async function composer() {
   const store = h.newStore();
+  store.teacherSubjects = [{id: "math", name: "数学"}];
   store.eligibleTeacherWorkspaces = () => [h.workspace];
   const {state} = await h.openComponent("/src/components/v2/PublicationComposer.vue", {editingPublication: null});
   Object.assign(state.form, {subjectId: "math", targetWorkspaceIds: ["class-a"], title: "保留标题", content: "保留正文"});
@@ -129,3 +130,28 @@ for (const status of ["absent", "late", "excluded"]) {
     assert.deepEqual(saved, {absent: [], late: [], excluded: []});
   });
 }
+
+test("a rule refresh preserves the whole audience but blocks preview and writes to revoked classes", async () => {
+  const {store, state} = await composer();
+  const writes = [];
+  store.publish = async input => { writes.push(input); };
+  state.beginPublish();
+  assert.equal(state.reviewOpen.value, true);
+  store.teacherRulesLoading = true;
+  store.eligibleTeacherWorkspaces = () => [];
+  await nextTick();
+  assert.equal(state.reviewOpen.value, false);
+  store.teacherRulesLoading = false;
+  state.openScreenPreview();
+  assert.equal(state.screenPreview.value, null);
+  state.beginPublish();
+  assert.equal(state.reviewOpen.value, false);
+  await state.submit("PUBLISHED");
+  assert.match(state.localError.value, /目标已不可用/);
+  assert.deepEqual([...state.form.targetWorkspaceIds], ["class-a"]);
+  assert.equal(state.form.content, "保留正文");
+  store.teacherSubjects = [];
+  await state.submit("DRAFT");
+  assert.match(state.localError.value, /科目已不可用/);
+  assert.equal(writes.length, 0);
+});

@@ -23,7 +23,8 @@ test("teacher optional homework reaches the board, templates and exports and can
   await composer.getByRole("button", {name: "添加选做内容", exact: true}).click();
   await composer.getByRole("textbox", {name: "必做内容 必做内容", exact: true}).fill("完成基础题1—5");
   await composer.getByLabel("选做内容（可选）", {exact: true}).fill("挑战题6，可自愿完成");
-  await composer.getByRole("button", {name: "正式发布", exact: true}).click();
+  await composer.getByRole("button", {name: "核对并发布", exact: true}).click();
+  await composer.page().locator(".publication-preview").getByRole("button", {name: "正式发布", exact: true}).click();
   await expect(screen.page.locator(".optional-homework")).toContainText("挑战题6");
   await expect(screen.page.locator(".publication-content")).toContainText("必做：");
   const [row] = await classroom.rows();
@@ -35,6 +36,7 @@ test("teacher optional homework reaches the board, templates and exports and can
   expect(legacyEdit.status()).toBe(200);
   expect((await legacyEdit.json()).data.optionalContent).toBe("拓展〔题号〕");
   await teacher.page.getByRole("dialog").filter({hasText: "作业发布结果"}).getByRole("button", {name: "完成", exact: true}).click();
+  await composer.locator(".composer-tools summary").filter({hasText: "手写"}).click();
   await composer.getByRole("button", {name: "个人作业模板", exact: true}).click();
   const templates = teacher.page.locator(".homework-templates");
   await templates.getByRole("button", {name: "填写使用", exact: true}).click();

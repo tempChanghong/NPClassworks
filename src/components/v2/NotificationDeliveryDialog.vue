@@ -2,10 +2,11 @@
   <v-dialog
     :model-value="modelValue"
     max-width="680"
+    scrollable
     @update:model-value="$emit('update:modelValue', $event)"
   >
-    <v-card class="rounded-xl">
-      <v-card-title class="d-flex align-center pa-5 pb-2">
+    <v-card class="delivery-dialog rounded-xl">
+      <v-card-title class="d-flex align-center px-4 py-2">
         <v-icon
           class="mr-3"
           color="primary"
@@ -14,15 +15,32 @@
         大屏送达状态
         <v-spacer />
         <v-btn
+          aria-label="关闭送达状态"
           icon="mdi-close"
           variant="text"
           @click="$emit('update:modelValue', false)"
         />
       </v-card-title>
-      <v-card-subtitle class="px-5 text-wrap">
-        {{ publication?.title || publication?.content || "通知" }}
-      </v-card-subtitle>
-      <v-card-text class="px-5 pt-4">
+      <v-card-text class="px-4 pt-2">
+        <div class="delivery-summary mb-3">
+          <p
+            :id="titleId"
+            ref="titleText"
+            class="text-body-2 text-medium-emphasis"
+            :class="{'delivery-truncated': !expanded}"
+          >
+            {{ noticeTitle }}
+          </p>
+          <v-btn
+            v-if="truncated || expanded"
+            :aria-controls="titleId"
+            :aria-expanded="expanded"
+            variant="text"
+            @click="expanded = !expanded"
+          >
+            {{ expanded ? '收起' : '展开' }}
+          </v-btn>
+        </div>
         <v-progress-linear
           v-if="loading"
           indeterminate
@@ -30,6 +48,8 @@
         />
         <v-alert
           v-else-if="error"
+          ref="loadError"
+          tabindex="-1"
           type="error"
           variant="tonal"
         >
@@ -41,10 +61,10 @@
             :key="item.binding.id"
             :prepend-icon="deliveryState(item).icon"
           >
-            <v-list-item-title>
+            <v-list-item-title class="text-wrap">
               {{ item.binding.administrativeClass?.name || item.binding.name }}
             </v-list-item-title>
-            <v-list-item-subtitle>
+            <v-list-item-subtitle class="text-wrap">
               {{ deliveryState(item).label }}
               <template v-if="deliveryTime(item)">
                 · {{ formatDateTime(deliveryTime(item)) }}
@@ -88,7 +108,9 @@
               v-for="device in nativeDevices"
               :key="device.deviceId"
             >
-              <v-list-item-title>{{ device.className }} · {{ device.name }}</v-list-item-title>
+              <v-list-item-title class="text-wrap">
+                {{ device.className }} · {{ device.name }}
+              </v-list-item-title>
               <v-list-item-subtitle class="text-wrap">
                 接收：{{ device.receivedAt ? formatDateTime(device.receivedAt) : '未回执' }} ·
                 展示：{{ device.displayedAt ? formatDateTime(device.displayedAt) : '未回执' }} ·
@@ -98,9 +120,16 @@
           </v-list>
         </template>
       </v-card-text>
-      <v-card-actions class="px-5 pb-5">
+      <v-card-actions class="px-4 py-2">
         <v-spacer />
         <v-btn
+          variant="text"
+          @click="$emit('update:modelValue', false)"
+        >
+          关闭
+        </v-btn>
+        <v-btn
+          :title="error ? '重试加载送达状态' : undefined"
           :loading="loading"
           :disabled="loading"
           prepend-icon="mdi-refresh"
@@ -115,7 +144,7 @@
 </template>
 
 <script setup>
-import {computed, onUnmounted, ref, watch} from "vue";
+import {computed, nextTick, onUnmounted, ref, useId, watch} from "vue";
 import {classworksV2Api, describeApiError} from "@/utils/classworksV2Client";
 import {nativeNoticeLengthIssue} from "@/utils/nativeNoticeDelivery";
 
@@ -127,6 +156,20 @@ defineEmits(["update:modelValue"]);
 const loading = ref(false);
 const error = ref("");
 const result = ref(null);
+const titleId = useId();
+const titleText = ref(null);
+const loadError = ref(null);
+const expanded = ref(false);
+const truncated = ref(false);
+const noticeTitle = computed(() => props.publication?.title || props.publication?.content || "通知");
+watch([titleText, noticeTitle, expanded], ([text], _, onCleanup) => {
+  if (!text || expanded.value) return;
+  const observer = new window.ResizeObserver(() => {
+    truncated.value = text.scrollHeight > text.clientHeight + 1;
+  });
+  observer.observe(text);
+  onCleanup(() => observer.disconnect());
+}, {flush: "post"});
 const nativeNoticeLimit = computed(() => {
   const reply = result.value;
   return nativeNoticeLengthIssue(reply) ??
@@ -144,6 +187,8 @@ watch([() => props.modelValue, () => props.publication?.id], ([open]) => {
   requestVersion += 1;
   loading.value = false;
   result.value = null;
+  expanded.value = false;
+  truncated.value = false;
   error.value = "";
   if (open) void load();
 }, {immediate: true, flush: "sync"});
@@ -159,7 +204,12 @@ async function load() {
     const response = await classworksV2Api.notificationScreenDeliveries(publicationId);
     if (isCurrent()) result.value = response;
   } catch (caught) {
-    if (isCurrent()) error.value = describeApiError(caught, "加载大屏送达状态失败");
+    if (!isCurrent()) return;
+    error.value = describeApiError(caught, "加载大屏送达状态失败");
+    expanded.value = false;
+    nextTick(() => {
+      if (isCurrent()) loadError.value?.$el?.focus();
+    });
   } finally {
     if (isCurrent()) loading.value = false;
   }
@@ -197,3 +247,19 @@ function formatDateTime(value) {
   }).format(new Date(value));
 }
 </script>
+
+<style scoped>
+.delivery-dialog .v-btn { min-height: 44px; }
+.delivery-summary { display: flex; align-items: flex-start; gap: 4px; }
+.delivery-summary p { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.delivery-truncated {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.delivery-dialog :deep(.v-list-item-subtitle) {
+  display: block;
+  overflow-wrap: anywhere;
+}
+</style>

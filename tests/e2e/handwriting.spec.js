@@ -63,6 +63,7 @@ async function setup(browser, role, {twoClasses = false, ...options} = {}) {
     await page.locator('.publication-composer').getByRole('combobox').first().click();
     await page.getByRole('option', {name: '数学', exact: true}).click();
     await selectClass(page, '高一一班');
+    await page.locator('.composer-tools summary').filter({hasText: '手写'}).click();
   }
   return {page, context, errors, resourceRequests};
 }
@@ -139,11 +140,12 @@ for (const restore of [false, true]) test(`teacher credentials: another tab ${re
     await open(s.page); await result(s.page).fill('旧登录下未确认的文字');
     const other = await s.context.newPage(); await other.goto(origin);
     await other.evaluate(() => localStorage.setItem('classworks-v2-refresh-token', 'another-login'));
-    await expect(work(s.page)).toContainText('编辑范围已变化');
+    await expect(s.page.getByText('登录教师工作台', {exact: true}).first()).toBeVisible();
     if (restore) await other.evaluate(() => localStorage.setItem('classworks-v2-refresh-token', 'teacher-refresh'));
     await s.page.bringToFront();
-    await expect(work(s.page).getByRole('button', {name: '插入正文', exact: true})).toBeDisabled();
-    await expect(body(s.page, 'teacher')).toHaveValue('保留教师原正文');
+    await expect(work(s.page)).toHaveCount(0);
+    await expect(s.page.locator('.publication-composer')).toHaveCount(0);
+    await expect(s.page.getByText('保留教师原正文')).toHaveCount(0);
     await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
   } finally { await s.context.close(); }
 });
@@ -182,6 +184,7 @@ for (const role of ['screen', 'teacher']) test(`${role}: required and optional c
     await open(s.page, 'optionalContent');
     await insert(s.page, '选做第8题，NaOH与CO2');
     await expect(s.page.getByLabel('选做内容（可选）', {exact: true})).toHaveValue('选做第8题，NaOH与CO2');
+    if (role === 'teacher') await s.page.getByRole('button', {name: '核对并发布', exact: true}).click();
     await s.page.getByRole('button', {name: role === 'screen' ? '保存作业' : '正式发布', exact: true}).click();
     await expect.poll(async () => (await (await request.get(`${api}/__test/state`)).json()).data.items.length).toBe(1);
     const saved = (await (await request.get(`${api}/__test/state`)).json()).data.items[0];
@@ -346,7 +349,7 @@ test('teacher offline save retains confirmed text and never pretends it was publ
     await open(s.page); await insert(s.page, '断网后仍保留的教师正文');
     await s.context.setOffline(true);
     await s.page.getByRole('button', {name: '保存草稿', exact: true}).click();
-    await expect(s.page.locator('.publication-composer .v-alert')).toContainText('失败');
+    await expect(s.page.locator('.publication-composer .v-alert')).toContainText('暂时无法确认提交结果，输入已保留');
     await expect(body(s.page, 'teacher')).toHaveValue('断网后仍保留的教师正文');
     expect((await (await request.get(`${api}/__test/state`)).json()).data.items).toEqual([]);
     await noLiveWorkers(s.page); expect(s.errors).toEqual([]);
@@ -489,6 +492,7 @@ test('follow-up: reused homework confirms only new body text and leaves its sour
     await s.page.getByRole('option').filter({hasText: '高一一班'}).first().click();
     await s.page.keyboard.press('Escape');
     await required.evaluate(el => el.setSelectionRange(el.value.length, el.value.length));
+    await reuse.locator('.composer-tools summary').filter({hasText: '手写'}).click();
     await reuse.locator('.handwriting-launcher[data-field="content"]').getByRole('button', {name: /^手写输入/}).click();
     await insert(s.page, '，补充第8题');
     await optional.evaluate(el => el.setSelectionRange(el.value.length, el.value.length));

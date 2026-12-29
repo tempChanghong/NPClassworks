@@ -173,6 +173,7 @@ test("teacher explicitly declares no homework, screen distinguishes missing and 
     await toggle.uncheck();
     await expect(content).toHaveValue("切换回来不能丢失的输入");
     await toggle.check();
+    await teacher.page.getByRole("button", {name: "核对并发布", exact: true}).click();
     await teacher.page.getByRole("button", {name: "正式发布", exact: true}).click();
     await expect(screen.page.getByText("数学 · 高一一班：今日无作业 · 教师已确认", {exact: true})).toBeVisible();
     const state = (await (await request.get(`${api}/__test/state`)).json()).data;

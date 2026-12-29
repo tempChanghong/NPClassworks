@@ -95,6 +95,7 @@ test('isolated screen and teacher handwriting acceptance session', async ({class
         await page.getByRole('option').filter({hasText: '高一一班'}).first().click();
         await page.keyboard.press('Escape');
       }
+      if (role === 'teacher') await page.locator('.composer-tools summary').filter({hasText: '手写'}).click();
       const launcher = page.locator('.handwriting-launcher[data-field="content"]').getByRole('button', {name: /^手写输入/});
       await expect(launcher).toBeEnabled();
       if (mode === 'smoke') {

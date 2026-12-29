@@ -64,7 +64,8 @@ test("tomorrow checklist reads old due work and packing items from PostgreSQL an
   expect(screen.errors).toEqual([]);
 
   const teacher = await classroom.open("teacher");
-  await teacher.page.getByRole("button", {name: "明日要交与需带", exact: true}).click();
+  await teacher.page.locator(".teacher-session-summary").getByText("更多").click();
+  await teacher.page.getByText("明日核对", {exact: true}).click();
   const teacherDialog = teacher.page.locator(".homework-tomorrow-dialog");
   await teacherDialog.locator(".v-select").click();
   await teacher.page.getByRole("option", {name: /高一一班/}).click();

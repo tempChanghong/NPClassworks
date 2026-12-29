@@ -12,6 +12,7 @@ const publication = id => ({id, revision: 1, type: "ASSIGNMENT", status: "PUBLIS
   targets: [{workspaceId: "class-a"}]});
 async function editor() {
   const store = h.newStore();
+  store.teacherSubjects = [{id: "math", name: "数学"}];
   store.eligibleTeacherWorkspaces = () => [h.workspace, {...h.workspace, id: "class-b"}];
   const component = await h.openComponent("/src/components/v2/PublicationComposer.vue", {editingPublication: publication("A")});
   await nextTick();

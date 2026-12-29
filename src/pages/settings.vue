@@ -7,14 +7,12 @@
       <v-btn
         icon="mdi-arrow-left"
         title="返回作业板"
+        aria-label="返回作业板"
         @click="goBack"
       />
       <v-app-bar-title>
         <div class="font-weight-bold">
           设置
-        </div>
-        <div class="text-caption text-medium-emphasis">
-          NPClassworks 设置中心
         </div>
       </v-app-bar-title>
       <v-chip
@@ -23,7 +21,7 @@
         :prepend-icon="contextIcon"
         variant="tonal"
       >
-        {{ contextLabel }}
+        {{ contextLabel }}{{ sectionScope ? " · " + sectionScope : "" }}
       </v-chip>
     </v-app-bar>
 
@@ -56,7 +54,7 @@
           item-title="title"
           item-value="id"
           :items="navItems"
-          label="设置分类"
+          aria-label="设置分类"
           variant="outlined"
         />
 
@@ -66,6 +64,7 @@
             variant="flat"
           >
             <v-list
+              aria-label="设置分类"
               density="comfortable"
               nav
             >
@@ -83,18 +82,16 @@
           <main class="settings-content">
             <template v-if="activeSection === 'appearance'">
               <SettingsPanel
-                description="设置当前设备的主题和背景。"
+                description="调整主题和背景。"
                 icon="mdi-palette-outline"
-                title="外观"
+                title="常用设置"
               >
                 <SettingRow
                   description="深色模式更适合长期显示，浅色模式适合光线充足的环境。"
                   title="主题模式"
                 >
-                  <template #scope>
-                    <ScopeChip type="device" />
-                  </template>
                   <v-btn-toggle
+                    aria-label="主题模式"
                     :model-value="appearance.theme"
                     color="primary"
                     mandatory
@@ -117,13 +114,11 @@
                 </SettingRow>
 
                 <SettingRow
-                  description="背景图只保存在当前设备。"
+                  description="选择预设图片或输入图片网址。"
                   title="自定义背景"
                 >
-                  <template #scope>
-                    <ScopeChip type="device" />
-                  </template>
                   <v-switch
+                    aria-label="自定义背景"
                     :model-value="appearance.backgroundEnabled"
                     color="primary"
                     hide-details
@@ -140,6 +135,7 @@
                     <span>暗色遮罩</span><strong>{{ appearance.backgroundOpacity }}%</strong>
                   </div>
                   <v-slider
+                    aria-label="暗色遮罩"
                     :model-value="appearance.backgroundOpacity"
                     color="primary"
                     hide-details
@@ -152,6 +148,7 @@
                     <span>背景模糊</span><strong>{{ appearance.backgroundBlur }}px</strong>
                   </div>
                   <v-slider
+                    aria-label="背景模糊"
                     :model-value="appearance.backgroundBlur"
                     color="primary"
                     hide-details
@@ -174,9 +171,6 @@
                   :description="selectionDescription"
                   title="当前选班"
                 >
-                  <template #scope>
-                    <ScopeChip type="device" />
-                  </template>
                   <v-btn
                     color="primary"
                     prepend-icon="mdi-tune-variant"
@@ -297,18 +291,12 @@
                   :description="storageDescription"
                   title="本机存储使用"
                 >
-                  <template #scope>
-                    <ScopeChip type="device" />
-                  </template>
                   <v-icon icon="mdi-database-outline" />
                 </SettingRow>
                 <SettingRow
                   description="重新加载页面并检查已部署的新版本。"
                   title="重新加载应用"
                 >
-                  <template #scope>
-                    <ScopeChip type="device" />
-                  </template>
                   <v-btn
                     prepend-icon="mdi-refresh"
                     variant="tonal"
@@ -321,9 +309,6 @@
                   description="重新选择学生或教师入口。"
                   title="重新运行首次设置"
                 >
-                  <template #scope>
-                    <ScopeChip type="device" />
-                  </template>
                   <v-btn
                     prepend-icon="mdi-creation-outline"
                     variant="tonal"
@@ -336,9 +321,6 @@
                   description="清理可重新下载的页面资源。选班和登录将保留。"
                   title="清理资源缓存"
                 >
-                  <template #scope>
-                    <ScopeChip type="device" />
-                  </template>
                   <v-btn
                     color="warning"
                     prepend-icon="mdi-cached"
@@ -364,7 +346,7 @@
 
     <ClassSelectionDialog
       v-model="store.selectionDialog"
-      @teacher="openTeacherWorkbench"
+      @back="restartOobe"
     />
 
     <v-snackbar
@@ -378,6 +360,7 @@
 
 <script setup>
 import {computed, onMounted, reactive, ref, watch} from "vue";
+import {loadClassworksOobeState} from "@/utils/classworksOobe";
 import {getAccountTokens} from "@/utils/classworksV2Client";
 import {appReloadBlockReason, requestAppReload} from "@/utils/appReloadProtection";
 import {useRoute, useRouter} from "vue-router";
@@ -403,9 +386,15 @@ const activeSection = ref(String(route.query.section || "appearance"));
 const snackbar = ref(false);
 const snackbarText = ref("");
 const storageEstimate = ref(null);
-const context = computed(() => ["student", "teacher"].includes(String(route.query.context))
-  ? String(route.query.context)
-  : getAccountTokens().accessToken ? "teacher" : "student");
+// Match the board's role choice for old bookmarks with no valid context.
+const context = computed(() => {
+  if (["student", "teacher"].includes(route.query.context)) return route.query.context;
+  const hasSelection = Boolean(store.selection.administrativeClassId);
+  return getAccountTokens().accessToken && (!hasSelection || loadClassworksOobeState().roleHint === "teacher")
+    ? "teacher" : "student";
+});
+const sectionScope = computed(() => ["appearance", "classes", "device"].includes(activeSection.value)
+  ? "仅此设备" : activeSection.value === "teacher" ? "账号与权限" : "");
 const contextLabel = computed(() => ({student: "学生", teacher: "教师"}[context.value]));
 const contextIcon = computed(() => ({
   student: "mdi-book-open-variant",
@@ -419,7 +408,7 @@ const appearance = reactive({
   backgroundOpacity: getSetting("background.opacity"),
 });
 const commonItems = [
-  {id: "appearance", title: "外观", icon: "mdi-palette-outline"},
+  {id: "appearance", title: "常用设置", icon: "mdi-palette-outline"},
 ];
 const navItems = computed(() => {
   const maintenance = [
@@ -470,8 +459,11 @@ onMounted(async () => {
   } catch {
     loadError.value = "无法连接 NPClassworks 服务器";
   }
-  if (navigator.storage?.estimate) storageEstimate.value = await navigator.storage.estimate();
   loading.value = false;
+  if (navigator.storage?.estimate) {
+    try { storageEstimate.value = await navigator.storage.estimate(); }
+    catch { /* Storage estimates are optional on private and embedded browsers. */ }
+  }
 });
 
 
@@ -493,12 +485,7 @@ function saveAppearance(field, value) {
 }
 
 function goBack() {
-  router.push({path: "/", query: context.value === "teacher" ? {mode: "teacher"} : {}});
-}
-
-function openTeacherWorkbench() {
-  store.selectionDialog = false;
-  router.push({path: "/", query: {mode: "teacher"}});
+  router.push({path: "/", query: {mode: context.value}});
 }
 
 async function syncTeacherPreferences() {
@@ -512,6 +499,7 @@ function reloadApp() {
 }
 
 function restartOobe() {
+  store.selectionDialog = false;
   router.push({path: "/", query: {oobe: "1"}});
 }
 
@@ -552,6 +540,20 @@ async function clearResourceCaches() {
   grid-template-columns: minmax(120px, 160px) auto minmax(120px, 160px);
 }
 .settings-mobile-nav { display: none; }
+.settings-v2-page .setting-row__control .v-btn { min-height: 44px; }
+.settings-v2-page .v-btn-toggle .v-btn--active::after {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  width: 50%;
+  border-bottom: 3px solid currentColor;
+}
+.settings-v2-page :is(.v-btn, .v-list-item):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+.settings-v2-page .setting-row__copy { overflow-wrap: anywhere; }
+
 .settings-panel {
   background: rgb(var(--v-theme-surface));
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
@@ -592,6 +594,11 @@ async function clearResourceCaches() {
   .settings-v2-layout { display: block; }
   .settings-nav { display: none; }
   .settings-mobile-nav { display: block; }
+  .settings-content > .settings-panel > .settings-panel__heading { display: none; }
+  .settings-content > .settings-panel > .settings-panel__body { border-top: 0; }
+  .settings-v2-page .settings-subsection { padding: 12px; }
+  .settings-v2-page .setting-row__control .v-btn-toggle { max-width: 100%; }
+  .settings-v2-page .setting-row__control .v-btn-toggle .v-btn { flex: 1 1 auto; padding-inline: 10px; }
   .setting-row { align-items: flex-start; flex-direction: column; gap: 14px; }
   .setting-row__control { justify-content: flex-start; width: 100%; }
   .settings-panel__heading,

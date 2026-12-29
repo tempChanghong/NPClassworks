@@ -50,7 +50,12 @@ async function setup(classroom, role, contextOptions = {}) {
   }
   return session;
 }
+async function showTools(scope) {
+  const toggle = scope.locator('.publication-composer details:not([open]) summary').filter({hasText: '手写'}).first();
+  if (await toggle.isVisible()) await toggle.click();
+}
 async function open(page, field = 'content', scope = page) {
+  if (field === 'content') await showTools(scope);
   await scope.locator(`.handwriting-launcher[data-field="${field}"]`).getByRole('button', {name: /^手写输入/}).click();
   await expect(work(page)).toBeVisible();
 }
@@ -145,6 +150,7 @@ for (const role of ['screen', 'teacher']) test(`${role}: actual OCR confirmation
   if (role === 'teacher') await page.getByRole('button', {name: '添加选做内容', exact: true}).click();
   await write(page, '选做第8题，NaOH与CO2', 'optionalContent');
   expect(await classroom.rows()).toEqual([]); expect(mutations).toEqual([]);
+  if (role === 'teacher') await page.getByRole('button', {name: '核对并发布', exact: true}).click();
   await page.getByRole('button', {name: role === 'screen' ? '保存作业' : '正式发布', exact: true}).click();
   await expect.poll(async () => (await classroom.rows()).length).toBe(1);
   const [row] = await persisted(classroom, mutations);
@@ -267,6 +273,7 @@ for (const change of ['login', 'login-return', 'renewal']) test(`template ${chan
   const peer = await context.newPage();
   await peer.goto(origin); await expect(peer.getByRole('button', {name: '账号', exact: true}).first()).toBeVisible();
   await page.bringToFront();
+  await showTools(page);
   await page.getByRole('button', {name: '个人作业模板', exact: true}).click();
   const templates = page.locator('.homework-templates');
   await templates.getByRole('button', {name: '填写使用', exact: true}).click();
@@ -296,6 +303,7 @@ test('changing the actual target class during editor download revokes the old ha
   let release, held = false; const gate = new Promise(resolve => { release = resolve; });
   await page.route(/\/HandwritingInput-[^/]+\.js$/, async route => { held = true; await gate; await route.continue(); });
   try {
+    await showTools(page);
     await scope.locator('.handwriting-launcher[data-field="content"]').getByRole('button', {name: /^手写输入/}).click();
     await expect.poll(() => held).toBe(true);
     await chooseClass(page, scope, '高一一班'); // Toggle the first class off, then select only the second.
@@ -304,6 +312,7 @@ test('changing the actual target class during editor download revokes the old ha
     await expect(work(page)).toHaveCount(0); expect(mutations).toEqual([]); expect(await classroom.rows()).toEqual([]);
     await page.unroute(/\/HandwritingInput-[^/]+\.js$/);
     await body(page, 'teacher').fill(''); await write(page, '二班确认后的作业');
+    await page.getByRole('button', {name: '核对并发布', exact: true}).click();
     await page.getByRole('button', {name: '正式发布', exact: true}).click();
     await expect.poll(async () => (await classroom.rows()).length).toBe(1);
     const [row] = await persisted(classroom, mutations);

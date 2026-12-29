@@ -29,9 +29,13 @@ import {adminScopeReturn} from '@/utils/schoolManagementEntry.js';
 import {screenAccountAccessAllowed} from '@/utils/screenTemporaryExit.js';
 import {getServerUrl} from '@/utils/serverUrl.js';
 import SchoolManagementEntry from './SchoolManagementEntry.vue';
+import SchoolManagementLoadError from './SchoolManagementLoadError.vue';
 
 defineProps({legacyRoute: Boolean});
-const LegacySchoolManagement = defineAsyncComponent(() => import('./LegacySchoolManagement.vue'));
+const LegacySchoolManagement = defineAsyncComponent({
+  loader: () => import('./LegacySchoolManagement.vue'),
+  errorComponent: SchoolManagementLoadError,
+});
 const route = useRoute();
 const router = useRouter();
 const settings = ref(null);

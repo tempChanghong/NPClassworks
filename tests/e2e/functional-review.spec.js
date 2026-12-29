@@ -81,6 +81,7 @@ test("offline unfavorite survives browser reload and preserves another device's 
     await page.goto(origin);
     const composer = page.locator(".publication-composer");
     const selectMath = async () => {
+      await composer.locator(".composer-target-tools summary").click();
       await composer.locator(".v-select").filter({hasText: "科目"}).click();
       await page.getByRole("option", {name: "数学", exact: true}).click();
       await composer.getByRole("combobox", {name: "发布到 发布到", exact: true}).click();
@@ -306,7 +307,7 @@ for (const switchEditor of [false, true]) {
   });
 }
 
-for (const [button, status] of [["保存草稿", "DRAFT"], ["正式发布", "PUBLISHED"]]) {
+for (const [button, status] of [["保存草稿", "DRAFT"], ["核对并发布", "PUBLISHED"]]) {
   test(`${status}: empty publication time is explained, preserves input and allows correction`, async ({browser, request}) => {
     const {context, page} = await openRole(browser, "teacher");
     try {
@@ -319,6 +320,7 @@ for (const [button, status] of [["保存草稿", "DRAFT"], ["正式发布", "PUB
       await page.keyboard.press("Escape");
       const body = composer.getByRole("textbox", {name: "正文 正文", exact: true});
       await body.fill("时间填错也应保留的作业正文");
+      await composer.locator("summary").filter({hasText: "时间与优先级"}).click();
       const time = composer.locator('input[type="datetime-local"]').first();
       await time.fill("");
       await composer.getByRole("button", {name: button, exact: true}).click();
@@ -329,6 +331,7 @@ for (const [button, status] of [["保存草稿", "DRAFT"], ["正式发布", "PUB
       const saved = page.waitForResponse(response => response.url() === `${api}/api/v2/publications`
         && response.request().method() === "POST");
       await composer.getByRole("button", {name: button, exact: true}).click();
+      if (status === "PUBLISHED") await page.getByRole("button", {name: "正式发布", exact: true}).click();
       const response = await saved;
       expect(response.ok()).toBe(true);
       expect(response.request().postDataJSON().status).toBe(status);
@@ -413,7 +416,8 @@ test("published homework succeeds even when saving recent targets exceeds local 
     await page.keyboard.press("Escape");
     const body = composer.getByRole("textbox", {name: "正文 正文", exact: true});
     await body.fill("偏好存储失败也必须正常发布");
-    await composer.getByRole("button", {name: "正式发布", exact: true}).click();
+    await composer.getByRole("button", {name: "核对并发布", exact: true}).click();
+    await page.getByRole("button", {name: "正式发布", exact: true}).click();
     await expect(body).toHaveValue("");
     await expect(page.getByRole("button", {name: "知道了", exact: true})).toBeVisible();
     const items = (await (await request.get(`${api}/__test/state`)).json()).data.items;
@@ -443,6 +447,7 @@ test("opening settings during a pending favorite sync recovers and manual sync r
     await page.getByRole("option", {name: /高一一班/}).click();
     await page.keyboard.press("Escape");
     block = true;
+    await composer.locator(".composer-target-tools summary").click();
     await composer.getByRole("button", {name: "收藏当前目标组合", exact: true}).click();
     await expect.poll(() => started).toBe(true);
     const profile = page.waitForResponse(response => response.url() === `${api}/accounts/profile`);

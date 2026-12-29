@@ -19,12 +19,12 @@
       </v-card-title>
       <v-card-text>
         <v-alert
-          v-if="error"
+          v-if="readError || error"
           type="error"
           variant="tonal"
           class="mb-4"
         >
-          {{ error }}
+          {{ readError || error }}
         </v-alert>
         <template v-if="!queue.length">
           <p class="mb-4">
@@ -71,7 +71,7 @@
             刷新历史记录
           </v-btn>
           <div
-            v-if="!candidates.length && !reading && !more && !error"
+            v-if="!candidates.length && !reading && !more && !readError && !error"
             class="pa-5 text-medium-emphasis"
           >
             所选日期没有可复用的作业。
@@ -180,6 +180,7 @@ import {registerAppReloadBlocker} from "@/utils/appReloadProtection";
 const emit = defineEmits(["close"]);
 const store = useClassworksV2Store();
 const PublicationComposer = defineAsyncComponent(() => import("@/components/v2/PublicationComposer.vue"));
+const readError = ref("");
 const dateRows = ref([]), reading = ref(false), more = ref(null);
 const sources = computed(() => (store.teacherHistoryPage ? dateRows.value : store.teacherPublications)
   .filter(item => canReuseHomework(item)));
@@ -227,6 +228,7 @@ async function loadSources(append) {
   const isCurrent = () => mounted && version === readVersion && loginScope() === scope;
   const boardDate = sourceDate.value;
   if (!store.teacherHistoryPage || !validPreparationDate(boardDate)) {
+    readError.value = "";
     reading.value = false;
     dateRows.value = [];
     more.value = null;
@@ -242,9 +244,10 @@ async function loadSources(append) {
     if (new Set(rows.map(item => item.id)).size !== rows.length) throw new Error("发布记录已变化，请刷新后重试");
     dateRows.value = rows;
     more.value = result.nextCursor ? {cursor: result.nextCursor, skip: rows.length} : null;
-    error.value = "";
+    // A successful read may itself invalidate a selection. Keep that warning visible.
+    readError.value = "";
   } catch (failure) {
-    if (isCurrent()) error.value = describeApiError(failure, "读取历史作业失败，请刷新后重试。");
+    if (isCurrent()) readError.value = describeApiError(failure, "读取历史作业失败，请刷新后重试。");
   } finally {
     if (isCurrent()) reading.value = false;
   }
@@ -271,6 +274,7 @@ function sourceTitle(item) {
 }
 async function prepare() {
   if (busy.value || !selected.value.length) return;
+  readError.value = "";
   error.value = "";
   if (!validPreparationDate(targetDate.value)) { error.value = "请选择有效的新作业板日期。"; return; }
   const ids = [...selected.value], date = targetDate.value, originalDate = sourceDate.value;

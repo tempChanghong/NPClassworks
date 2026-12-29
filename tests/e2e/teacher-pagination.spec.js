@@ -87,11 +87,12 @@ test("teacher search and action filters include later pages and retain complete 
     await center.locator(".v-chip").filter({hasText: /^大屏新录入 1$/}).click();
     await expect(center.locator(".action-item")).toHaveCount(1);
     await expect(center).toContainText("最后一页的大屏新录入");
-    expect(pageRequests.publications).toEqual([0, 100]);
-    expect(pageRequests.actions).toEqual([0, 100]);
+    // A legacy server returns 20 on the first teacher-view request. Fill to 100, then read the remaining items.
+    expect(pageRequests.publications).toEqual([0, 20, 100]);
+    expect(pageRequests.actions).toEqual([0, 20, 100]);
     connect();
-    await expect.poll(() => pageRequests.publications).toEqual([0, 100, 0, 100]);
-    await expect.poll(() => pageRequests.actions).toEqual([0, 100, 0, 100]);
+    await expect.poll(() => pageRequests.publications).toEqual([0, 20, 100, 0, 20, 100]);
+    await expect.poll(() => pageRequests.actions).toEqual([0, 20, 100, 0, 20, 100]);
     await expect(manager.getByTitle("刷新发布记录")).not.toHaveClass(/v-btn--loading/);
     await expect(center.getByTitle("刷新待处理事项")).not.toHaveClass(/v-btn--loading/);
     await expect(manager).toContainText("1 / 101");
@@ -99,12 +100,12 @@ test("teacher search and action filters include later pages and retain complete 
     fail = true;
     const publicationRequestsBeforeFailure = pageRequests.publications.length;
     await manager.getByTitle("刷新发布记录").click();
-    await expect.poll(() => pageRequests.publications.slice(publicationRequestsBeforeFailure)).toEqual([0, 100]);
+    await expect.poll(() => pageRequests.publications.slice(publicationRequestsBeforeFailure)).toEqual([0, 20]);
     await expect(page.getByText("后续页面暂不可用", {exact: true})).toBeVisible();
     await expect(manager).toContainText("1 / 101");
     const actionRequestsBeforeFailure = pageRequests.actions.length;
     await center.getByTitle("刷新待处理事项").click();
-    await expect.poll(() => pageRequests.actions.slice(actionRequestsBeforeFailure)).toEqual([0, 100]);
+    await expect.poll(() => pageRequests.actions.slice(actionRequestsBeforeFailure)).toEqual([0, 20]);
     await expect(center.getByTitle("刷新待处理事项")).not.toHaveClass(/v-btn--loading/);
     await expect(center).toContainText("最后一页的大屏新录入");
     expect(errors).toEqual([]);

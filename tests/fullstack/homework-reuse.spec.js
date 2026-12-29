@@ -80,12 +80,13 @@ test("batch history reuse reviews each new class and date, retains metadata and 
   await expect(dialog.getByLabel("截止时间（可选）", {exact: true})).toHaveValue("");
   await expect(dialog.getByLabel("携带日期", {exact: true})).toHaveValue("");
   await chooseTarget(page, dialog, "高一二班");
-  await dialog.getByRole("button", {name: "正式发布", exact: true}).click();
+  await dialog.getByRole("button", {name: "核对并发布", exact: true}).click();
   await expect(dialog).toContainText("请重新核对截止时间和携带日期，并勾选确认");
   await dialog.getByRole("checkbox", {name: "已重新核对截止时间（可留空）和携带日期", exact: true}).check();
-  await dialog.getByRole("button", {name: "正式发布", exact: true}).click();
+  await dialog.getByRole("button", {name: "核对并发布", exact: true}).click();
   await expect(dialog).toContainText("请为需带物品选择有效的携带日期");
   const bringDate = shiftBoardDate(date, 1);
+  await dialog.locator("summary").filter({hasText: "需带与提交说明"}).click();
   await dialog.getByLabel("携带日期", {exact: true}).fill(bringDate);
   await expect(dialog.getByRole("checkbox", {name: "已重新核对截止时间（可留空）和携带日期", exact: true})).not.toBeChecked();
   await dialog.getByRole("checkbox", {name: "已重新核对截止时间（可留空）和携带日期", exact: true}).check();
@@ -96,7 +97,8 @@ test("batch history reuse reviews each new class and date, retains metadata and 
     await route.continue();
   });
   try {
-    await dialog.getByRole("button", {name: "正式发布", exact: true}).click();
+    await dialog.getByRole("button", {name: "核对并发布", exact: true}).click();
+    await dialog.page().locator(".publication-preview").getByRole("button", {name: "正式发布", exact: true}).click();
     await expect.poll(() => saveStarted).toBe(true);
     await expect(dialog.locator(".publication-composer")).toHaveAttribute("inert", "");
     await expect(dialog.getByTitle("关闭历史复用")).toBeDisabled();
@@ -115,7 +117,7 @@ test("batch history reuse reviews each new class and date, retains metadata and 
     return route.continue();
   });
   await dialog.getByRole("button", {name: "保存草稿", exact: true}).click();
-  await expect(dialog).toContainText("暂时保存失败");
+  await expect(dialog).toContainText("暂时无法确认提交结果，输入已保留");
   await expect(dialog.getByLabel("正文", {exact: true})).toHaveValue("历史乙必做");
   expect((await classroom.rows()).length).toBe(3);
   await dialog.getByRole("button", {name: "保存草稿", exact: true}).click();

@@ -369,6 +369,7 @@
         closable
         type="error"
         variant="tonal"
+        @click:close="store.teacherError = ''"
       >
         {{ store.teacherError }}
       </v-alert>
@@ -506,70 +507,105 @@
       </v-card>
 
       <template v-else-if="store.isTeacherSignedIn">
-        <v-card
-          class="mb-6 rounded-xl"
-          variant="tonal"
-        >
-          <v-card-text class="teacher-session-summary pa-4">
-            <div class="teacher-session-summary__identity">
-              <v-avatar
-                :image="store.account.avatarUrl"
-                color="primary"
+        <div class="teacher-session-summary mb-2">
+          <v-avatar
+            color="primary"
+            variant="tonal"
+            size="34"
+          >
+            <v-img
+              v-if="store.account.avatarUrl"
+              :src="store.account.avatarUrl"
+              cover
+            />
+            <span v-else>{{ Array.from(teacherName)[0] }}</span>
+          </v-avatar>
+          <div class="teacher-session-summary__copy">
+            <div class="font-weight-bold">
+              {{ teacherName }}
+            </div>
+            <div
+              v-if="!isCompactTeacher || teacherTask !== 'compose'"
+              class="text-caption"
+            >
+              已授权 {{ store.teacherWorkspaces.length }} 个教学空间
+            </div>
+          </div>
+          <v-menu ref="accountMenu">
+            <template #activator="{props: menuProps}">
+              <v-btn
+                v-bind="menuProps"
+                append-icon="mdi-chevron-down"
+                variant="text"
+              >
+                账号
+              </v-btn>
+            </template>
+            <v-list>
+              <v-list-item
+                v-if="canOpenAdmin"
+                prepend-icon="mdi-school-outline"
+                title="学校管理"
+                @click="router.push(schoolManagementEntryPath)"
               />
-              <div class="teacher-session-summary__copy">
-                <div class="font-weight-bold">
-                  {{ store.account.name || store.account.username || store.account.email }}
-                </div>
-                <div class="text-caption">
-                  已授权 {{ store.teacherWorkspaces.length }} 个教学空间
-                </div>
-              </div>
-            </div>
-            <v-spacer />
-            <div class="teacher-session-summary__actions">
-              <HomeworkHolidayButton teacher />
-              <HomeworkTomorrowButton teacher />
-              <v-menu>
-                <template #activator="{props: menuProps}">
-                  <v-btn
-                    v-bind="menuProps"
-                    append-icon="mdi-chevron-down"
-                    variant="text"
-                  >
-                    账号
-                  </v-btn>
-                </template>
-                <v-list>
-                  <v-list-item
-                    v-if="canOpenAdmin"
-                    prepend-icon="mdi-school-outline"
-                    title="学校管理"
-                    @click="router.push(schoolManagementEntryPath)"
-                  />
-                  <v-list-item
-                    v-if="store.account.provider === 'school-local'"
-                    prepend-icon="mdi-lock-reset"
-                    title="修改 PIN"
-                    @click="changePinDialog = true"
-                  />
-                  <v-list-item
-                    prepend-icon="mdi-logout"
-                    title="退出教师账号"
-                    @click="signOutTeacher"
-                  />
-                </v-list>
-              </v-menu>
-            </div>
-          </v-card-text>
-        </v-card>
+              <v-list-item
+                v-if="store.account.provider === 'school-local'"
+                prepend-icon="mdi-lock-reset"
+                title="修改 PIN"
+                @click="changePinDialog = true"
+              />
+              <v-list-item
+                prepend-icon="mdi-logout"
+                title="退出教师账号"
+                @click="signOutTeacher"
+              />
+            </v-list>
+          </v-menu>
+          <v-spacer />
+          <v-menu @after-leave="openTeacherTool">
+            <template #activator="{props: menuProps}">
+              <v-btn
+                v-bind="menuProps"
+                append-icon="mdi-chevron-down"
+                variant="text"
+              >
+                更多
+              </v-btn>
+            </template>
+            <v-list>
+              <v-list-item
+                title="明日核对"
+                prepend-icon="mdi-bag-checked"
+                @click="teacherTool = 'tomorrow'"
+              />
+              <v-list-item
+                title="放假作业"
+                prepend-icon="mdi-beach"
+                @click="teacherTool = 'holiday'"
+              />
+            </v-list>
+          </v-menu>
+          <HomeworkHolidayButton
+            ref="teacherHoliday"
+            teacher
+            hide-button
+          />
+          <HomeworkTomorrowButton
+            ref="teacherTomorrow"
+            teacher
+            hide-button
+          />
+        </div>
 
         <v-btn-toggle
           v-if="isCompactTeacher"
-          v-model="teacherTask"
+          :model-value="teacherTask"
           class="teacher-task-nav mb-4"
           color="primary"
           mandatory
           variant="tonal"
+          @click.capture="initialTaskPending = false"
+          @update:model-value="teacherTask = $event"
         >
           <v-btn value="actions">
             待处理
@@ -719,35 +755,66 @@
   <v-dialog
     v-model="changePinDialog"
     max-width="480"
+    :persistent="changePinPending"
+    scrollable
+    @after-enter="currentPinField?.focus()"
+    @after-leave="accountMenu?.activatorEl?.focus()"
   >
     <v-card class="rounded-xl">
       <v-card-title class="pa-5 pb-2">
         修改个人 PIN
       </v-card-title>
-      <v-card-text class="px-5">
+      <v-card-text class="px-5 pt-3">
+        <v-alert
+          v-if="changePinError"
+          class="mb-4"
+          closable
+          close-label="关闭修改提示"
+          type="error"
+          variant="tonal"
+          @click:close="changePinError = ''"
+        >
+          {{ changePinError }}
+        </v-alert>
         <v-text-field
+          ref="currentPinField"
           v-model="currentPin"
+          autocomplete="current-password"
+          :disabled="changePinPending"
+          inputmode="numeric"
           label="当前 PIN"
           type="password"
           variant="outlined"
+          @update:model-value="changePinError = ''"
         />
         <v-text-field
+          ref="newPinField"
           v-model="newPin"
+          autocomplete="new-password"
+          :disabled="changePinPending"
           hint="4～8位数字"
+          inputmode="numeric"
           label="新 PIN"
           persistent-hint
           type="password"
           variant="outlined"
+          @update:model-value="changePinError = ''"
+          @keydown.enter.prevent="changePin"
         />
       </v-card-text>
       <v-card-actions class="px-5 pb-5">
         <v-spacer />
-        <v-btn @click="changePinDialog = false">
+        <v-btn
+          :disabled="changePinPending"
+          @click="changePinDialog = false"
+        >
           取消
         </v-btn>
         <v-btn
           color="primary"
+          :disabled="changePinPending"
           :loading="changePinBusy"
+          variant="flat"
           @click="changePin"
         >
           确认修改
@@ -888,7 +955,28 @@ const snackbarIcon = ref("mdi-check-circle-outline");
 const editingPublication = ref(null);
 const certifyAfterEditPublicationId = ref("");
 const teacherComposer = ref(null);
-const teacherTask = ref("actions");
+const teacherName = computed(() => store.account?.name || store.account?.username || store.account?.email || "教师");
+const teacherTool = ref("");
+const teacherTomorrow = ref(null);
+const teacherHoliday = ref(null);
+function openTeacherTool() {
+  if (teacherTool.value === "tomorrow") teacherTomorrow.value?.open();
+  if (teacherTool.value === "holiday") teacherHoliday.value?.open();
+  teacherTool.value = "";
+}
+
+const teacherTask = ref("records");
+const initialTaskPending = ref(true);
+watch(() => store.teacherSessionVersion, () => {
+  teacherTask.value = "records";
+  initialTaskPending.value = true;
+});
+watch(teacherTask, () => { initialTaskPending.value = false; }, {flush: "sync"});
+watch(() => store.teacherActionCenter, center => {
+  if (!initialTaskPending.value || center.skip == null) return;
+  initialTaskPending.value = false;
+  if (todayActionCenter(center, currentBoardDay.value).summary?.total) teacherTask.value = "actions";
+});
 const teacherActionBusyId = ref("");
 const loginSchoolId = ref("");
 const loginUsername = ref("");
@@ -896,8 +984,21 @@ const loginPassword = ref("");
 const localLoginBusy = ref(false);
 const changePinDialog = ref(false);
 const changePinBusy = ref(false);
+const changePinConfirming = ref(false);
+const changePinPending = computed(() => changePinConfirming.value || changePinBusy.value);
+const changePinError = ref("");
+const currentPinField = ref(null);
+const newPinField = ref(null);
+const accountMenu = ref(null);
 const currentPin = ref("");
 const newPin = ref("");
+watch(changePinDialog, open => {
+  if (open) return;
+  changePinError.value = "";
+  currentPin.value = "";
+  newPin.value = "";
+});
+watch(() => store.teacherSessionVersion, () => { changePinDialog.value = false; });
 const trashDialog = ref(null);
 function openTrash(item) { trashDialog.value.open(item); }
 const historyDialog = ref(false);
@@ -913,8 +1014,7 @@ const hasRecentStudentEdits = computed(() => store.isFeedForCurrentDate && store
   store.feed.some(row => row.type === "ASSIGNMENT" && row.revision > 1 && deadlineBoardDate(row.updatedAt) === currentBoardDay.value));
 const boardDateLabel = computed(() => boardDateRelativeLabel(store.boardDate, currentBoardDay.value));
 const todayTeacherActions = computed(() => todayActionCenter(store.teacherActionCenter, currentBoardDay.value));
-const showTeacherRecords = computed(() => !isCompactTeacher.value || teacherTask.value === "records" ||
-  (teacherTask.value === "actions" && !todayTeacherActions.value.summary.total));
+const showTeacherRecords = computed(() => !isCompactTeacher.value || teacherTask.value === "records");
 watch(currentBoardDay, () => {
   if (mode.value === "teacher" && store.account) void store.refreshTeacherActionCenter();
 });
@@ -1195,24 +1295,40 @@ async function loginTeacher() {
 }
 
 async function changePin() {
-  if (changePinBusy.value || !await confirmTeacherLeave()) return;
+  if (changePinPending.value || !changePinDialog.value) return;
+  const version = store.teacherSessionVersion;
+  const current = () => !disposed && changePinDialog.value && version === store.teacherSessionVersion;
+  changePinConfirming.value = true;
+  try {
+    if (!await confirmTeacherLeave() || !current()) return;
+  } finally {
+    changePinConfirming.value = false;
+  }
   changePinBusy.value = true;
-  store.teacherError = "";
+  changePinError.value = "";
   try {
     await classworksV2Api.changeLocalPin({
       currentPin: currentPin.value,
       newPin: newPin.value,
     });
-    currentPin.value = "";
-    newPin.value = "";
-    changePinDialog.value = false;
-    await store.signOutTeacher();
-    showFeedback({title: "PIN 已修改", detail: "请使用新 PIN 重新登录"});
   } catch (error) {
-    store.teacherError = describeApiError(error, "修改 PIN 失败");
+    if (!current()) return;
+    changePinError.value = describeApiError(error, "修改 PIN 失败");
+    const code = error.response?.data?.code;
+    const field = code === "INVALID_TEACHER_PIN" ? newPinField : currentPinField;
+    nextTick(() => {
+      if (!current()) return;
+      field.value?.focus();
+      field.value?.select();
+    });
+    return;
   } finally {
     changePinBusy.value = false;
   }
+  if (!current()) return;
+  changePinDialog.value = false;
+  await store.signOutTeacher();
+  showFeedback({title: "PIN 已修改", detail: "请使用新 PIN 重新登录"});
 }
 
 // A list preview is deliberately incomplete. Never seed an editor or an
@@ -1481,28 +1597,18 @@ async function clonePublication(publication) {
   gap: 8px;
 }
 
-.teacher-session-summary,
-.teacher-session-summary__identity,
-.teacher-session-summary__actions {
+.teacher-session-summary {
   align-items: center;
   display: flex;
+  gap: 8px;
 }
-
-.teacher-session-summary__identity {
-  gap: 12px;
-  min-width: 0;
-}
-
-.teacher-session-summary__copy {
-  min-width: 150px;
-}
-
-.teacher-session-summary__actions {
-  flex: 0 1 auto;
-  flex-wrap: wrap;
-  gap: 4px;
-  justify-content: flex-end;
-}
+.teacher-session-summary__copy { min-width: 0; }
+.teacher-session-summary__copy > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.teacher-session-summary :deep(.v-btn) { min-height: 44px; padding-inline: 10px; }
+.teacher-task-nav :deep(.v-btn--active),
+.classworks-mode-nav :deep(.v-btn--active) { box-shadow: inset 0 -3px currentColor; }
+.classworks-v2-page :deep(.v-btn:focus-visible),
+.classworks-app-bar :deep(.v-btn:focus-visible) { outline: 2px solid currentColor; outline-offset: -3px; }
 
 .teacher-task-nav {
   display: flex;
@@ -1577,25 +1683,9 @@ async function clonePublication(publication) {
   padding: 0;
 }
 
-@media (max-width: 680px) {
-  .teacher-session-summary {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .teacher-session-summary > :deep(.v-spacer) {
-    display: none;
-  }
-
-  .teacher-session-summary__copy {
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-
-  .teacher-session-summary__actions {
-    justify-content: flex-start;
-  }
+@media (max-width: 460px) {
+  .teacher-task-nav :deep(.v-btn) { padding-inline: 2px; font-size: .8125rem; }
+  .teacher-session-summary { gap: 4px; }
 }
 
 @media (max-width: 720px) {

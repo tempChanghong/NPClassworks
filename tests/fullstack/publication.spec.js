@@ -205,7 +205,7 @@ test("teacher notice priorities and popup choices reach the screen and acknowled
     await teacher.page.keyboard.press("Escape");
     await composer.locator(".v-select").filter({hasText: "优先级"}).click();
     await teacher.page.getByRole("option", {name: label, exact: true}).click();
-    const toggle = composer.getByRole("checkbox", {name: "网页大屏与 NPEduTools 弹窗提示", exact: true});
+    const toggle = composer.getByRole("checkbox", {name: "NPEduTools 弹窗提示", exact: true});
     if (priority === "MINOR") {
       await expect(toggle).toBeEnabled();
       await toggle.setChecked(popup);
@@ -216,7 +216,8 @@ test("teacher notice priorities and popup choices reach the screen and acknowled
     const content = `${label}通知弹窗=${popup}`;
     await composer.getByRole("textbox", {name: "正文 正文", exact: true}).fill(content);
     const created = teacher.page.waitForResponse(response => response.url() === `${api}/api/v2/publications` && response.request().method() === "POST");
-    await composer.getByRole("button", {name: "正式发布", exact: true}).click();
+    await composer.getByRole("button", {name: "核对并发布", exact: true}).click();
+    await composer.page().locator(".publication-preview").getByRole("button", {name: "正式发布", exact: true}).click();
     const response = await created;
     expect(response.status()).toBe(201);
     const row = (await response.json()).data;
@@ -264,7 +265,8 @@ test("teacher publish commits a revision and reaches the screen through real Soc
   const content = "真实数据库：完成数学第十页";
   await teacher.page.getByRole("textbox", {name: "正文 正文", exact: true}).fill(content);
   const created = teacher.page.waitForResponse(response => response.url() === `${api}/api/v2/publications` && response.request().method() === "POST");
-  await teacher.page.getByRole("button", {name: "正式发布", exact: true}).click();
+  await teacher.page.getByRole("button", {name: "核对并发布", exact: true}).click();
+  await teacher.page.locator(".publication-preview").getByRole("button", {name: "正式发布", exact: true}).click();
   expect((await created).status()).toBe(201);
   const rows = await classroom.rows();
   expect(rows).toHaveLength(1);
@@ -296,7 +298,8 @@ test("a lost teacher response is reconciled by the KV receipt without a second w
   const body = composer.getByRole("textbox", {name: "正文 正文", exact: true});
   await body.fill("响应中断后核对本次作业");
   const receipt = page.waitForResponse(response => response.url().startsWith(path + "/receipts/"));
-  await composer.getByRole("button", {name: "正式发布", exact: true}).click();
+  await composer.getByRole("button", {name: "核对并发布", exact: true}).click();
+  await composer.page().locator(".publication-preview").getByRole("button", {name: "正式发布", exact: true}).click();
   const response = await receipt;
   expect(response.status()).toBe(200);
   expect(posts).toEqual([(await response.json()).data.clientRequestId]);
