@@ -115,6 +115,34 @@ test("student reads 105 assignments in batches with global filters, completion a
   } finally { await context.close(); }
 });
 
+test("student completion marks survive consecutive failed writes and persist on the next successful change", async ({browser, request}) => {
+  await seedBoard(request);
+  const {page, context, errors} = await openBoard(browser, 390, 844);
+  try {
+    await page.evaluate(() => {
+      const write = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        if (key === "classworks-v2-student-homework-completions") throw new window.DOMException("Full", "QuotaExceededError");
+        return write.call(this, key, value);
+      };
+      window.restoreWrites = () => { Storage.prototype.setItem = write; };
+    });
+    const mark = page.getByRole("button", {name: /^标记完成/});
+    const summary = page.locator(".student-filter-disclosure > summary");
+    await mark.first().click();
+    await mark.first().click();
+    await expect(summary).toContainText("2/6");
+    await expect(page.getByText(/完成标记暂时只保留在当前页面/)).toBeVisible();
+    await page.evaluate(() => window.restoreWrites());
+    await mark.first().click();
+    await expect(summary).toContainText("3/6");
+    await expect(page.getByText(/完成标记暂时只保留在当前页面/)).toHaveCount(0);
+    await page.reload();
+    await expect(summary).toContainText("本机已完成 3/6");
+    expect(errors).toEqual([]);
+  } finally { await context.close(); }
+});
+
 test("student mobile reaches homework and retains tools and completion", async ({browser, request}) => {
   await seedBoard(request);
   const {context, page, errors} = await openBoard(browser, 390, 844);

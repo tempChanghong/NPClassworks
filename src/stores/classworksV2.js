@@ -17,6 +17,7 @@ export const useClassworksV2Store = defineStore("classworks-v2", {
     courseOptions: null,
     studentSubjects: [],
     selection: loadSavedSelection(),
+    selectionStorageFailed: false,
     feed: [],
     feedPreparations: [],
     boardDate: todayBoardDate(),

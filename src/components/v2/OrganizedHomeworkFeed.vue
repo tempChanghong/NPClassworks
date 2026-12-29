@@ -107,6 +107,15 @@
         </v-card-text>
       </v-card>
     </component>
+    <v-alert
+      v-if="completionPending"
+      class="mb-3"
+      type="warning"
+      variant="tonal"
+      density="compact"
+    >
+      完成标记暂时只保留在当前页面，下次标记或取消时会重试保存。
+    </v-alert>
 
     <section
       v-if="page.notices.length"
@@ -313,6 +322,7 @@ import HomeworkFeedGrid from "@/components/v2/HomeworkFeedGrid.vue";
 import {organizePublicationFeed, publicationFilterOptions} from "@/utils/publicationFeed";
 import {STUDENT_PAGE_SIZE, studentPageItems} from "@/utils/studentFeedPage";
 import {
+  hasPendingCompletions,
   isStudentHomeworkCompleted,
   loadStudentHomeworkCompletions,
   setStudentHomeworkCompleted,
@@ -345,6 +355,7 @@ watch(() => props.publications.filter(item => item.type === "NOTICE")
   if (keys.some(key => !previousKeys.has(key))) noticesCollapsed.value = false;
 });
 const completionRecords = ref(props.completionEnabled ? loadStudentHomeworkCompletions() : {});
+const completionPending = ref(props.completionEnabled && hasPendingCompletions());
 const filterSummary = ref(null);
 const hideCompleted = ref(false);
 const now = ref(new Date());
@@ -478,6 +489,7 @@ function toggleCompletion(publication) {
     publication,
     !isStudentHomeworkCompleted(publication, completionRecords.value),
   );
+  completionPending.value = hasPendingCompletions();
   if (moveFocus) nextTick(() => filterSummary.value?.focus());
 }
 </script>

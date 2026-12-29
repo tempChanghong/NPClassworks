@@ -189,7 +189,7 @@
               @click="runStudentTool('selection')"
             />
             <v-list-item
-              :disabled="store.feedLoading"
+              :disabled="store.feedLoading || store.studentLoading"
               prepend-icon="mdi-refresh"
               title="刷新作业"
               @click="runStudentTool('refresh')"
@@ -229,6 +229,14 @@
         compact
       />
 
+      <v-alert
+        v-if="store.selectionStorageFailed"
+        class="mb-4"
+        type="warning"
+        variant="tonal"
+      >
+        选班信息未能更新到本机。重新打开页面时，请核对班级。
+      </v-alert>
       <v-alert
         v-if="store.studentNotice"
         class="mb-5"
@@ -270,9 +278,9 @@
         >
           作业更新失败，当前显示 {{ new Date(store.studentFeedReadAt).toLocaleTimeString("zh-CN") }} 获取的内容。
           <v-btn
-            :loading="store.feedLoading"
+            :loading="store.feedLoading || store.studentLoading"
             variant="text"
-            @click="store.loadStudentFeed()"
+            @click="refreshStudentBoard"
           >
             重试
           </v-btn>
@@ -311,7 +319,7 @@
               color="primary"
               prepend-icon="mdi-refresh"
               variant="tonal"
-              @click="store.loadStudentFeed()"
+              @click="refreshStudentBoard"
             >
               重新加载
             </v-btn>
@@ -324,7 +332,7 @@
           completion-enabled
           :load-details="store.loadStudentDetails"
           :publications="store.feed"
-          @refresh="store.loadStudentFeed()"
+          @refresh="refreshStudentBoard"
         />
 
         <v-empty-state
@@ -946,7 +954,7 @@ function completeStudentTool() {
   const action = studentPendingTool.value;
   studentPendingTool.value = "";
   if (action === "selection") store.selectionDialog = true;
-  if (action === "refresh") void store.loadStudentFeed();
+  if (action === "refresh") void refreshStudentBoard();
   if (action === "week") studentWeek.value?.open();
   if (action === "holiday") studentHoliday.value?.open();
   if (action === "corrections") studentCorrections.value?.open();
@@ -1168,6 +1176,14 @@ async function signOutTeacher() {
 }
 
 const activeRole = computed(() => appReady.value && !oobeLanding.value ? mode.value : "");
+function refreshStudentBoard() {
+  if (activeRole.value !== "student" || store.studentLoading) return;
+  if (store.studentScopePending || store.studentRecovery || store.studentError || !store.selection.administrativeClassId) {
+    return retryStudentStartup();
+  }
+  return store.loadStudentFeed();
+}
+
 async function retryStudentStartup() {
   await store.bootstrapStudent({promptForSelection: false});
   if (!disposed && activeRole.value === "student") finishStudentStartup();

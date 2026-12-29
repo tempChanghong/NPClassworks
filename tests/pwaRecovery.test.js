@@ -68,6 +68,26 @@ test("a background recheck cannot dismiss an open selector with invalid choices"
   assert.equal(store.selectionNeedsConfirmation, true);
 });
 
+test("automatic selection refresh keeps verified homework and current class names when storage is full", async () => {
+  const store = student();
+  store.selection.administrativeClassName = "旧班名";
+  h.routes.set("GET /api/v2/catalog/workspaces", (_req, reply) => reply([{id: "class-a", name: "高二一班"}]));
+  const write = h.storage.setItem;
+  h.storage.setItem = () => { throw new Error("storage full"); };
+  try {
+    await store.bootstrapStudent();
+    assert.equal(store.feed[0]?.id, "visible");
+    assert.equal(store.selectedClassName, "高二一班");
+    assert.equal(store.studentError, "");
+    assert.ok(store.selectionStorageFailed);
+  } finally {
+    h.storage.setItem = write;
+  }
+  await store.bootstrapStudent();
+  assert.equal(store.selectionStorageFailed, false);
+  assert.equal(JSON.parse(h.storage.getItem("classworks-v2-student-selection")).administrativeClassName, "高二一班");
+});
+
 test("a refused storage write leaves the active class and editor intact", async () => {
   const store = student();
   await store.bootstrapStudent();

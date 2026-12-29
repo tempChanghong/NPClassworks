@@ -41,6 +41,18 @@ function temporaryCatalogFailure(error) {
   return (error.response || error.isAxiosError) && isTransientScreenRequestError(error);
 }
 
+// A catalog refresh is authoritative for this page even if the device cannot
+// update its saved copy. Explicit class changes still require a successful write.
+function persistRefreshedSelection(store) {
+  try {
+    if (store.selection.schoolId) saveSelection(store.selection);
+    else localStorage.removeItem(SELECTION_KEY);
+    store.selectionStorageFailed = false;
+  } catch {
+    store.selectionStorageFailed = true;
+  }
+}
+
 // A parallel request can fail before a prerequisite proves it is needed.
 // Observe rejection immediately, then handle errors in dependency order.
 function pendingResult(promise) {
@@ -94,7 +106,7 @@ export const boardActions = {
         this.selection = {};
         this.courseOptions = null;
         this.studentNotice = "学校配置已经更新，请重新选择行政班和走班。";
-        localStorage.removeItem(SELECTION_KEY);
+        persistRefreshedSelection(this);
       }
       const schoolId = (savedSchoolExists ? this.selection.schoolId : "")
         || (this.schools.length === 1 ? this.schools[0].id : "");
@@ -108,7 +120,8 @@ export const boardActions = {
       if (catalog.error) throw catalog.error;
       this.applySchoolCatalog(catalog.value);
       if (this.feedAudience === "student" && this.studentFeedScope !== studentFeedScope(this)) this.clearFeedSnapshot();
-      if (!classId || !this.selection.administrativeClassId || !this.administrativeClasses.some(item => item.id === classId)) {
+      const activeClass = this.administrativeClasses.find(item => item.id === classId);
+      if (!classId || !this.selection.administrativeClassId || !activeClass) {
         if (this.selection.administrativeClassId) this.clearStudentSelection();
         if (promptForSelection) this.selectionDialog = true;
         return;
@@ -122,7 +135,7 @@ export const boardActions = {
       if (JSON.stringify(sanitized) !== JSON.stringify(saved.courseGroupIds || {})) {
         if (this.feedAudience === "student") this.clearFeedSnapshot();
         this.selection = {...this.selection, courseGroupIds: sanitized};
-        saveSelection(this.selection);
+        persistRefreshedSelection(this);
         this.studentNotice = "班级配置已经更新，已移除失效的走班选择，请确认当前选班。";
       }
       const {value: validation, error} = await validationRequest;
@@ -139,11 +152,14 @@ export const boardActions = {
         this.selectionNeedsConfirmation = false;
         this.selection = {
           ...this.selection,
+          administrativeClassName: activeClass.name || this.selection.administrativeClassName,
+          schoolName: schools.find(school => school.id === schoolId)?.name || this.selection.schoolName,
+          termId: this.term?.id,
           courseGroupIds: groups,
           declinedSubjectIds: validation.normalized.declinedSubjectIds,
           confirmedAt: validation.confirmedAt,
         };
-        saveSelection(this.selection);
+        persistRefreshedSelection(this);
       } else if (error.response?.data?.code === "STUDENT_SELECTION_INVALID") {
         this.selectionIssues = error.response.data.data?.issues || [];
         this.selectionNeedsConfirmation = true;
@@ -254,6 +270,7 @@ export const boardActions = {
     };
     // A refused storage write must leave the current board and draft intact.
     saveSelection(selection);
+    this.selectionStorageFailed = false;
     const version = ++this.studentBootstrapVersion;
     this.studentScopePending = false;
     this.studentLoading = false;
@@ -299,7 +316,7 @@ export const boardActions = {
     this.studentNotice = "";
     this.selectionIssues = [];
     this.selectionNeedsConfirmation = false;
-    localStorage.removeItem(SELECTION_KEY);
+    persistRefreshedSelection(this);
     joinWorkspaces(this.realtimeWorkspaceIds);
   },
 
@@ -345,7 +362,7 @@ export const boardActions = {
           this.selection = {...this.selection, courseGroupIds: sanitized, confirmedAt: null};
           scope = studentFeedScope(this);
           selectionSnapshot = JSON.stringify(this.selection);
-          saveSelection(this.selection);
+          persistRefreshedSelection(this);
           this.courseOptions = options;
           this.selectionNeedsConfirmation = true;
           this.selectionIssues = [];

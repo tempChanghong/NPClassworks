@@ -42,6 +42,27 @@ test("confirming the same class finishes onboarding and drops an obsolete role o
   await expect(page.locator(".student-empty-state")).toBeVisible();
 });
 
+test("manual homework refresh retries a failed catalog check before reading the saved class", async ({page}) => {
+  let offline = true;
+  const paths = requests(page);
+  // Keep reconnect and timer retries from masking an inert manual action.
+  await page.addInitScript(() => Object.defineProperty(navigator, "onLine", {value: false}));
+  await page.route("**/socket.io/**", route => route.abort());
+  await page.routeWebSocket("**/socket.io/**", socket => socket.close());
+  await page.route(api + "/api/v2/catalog/terms/current?**", route => offline
+    ? route.fulfill({status: 503, json: {message: "暂时无法加载学期"}}) : route.continue());
+  await page.goto(origin + "/?mode=student");
+  const retry = page.getByRole("button", {name: "重新核对", exact: true});
+  await expect(retry).toBeVisible();
+  expect(paths).not.toContain("/api/v2/publications/feed");
+  offline = false;
+  await page.getByRole("button", {name: "更多", exact: true}).click();
+  await page.getByText("刷新作业", {exact: true}).click();
+  await expect(page.locator(".student-empty-state")).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  expect(paths).toContain("/api/v2/publications/feed");
+});
+
 test("first selection retries missing schools and course options without reopening the dialog", async ({page}) => {
   await page.addInitScript(() => localStorage.clear());
   let empty = true, offline = true;

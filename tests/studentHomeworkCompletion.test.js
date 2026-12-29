@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  hasPendingCompletions,
   isStudentHomeworkCompleted,
   isStudentHomeworkUpdatedAfterCompletion,
   loadStudentHomeworkCompletions,
@@ -46,4 +47,46 @@ test("completion statistics ignore notices", () => {
 test("invalid stored data is ignored", () => {
   const storage = fakeStorage({"classworks-v2-student-homework-completions": "not-json"});
   assert.deepEqual(loadStudentHomeworkCompletions(storage), {});
+  setStudentHomeworkCompleted(assignment, true, storage);
+  assert.equal(hasPendingCompletions(storage), false);
+  assert.equal(isStudentHomeworkCompleted(assignment, loadStudentHomeworkCompletions(storage)), true);
+});
+
+test("failed completion changes retain cancellations and merge other tabs' newer revisions", () => {
+  const storage = fakeStorage();
+  const {setItem} = storage;
+  const second = {...assignment, id: "second"};
+  const third = {...assignment, id: "third"};
+  setStudentHomeworkCompleted(assignment, true, storage);
+  storage.setItem = () => { throw new Error("full"); };
+  setStudentHomeworkCompleted(assignment, false, storage);
+  setStudentHomeworkCompleted(second, true, storage);
+  const local = loadStudentHomeworkCompletions(storage);
+  assert.equal(hasPendingCompletions(storage), true);
+  assert.equal(isStudentHomeworkCompleted(assignment, local), false);
+  assert.equal(isStudentHomeworkCompleted(second, local), true);
+  const newer = {...second, revision: 3};
+  const otherTab = {getItem: storage.getItem, setItem};
+  setStudentHomeworkCompleted(newer, true, otherTab);
+  storage.setItem = setItem;
+  setStudentHomeworkCompleted(third, true, storage);
+  assert.equal(hasPendingCompletions(storage), false);
+  setStudentHomeworkCompleted(second, false, storage);
+  const result = loadStudentHomeworkCompletions(otherTab);
+  assert.equal(isStudentHomeworkCompleted(assignment, result), false);
+  assert.equal(isStudentHomeworkCompleted(newer, result), true);
+  assert.equal(isStudentHomeworkCompleted(third, result), true);
+});
+
+test("an unreadable completion store does not get overwritten with a partial list", () => {
+  const storage = fakeStorage();
+  setStudentHomeworkCompleted(assignment, true, storage);
+  const {getItem} = storage;
+  storage.getItem = () => { throw new Error("unavailable"); };
+  const second = {...assignment, id: "second"};
+  setStudentHomeworkCompleted(second, true, storage);
+  storage.getItem = getItem;
+  const records = loadStudentHomeworkCompletions(storage);
+  assert.equal(isStudentHomeworkCompleted(assignment, records), true);
+  assert.equal(isStudentHomeworkCompleted(second, records), true);
 });
