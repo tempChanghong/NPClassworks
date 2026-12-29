@@ -21,7 +21,6 @@
       >
         <component
           :is="Component"
-          v-if="!hideLockedManagement"
           :key="route.path"
         />
       </transition>
@@ -42,21 +41,13 @@ import RateLimitModal from "@/components/RateLimitModal.vue";
 import PwaLifecyclePrompt from "@/components/v2/PwaLifecyclePrompt.vue";
 import ActionDialogHost from "@/components/common/ActionDialogHost.vue";
 import AppRecoveryDialog from "@/components/common/AppRecoveryDialog.vue";
-import {useRoute, useRouter} from "vue-router";
-import {useClassworksV2Store} from "@/stores/classworksV2";
-import {installScreenSessionLifecycle} from "@/utils/screenSessionLifecycle";
-import {screenExitState} from "@/utils/screenTemporaryExit";
+import {useRoute} from "vue-router";
 import {isSchoolManagementPath} from "@/utils/schoolManagementEntry.js";
 import {watchAccountSessionChange} from "@/utils/classworksV2Client";
 import {settleActionDialog} from "@/utils/actionDialog";
 import {findBackgroundPreset, loadPresetBackground, pruneBackgroundCache} from "@/utils/backgroundPresets";
 
 const currentRoute = useRoute();
-const router = useRouter();
-const store = useClassworksV2Store();
-const hideLockedManagement = computed(() => isSchoolManagementPath(currentRoute.path)
-  && screenExitState.value.bound && !screenExitState.value.unlocked);
-let stopScreenLifecycle;
 const managementSessionRevision = ref(0);
 let stopWatchingAccount;
 
@@ -162,7 +153,6 @@ const onAppInstalled = () => {
 };
 
 onMounted(() => {
-  stopScreenLifecycle = installScreenSessionLifecycle({router, store});
   stopWatchingAccount = watchAccountSessionChange(({wasSignedIn, external}) => {
     // The local sign-in form completes its own bootstrap. Other session boundaries
     // discard the old operator's entire management view, keeping the original URL.
@@ -191,7 +181,6 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  stopScreenLifecycle?.();
   stopWatchingAccount?.();
   if (unwatchSettings) unwatchSettings();
   window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);

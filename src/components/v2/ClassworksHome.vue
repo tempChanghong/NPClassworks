@@ -1,6 +1,5 @@
 <template>
   <v-app-bar
-    v-if="mode !== 'screen' || !store.screenSession"
     class="classworks-app-bar px-2"
     :class="{'classworks-app-bar--with-nav': showMainNavigation}"
     color="surface"
@@ -45,13 +44,6 @@
           </span>
         </v-badge>
       </v-btn>
-      <v-btn
-        title="班级大屏"
-        value="screen"
-      >
-        <v-icon icon="mdi-monitor-dashboard" />
-        <span class="classworks-mode-nav__label">大屏</span>
-      </v-btn>
     </v-btn-toggle>
     <v-btn
       v-if="showMainNavigation"
@@ -65,38 +57,10 @@
   <v-container
     class="classworks-v2-page py-6"
     :class="{
-      'classworks-v2-page--screen': mode === 'screen',
       'classworks-v2-page--student-mobile': mode === 'student' && isCompactStudent,
     }"
     fluid
   >
-    <v-alert
-      v-if="screenTemporarilyUnlocked"
-      class="mb-4 screen-temporary-unlock"
-      color="warning"
-      icon="mdi-lock-open-outline"
-      variant="tonal"
-    >
-      <div class="d-flex align-center flex-wrap ga-3">
-        <div>
-          <div class="font-weight-bold">
-            大屏已临时退出 · 剩余 {{ screenUnlockRemainingLabel }}
-          </div>
-          <div class="text-caption">
-            到时、刷新或手动返回后，会退出本机教师账号并返回大屏；定时噪声监测仍保持运行。
-          </div>
-        </div>
-        <v-spacer />
-        <v-btn
-          color="warning"
-          prepend-icon="mdi-monitor-lock"
-          variant="flat"
-          @click="returnToScreen"
-        >
-          立即返回大屏
-        </v-btn>
-      </div>
-    </v-alert>
     <v-btn
       v-if="showOobeBack"
       class="mb-4"
@@ -107,6 +71,10 @@
       返回选择使用方式
     </v-btn>
 
+    <RetiredScreenWork
+      v-if="pendingScreenWork || route.query.recover === 'local'"
+      :pending="pendingScreenWork"
+    />
     <v-progress-linear
       v-if="!appReady"
       aria-label="正在确认使用方式"
@@ -124,14 +92,6 @@
         @retry="retrySchools"
       />
     </ClassworksOobe>
-
-    <ScreenOobeChecklist
-      v-else-if="screenOobePending && store.screenSession"
-      :binding-id="store.screenSession.binding.id"
-      :class-name="store.screenSession.binding.administrativeClass?.name"
-      :screen-name="store.screenSession.binding.name"
-      @complete="finishScreenOobe"
-    />
 
     <template v-else-if="mode === 'student'">
       <div class="classworks-overview mb-6">
@@ -304,16 +264,6 @@
       </v-alert>
 
       <v-alert
-        v-if="store.screenError"
-        class="mb-5"
-        closable
-        type="warning"
-        variant="tonal"
-      >
-        {{ store.screenError }}
-      </v-alert>
-
-      <v-alert
         v-if="store.studentError"
         class="mb-5"
         closable
@@ -434,37 +384,6 @@
       </template>
     </template>
 
-    <template v-else-if="mode === 'screen'">
-      <ClassroomScreenView
-        v-if="store.screenSession"
-        :scheduled-display-blocked="screenOobePending || screenTemporarilyUnlocked || screenComposerDialog || trashOpen || historyDialog || classroomToolsDialog || screenExitDialog || publicationResultDialog || notificationDeliveryDialog || changePinDialog || store.selectionDialog"
-        @trash="openTrash"
-        @create="openScreenComposer()"
-        @edit="openScreenComposer"
-        @history="openHistory($event, 'screen')"
-        @settings="openSettings('screen')"
-        @tools="openClassroomTools()"
-        @noise="openClassroomTools('noise')"
-        @attendance="openClassroomTools('attendance')"
-        @copy-board="copyScreenBoardToToday"
-        @diagnostics="openScreenDiagnosticDialog"
-        @exit="openScreenExitDialog"
-      />
-      <SchoolListFeedback
-        v-if="!store.screenSession"
-        :error="Boolean(schoolListError)"
-        :message="schoolListMessage"
-        @retry="retrySchools"
-      />
-      <ScreenAccountLogin
-        v-if="!store.screenSession"
-        :error="store.screenError"
-        :loading="store.screenLoading"
-        :schools="schoolListReady ? store.schools : []"
-        @login="loginScreen"
-      />
-    </template>
-
     <template v-else>
       <v-progress-linear
         v-if="store.teacherLoading"
@@ -573,7 +492,7 @@
               登录
             </v-btn>
             <div class="text-caption text-medium-emphasis text-center mt-3">
-              {{ screenTemporarilyUnlocked ? "本次登录会在临时退出结束时退出。" : "登录状态默认在本设备保留 180 天。" }}连续输错时，请稍后再试。
+              登录状态默认在本设备保留 180 天。连续输错时，请稍后再试。
             </div>
           </template>
           <v-alert
@@ -801,23 +720,9 @@
   <class-selection-dialog
     v-model="store.selectionDialog"
   />
-  <ClassroomToolsDialog
-    v-if="classroomToolsDialog"
-    v-model="classroomToolsDialog"
-    :initial-tool="classroomToolsInitialTool"
-  />
   <HomeworkTrashDialog
     ref="trashDialog"
     :mode="mode"
-    @visibility="trashOpen = $event"
-    @deleted="closeDeletedEditor"
-  />
-  <screen-homework-dialog
-    v-if="screenComposerDialog"
-    v-model="screenComposerDialog"
-    :publication="screenEditingPublication"
-    @trash="openTrash"
-    @saved="showScreenSavedMessage"
   />
   <publication-history-dialog
     v-if="historyDialog"
@@ -877,50 +782,6 @@
       </v-card-actions>
     </v-card>
   </v-dialog>
-  <v-dialog
-    v-model="screenExitDialog"
-    max-width="500"
-  >
-    <v-card class="rounded-xl">
-      <v-card-title class="pa-5 pb-2">
-        {{ screenProtectedAction === "diagnostics" ? "下载大屏本机诊断包" : "临时退出班级大屏" }}
-      </v-card-title>
-      <v-card-text class="px-5">
-        <v-alert
-          class="mb-4"
-          type="info"
-          variant="tonal"
-        >
-          {{ screenProtectedAction === "diagnostics"
-            ? "输入本大屏 PIN 后，将下载这台一体机的脱敏运行记录与性能基线。"
-            : "输入大屏 PIN 后，可临时使用“看作业”和“教师”页面，有效期为 15 分钟。" }}
-        </v-alert>
-        <v-text-field
-          v-model="screenExitPin"
-          autofocus
-          :error-messages="screenExitError"
-          label="本大屏 PIN"
-          prepend-inner-icon="mdi-lock-outline"
-          type="password"
-          variant="outlined"
-          @keyup.enter="performScreenProtectedAction"
-        />
-      </v-card-text>
-      <v-card-actions class="px-5 pb-5">
-        <v-spacer />
-        <v-btn @click="screenExitDialog = false">
-          取消
-        </v-btn>
-        <v-btn
-          color="primary"
-          :loading="screenExitBusy"
-          @click="performScreenProtectedAction"
-        >
-          {{ screenProtectedAction === "diagnostics" ? "验证并下载" : "验证并退出" }}
-        </v-btn>
-      </v-card-actions>
-    </v-card>
-  </v-dialog>
   <v-snackbar
     v-model="snackbar"
     :color="snackbarColor"
@@ -968,10 +829,8 @@ import {
   startOAuthLogin,
 } from "@/utils/classworksV2Client";
 import ClassSelectionDialog from "@/components/v2/ClassSelectionDialog.vue";
-import ScreenAccountLogin from "@/components/v2/ScreenAccountLogin.vue";
 import ClassroomTimeCard from "@/components/v2/ClassroomTimeCard.vue";
 import HomeworkTrashDialog from "@/components/v2/HomeworkTrashDialog.vue";
-import ClassroomScreenView from "@/components/v2/ClassroomScreenView.vue";
 import HomeworkSubjectStatus from "@/components/v2/HomeworkSubjectStatus.vue";
 import HomeworkWeekButton from "@/components/v2/HomeworkWeekButton.vue";
 import HomeworkHolidayButton from "@/components/v2/HomeworkHolidayButton.vue";
@@ -982,36 +841,30 @@ import OrganizedHomeworkFeed from "@/components/v2/OrganizedHomeworkFeed.vue";
 import BoardDateNavigator from "@/components/v2/BoardDateNavigator.vue";
 import ClassworksOobe from "@/components/v2/ClassworksOobe.vue";
 import SchoolListFeedback from "@/components/v2/SchoolListFeedback.vue";
-import ScreenOobeChecklist from "@/components/v2/ScreenOobeChecklist.vue";
-import {boardDateRelativeLabel} from "@/utils/boardDate";
 import {useCurrentBoardDate} from "@/composables/useCurrentBoardDate";
+import {boardDateRelativeLabel} from "@/utils/boardDate";
 import {todayActionCenter} from "@/utils/teacherActionCenter";
-import {beginScreenTemporaryExit, endScreenTemporaryExit, readScreenTemporaryExit, screenExitState} from "@/utils/screenTemporaryExit";
 import {
-  screenHomeworkSaveFeedback,
   teacherPublicationSaveFeedback,
 } from "@/utils/screenSaveFeedback";
 import {isPublicationRevisionConflict} from "@/utils/publicationConflict";
-import packageInfo from "../../../package.json";
-import {createDiagnosticBundle, downloadDiagnosticBundle} from "@/utils/localDiagnostics";
 import {getServerUrl} from "@/utils/socketClient";
 import {confirmAction} from "@/utils/actionDialog";
 import {schoolManagementEntryPath} from "@/utils/schoolManagementEntry.js";
 import {
   CLASSWORKS_OOBE_VERSION,
   completeClassworksOobe,
-  completeScreenOobe,
-  isScreenOobeComplete,
   loadClassworksOobeState,
   rememberClassworksOobeRole,
   saveClassworksOobeState,
 } from "@/utils/classworksOobe";
 
-const ClassroomToolsDialog = defineAsyncComponent(() => import("@/components/v2/ClassroomToolsDialog.vue"));
+import {hasRetiredWork} from "@/utils/retireBrowserScreen";
+const pendingScreenWork = ref(hasRetiredWork());
+const RetiredScreenWork = defineAsyncComponent(() => import("@/components/v2/RetiredScreenWork.vue"));
 const PublicationComposer = defineAsyncComponent(() => import("@/components/v2/PublicationComposer.vue"));
 const TeacherPublicationManager = defineAsyncComponent(() => import("@/components/v2/TeacherPublicationManager.vue"));
 const TeacherActionCenter = defineAsyncComponent(() => import("@/components/v2/TeacherActionCenter.vue"));
-const ScreenHomeworkDialog = defineAsyncComponent(() => import("@/components/v2/ScreenHomeworkDialog.vue"));
 const PublicationHistoryDialog = defineAsyncComponent(() => import("@/components/v2/PublicationHistoryDialog.vue"));
 const NotificationDeliveryDialog = defineAsyncComponent(() => import("@/components/v2/NotificationDeliveryDialog.vue"));
 const PublicationResultDialog = defineAsyncComponent(() => import("@/components/v2/PublicationResultDialog.vue"));
@@ -1053,7 +906,6 @@ const providersLoading = ref(false);
 const appReady = ref(false);
 const oobeState = ref(loadClassworksOobeState());
 const oobeLanding = ref(false);
-const screenOobePending = ref(false);
 const snackbar = ref(false);
 const snackbarText = ref("");
 const snackbarDetail = ref("");
@@ -1073,36 +925,16 @@ const changePinBusy = ref(false);
 const currentPin = ref("");
 const newPin = ref("");
 const trashDialog = ref(null);
-const trashOpen = ref(false);
 function openTrash(item) { trashDialog.value.open(item); }
-function closeDeletedEditor(id) {
-  if (screenEditingPublication.value?.id !== id) return;
-  screenComposerDialog.value = false;
-  screenEditingPublication.value = null;
-}
-const screenComposerDialog = ref(false);
-const screenEditingPublication = ref(null);
 const historyDialog = ref(false);
 const historyPublication = ref(null);
 const historyMode = ref("teacher");
-const classroomToolsDialog = ref(false);
-const classroomToolsInitialTool = ref("");
-function openClassroomTools(tool = "") {
-  classroomToolsInitialTool.value = tool;
-  classroomToolsDialog.value = true;
-}
 const notificationDeliveryDialog = ref(false);
 const deliveryPublication = ref(null);
 const publicationResultDialog = ref(false);
 const publicationResult = ref({});
-const screenExitDialog = ref(false);
-const screenExitPin = ref("");
-const screenExitError = ref("");
-const screenExitBusy = ref(false);
-const screenProtectedAction = ref("exit");
-const screenTemporarilyUnlocked = computed(() => screenExitState.value.unlocked);
-const screenUnlockRemainingSeconds = computed(() => screenExitState.value.remainingSeconds);
 const currentBoardDay = useCurrentBoardDate();
+const boardDateLabel = computed(() => boardDateRelativeLabel(store.boardDate, currentBoardDay.value));
 const todayTeacherActions = computed(() => todayActionCenter(store.teacherActionCenter, currentBoardDay.value));
 const showTeacherRecords = computed(() => !isCompactTeacher.value || teacherTask.value === "records" ||
   (teacherTask.value === "actions" && !todayTeacherActions.value.summary.total));
@@ -1140,20 +972,14 @@ const canOpenAdmin = computed(() => store.schoolMemberships.some((membership) =>
 const showMainNavigation = computed(() => Boolean(
   appReady.value &&
   !oobeLanding.value &&
-  !screenOobePending.value &&
   (
     oobeState.value.completed ||
     store.isTeacherSignedIn ||
-    store.selection.administrativeClassId ||
-    store.screenSession
-  ) &&
-  (!store.screenSession || screenTemporarilyUnlocked.value),
+    store.selection.administrativeClassId),
 ));
 const showOobeBack = computed(() => Boolean(
   appReady.value &&
   !oobeLanding.value &&
-  !screenOobePending.value &&
-  !store.screenSession &&
   !oobeState.value.completed,
 ));
 
@@ -1172,14 +998,8 @@ const mobileSelectionDescription = computed(() => {
     ? "全科随行政班"
     : "可在更多中核对走班";
 });
-const boardDateLabel = computed(() => boardDateRelativeLabel(store.boardDate, currentBoardDay.value));
-const screenUnlockRemainingLabel = computed(() => {
-  const minutes = Math.floor(screenUnlockRemainingSeconds.value / 60);
-  const seconds = screenUnlockRemainingSeconds.value % 60;
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-});
-
 function beginOobeRole(role) {
+  if (!["teacher", "student"].includes(role)) return;
   oobeState.value = rememberClassworksOobeRole(role);
   oobeLanding.value = false;
   mode.value = role;
@@ -1204,13 +1024,6 @@ function finishRoleOobe(role) {
     delete nextQuery.oobe;
     router.replace({path: "/", query: nextQuery});
   }
-}
-
-function finishScreenOobe() {
-  const bindingId = store.screenSession?.binding?.id;
-  if (bindingId) completeScreenOobe(bindingId);
-  finishRoleOobe("screen");
-  screenOobePending.value = false;
 }
 
 function openSettings(context = mode.value) {
@@ -1239,7 +1052,7 @@ async function confirmTeacherLeave() {
 onBeforeRouteLeave(confirmTeacherLeave);
 
 async function requestModeChange(role) {
-  if (role && role !== mode.value && await confirmTeacherLeave()) mode.value = role;
+  if (["teacher", "student"].includes(role) && role !== mode.value && await confirmTeacherLeave()) mode.value = role;
 }
 
 async function signOutTeacher() {
@@ -1256,7 +1069,6 @@ watch(activeRole, async (role, previous, onCleanup) => {
     store.clearTeacherSessionState();
   }
   if (role !== "student") store.selectionDialog = false;
-  if (role === "screen" && screenTemporarilyUnlocked.value) endScreenTemporaryExit();
   const feed = store.setFeedAudience(role);
   if (!role) return;
   if (previous && route.query.mode && route.query.mode !== role) {
@@ -1267,7 +1079,7 @@ watch(activeRole, async (role, previous, onCleanup) => {
   const startup = role === "teacher" ? store.bootstrapTeacher() : feed;
   store.startRealtime({activeRole: () => activeRole.value, startup});
   await startup;
-  if (!current || role !== "student" || screenTemporarilyUnlocked.value ||
+  if (!current || role !== "student" ||
     store.studentError || store.studentRecovery) return;
   if (!store.selection.administrativeClassId || !oobeState.value.completed) store.selectionDialog = true;
   else if (oobeState.value.roleHint !== "student") finishRoleOobe("student");
@@ -1276,7 +1088,6 @@ watch(activeRole, async (role, previous, onCleanup) => {
 // These entry points used to get the school picker as a side effect of
 // bootstrapping the student board. They need only the public school list.
 const needsPublicSchools = computed(() => appReady.value && (oobeLanding.value ||
-  (mode.value === "screen" && !store.screenSession) ||
   showTeacherLogin.value));
 function retrySchools() {
   if (schoolListMessage.value) schoolListAttempt.value++;
@@ -1302,25 +1113,6 @@ watch([needsPublicSchools, schoolListAttempt], async ([needed], _, onCleanup) =>
 watch(() => store.schools, (schools) => {
   if (!schools.some(school => school.id === loginSchoolId.value)) loginSchoolId.value = schools[0]?.id || "";
 }, {deep: true, immediate: true});
-watch(screenTemporarilyUnlocked, (unlocked) => {
-  if (!unlocked && store.screenSession) {
-    mode.value = "screen";
-    store.selectionDialog = false;
-  }
-});
-watch(() => store.screenSession, (session, previous) => {
-  if (!appReady.value) return;
-  if (session && mode.value !== "screen" && !screenTemporarilyUnlocked.value) mode.value = "screen";
-  else if (session && !previous && mode.value === "screen" && !screenTemporarilyUnlocked.value) {
-    // The operator can select screen mode before this browser has an authenticated binding.
-    void store.setFeedAudience("screen");
-  }
-  if (session && !screenTemporarilyUnlocked.value) {
-    oobeLanding.value = false;
-    screenOobePending.value = !isScreenOobeComplete(session.binding.id);
-  }
-  if (!session && mode.value === "screen") mode.value = "student";
-});
 watch(() => store.account, (account) => {
   if (account && activeRole.value === "teacher") finishRoleOobe("teacher");
   if (!account) cancelTeacherEditor();
@@ -1340,7 +1132,7 @@ async (needed, _, onCleanup) => {
   finally { if (current) providersLoading.value = false; }
 });
 watch(() => store.selection.administrativeClassId, (administrativeClassId) => {
-  if (administrativeClassId && mode.value === "student" && !screenTemporarilyUnlocked.value) {
+  if (administrativeClassId && mode.value === "student") {
     finishRoleOobe("student");
   }
 });
@@ -1360,26 +1152,20 @@ watch(() => appReady.value && !oobeLanding.value && mode.value === "teacher" && 
 
 let disposed = false;
 let stopWatchingAccount;
-onMounted(async () => {
+onMounted(() => {
+  window.addEventListener("storage", refreshPendingWork);
   stopWatchingAccount = watchAccountSessionChange(({external, wasSignedIn}) => {
     if (external && wasSignedIn) {
       store.clearTeacherSessionState();
     }
   });
-  // Resolve the screen lock first. A token can select a surface but only
-  // bootstrapTeacher may restore an authenticated workspace.
-  await store.bootstrapClassroomScreen({isCurrent: () => !disposed});
-  if (disposed) return;
   const hasSelection = Boolean(store.selection.administrativeClassId);
   const forceOobe = route.query.oobe === "1";
   const state = oobeState.value;
-  if (store.screenSession) {
-    mode.value = screenTemporarilyUnlocked.value ? "student" : "screen";
-    screenOobePending.value = forceOobe || !isScreenOobeComplete(store.screenSession.binding.id);
-  } else if (forceOobe) {
+  if (forceOobe) {
     oobeState.value = saveClassworksOobeState({...state, completed: false});
     oobeLanding.value = true;
-  } else if (["teacher", "student", "screen"].includes(route.query.mode)) {
+  } else if (["teacher", "student"].includes(route.query.mode)) {
     mode.value = route.query.mode;
   } else if (getAccountTokens().accessToken && (!hasSelection || state.roleHint === "teacher")) {
     mode.value = "teacher";
@@ -1394,100 +1180,16 @@ onMounted(async () => {
   appReady.value = true;
 });
 
+function refreshPendingWork() {
+  pendingScreenWork.value = hasRetiredWork();
+}
+
 onUnmounted(() => {
+  window.removeEventListener("storage", refreshPendingWork);
   disposed = true;
   stopWatchingAccount?.();
   store.stopRealtime();
 });
-
-function openScreenExitDialog() {
-  screenProtectedAction.value = "exit";
-  screenExitPin.value = "";
-  screenExitError.value = "";
-  screenExitDialog.value = true;
-}
-
-function openScreenDiagnosticDialog() {
-  screenProtectedAction.value = "diagnostics";
-  screenExitPin.value = "";
-  screenExitError.value = "";
-  screenExitDialog.value = true;
-}
-
-async function returnToScreen() {
-  if (!await confirmTeacherLeave()) return;
-  endScreenTemporaryExit();
-  mode.value = "screen";
-}
-
-async function unlockScreenTemporarily() {
-  if (!screenExitPin.value) {
-    screenExitError.value = "请输入本大屏 PIN";
-    return;
-  }
-  screenExitBusy.value = true;
-  screenExitError.value = "";
-  try {
-    const context = readScreenTemporaryExit();
-    await classworksV2Api.unlockClassroomScreen(screenExitPin.value);
-    beginScreenTemporaryExit(context.token, context.server, context.epoch);
-    screenExitDialog.value = false;
-    screenExitPin.value = "";
-    mode.value = "student";
-    store.selectionDialog = false;
-  } catch (error) {
-    screenExitError.value = describeApiError(error, "PIN 验证失败");
-  } finally {
-    screenExitBusy.value = false;
-  }
-}
-
-async function downloadScreenDiagnostics() {
-  if (!screenExitPin.value) {
-    screenExitError.value = "请输入本大屏 PIN";
-    return;
-  }
-  screenExitBusy.value = true;
-  screenExitError.value = "";
-  try {
-    await classworksV2Api.unlockClassroomScreen(screenExitPin.value);
-    const bundle = await createDiagnosticBundle({
-      app: {name: "NPClassworks", version: packageInfo.version, codename: packageInfo.codename, codenameZh: packageInfo.codenameZh},
-      backendUrl: getServerUrl(),
-      context: {
-        page: "classroom-screen",
-        screenState: {
-          syncState: store.screenSyncState,
-          online: store.screenNetworkOnline,
-          realtimeConnected: store.screenRealtimeConnected,
-          pendingUploads: store.screenPendingUploads.length,
-          lastSyncedAt: store.screenLastSyncedAt,
-          lastHeartbeatAt: store.screenHeartbeatAt,
-          hasSession: Boolean(store.screenSession),
-        },
-      },
-    });
-    downloadDiagnosticBundle(bundle, `npclassworks-screen-diagnostics-${Date.now()}.json`);
-    screenExitDialog.value = false;
-    screenExitPin.value = "";
-    showFeedback({
-      title: "本机诊断包已下载",
-      detail: "文件已脱敏，可交给部署或开发人员排查",
-      color: "info",
-      icon: "mdi-file-check-outline",
-    });
-  } catch (error) {
-    screenExitError.value = describeApiError(error, "PIN 验证失败");
-  } finally {
-    screenExitBusy.value = false;
-  }
-}
-
-function performScreenProtectedAction() {
-  return screenProtectedAction.value === "diagnostics"
-    ? downloadScreenDiagnostics()
-    : unlockScreenTemporarily();
-}
 
 async function loginTeacher() {
   if (!schoolListReady.value || localLoginBusy.value) return;
@@ -1515,26 +1217,6 @@ async function loginTeacher() {
   }
 }
 
-async function loginScreen(input) {
-  if (!schoolListReady.value) return;
-  const school = store.schools.find((item) => item.id === input.schoolId);
-  if (!school) {
-    store.screenError = "请选择学校";
-    return;
-  }
-  try {
-    await store.loginClassroomScreen({
-      schoolCode: school.code,
-      loginCode: input.loginCode,
-      pin: input.pin,
-    });
-    mode.value = "screen";
-    showFeedback({title: "大屏登录成功", detail: "本机以后会自动进入班级大屏"});
-  } catch {
-    // Store keeps the actionable server error visible in the login card.
-  }
-}
-
 async function changePin() {
   if (changePinBusy.value || !await confirmTeacherLeave()) return;
   changePinBusy.value = true;
@@ -1554,16 +1236,6 @@ async function changePin() {
   } finally {
     changePinBusy.value = false;
   }
-}
-
-function openScreenComposer(publication = null) {
-  screenEditingPublication.value = publication;
-  screenComposerDialog.value = true;
-}
-
-function showScreenSavedMessage(publication, context = {}) {
-  screenEditingPublication.value = null;
-  showFeedback(screenHomeworkSaveFeedback(publication, context));
 }
 
 // A list preview is deliberately incomplete. Never seed an editor or an
@@ -1786,7 +1458,7 @@ async function withdrawPublication(publication) {
     await store.withdraw(publication);
     showFeedback({
       title: `${publication.type === "NOTICE" ? "通知" : "作业"}已撤回`,
-      detail: "当前状态：不再向学生端和大屏展示",
+      detail: "当前状态：不再向学生端和班笺展示",
       color: "info",
       icon: "mdi-undo-variant",
     });
@@ -1813,24 +1485,6 @@ async function clonePublication(publication) {
   });
 }
 
-async function copyScreenBoardToToday() {
-  if (!await confirmAction({
-    title: "复制到今天",
-    message: `将${boardDateLabel.value}的作业复制到今天。当天已有的相同作业会自动跳过。`,
-    confirmText: "开始复制",
-  })) return;
-  try {
-    const result = await store.copyScreenBoardToToday();
-    showFeedback({
-      title: `已复制 ${result.createdCount} 项作业`,
-      detail: `跳过 ${result.skippedCount} 项重复作业`,
-      color: "warning",
-      icon: "mdi-content-copy",
-    });
-  } catch {
-    // 大屏错误提示已经给出可操作原因。
-  }
-}
 </script>
 
 <style scoped>
@@ -2118,19 +1772,6 @@ async function copyScreenBoardToToday() {
 <style scoped>
 .classworks-v2-page {
   max-width: 1500px;
-}
-
-.classworks-v2-page--screen {
-  max-width: none;
-  padding-left: clamp(10px, 1vw, 28px) !important;
-  padding-right: clamp(10px, 1vw, 28px) !important;
-  padding-top: clamp(10px, 1vh, 24px) !important;
-}
-
-.screen-temporary-unlock {
-  position: sticky;
-  top: 72px;
-  z-index: 5;
 }
 
 .teacher-login-icon {

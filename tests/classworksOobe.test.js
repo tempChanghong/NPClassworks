@@ -2,8 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   completeClassworksOobe,
-  completeScreenOobe,
-  isScreenOobeComplete,
   loadClassworksOobeState,
   rememberClassworksOobeRole,
   shouldShowClassworksOobe,
@@ -23,7 +21,7 @@ test("fresh browsers show OOBE while recognized users skip it", () => {
   assert.equal(shouldShowClassworksOobe({state: fresh}), true);
   assert.equal(shouldShowClassworksOobe({state: fresh, hasStudentSelection: true}), false);
   assert.equal(shouldShowClassworksOobe({state: fresh, isTeacherSignedIn: true}), false);
-  assert.equal(shouldShowClassworksOobe({state: fresh, hasScreenSession: true}), false);
+  assert.equal(shouldShowClassworksOobe({state: fresh, hasScreenSession: true}), true);
 });
 
 test("OOBE remembers an unfinished role and records completion", () => {
@@ -39,9 +37,8 @@ test("OOBE remembers an unfinished role and records completion", () => {
   });
 });
 
-test("screen setup completion is isolated per classroom binding", () => {
+test("retired role hints never reopen a classroom screen", () => {
   const storage = memoryStorage();
-  completeScreenOobe("screen-a", storage, 1234);
-  assert.equal(isScreenOobeComplete("screen-a", storage), true);
-  assert.equal(isScreenOobeComplete("screen-b", storage), false);
+  storage.setItem("classworks-v2-oobe", JSON.stringify({version: 1, completed: true, roleHint: "screen"}));
+  assert.equal(shouldShowClassworksOobe({state: loadClassworksOobeState(storage)}), true);
 });

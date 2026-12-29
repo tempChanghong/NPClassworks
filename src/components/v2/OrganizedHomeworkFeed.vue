@@ -294,7 +294,6 @@
 <script setup>
 import {computed, onBeforeUnmount, onMounted, ref, useId, watch} from "vue";
 import HomeworkFeedGrid from "@/components/v2/HomeworkFeedGrid.vue";
-import {SCREEN_DISPLAY_DEFAULTS} from "@/utils/screenDisplaySettings";
 import {organizePublicationFeed, publicationFilterOptions} from "@/utils/publicationFeed";
 import {STUDENT_PAGE_SIZE, studentPageItems} from "@/utils/studentFeedPage";
 import {
@@ -307,7 +306,7 @@ import {
 const props = defineProps({
   publications: {type: Array, default: () => []},
   screenMode: Boolean,
-  settings: {type: Object, default: () => ({...SCREEN_DISPLAY_DEFAULTS})},
+  settings: {type: Object, default: () => ({showSecondaryMetadata: true})},
   canEdit: {type: Function, default: () => false},
   excludeUrgentNotices: Boolean,
   completionEnabled: Boolean,

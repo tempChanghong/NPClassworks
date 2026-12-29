@@ -27,7 +27,7 @@ const client = axios.create({
 export const ACCOUNT_REFRESH_TIMEOUT_MS = 10000;
 let accountSessionVersion = 0;
 let refreshingSession = null;
-setSocketCredentialProvider(() => ({accessToken: getAccountTokens().accessToken, screenToken: getClassroomScreenToken()}));
+setSocketCredentialProvider(() => ({accessToken: getAccountTokens().accessToken}));
 
 function accountSession() {
   return {...getAccountTokens(), version: accountSessionVersion, server: baseUrl()};
@@ -370,7 +370,7 @@ client.interceptors.request.use((config) => {
   const screenRequest = config.headers?.["X-Classworks-Screen-Token"];
   const publicRequest = config.url?.startsWith("/api/v2/catalog/") || config.url?.startsWith("/api/v2/setup/") || [
     "/api/v2/publications/feed", "/accounts/oauth/providers", "/accounts/local/status",
-    "/api/v2/setup/status", "/api/v2/classroom-screens/login",
+    "/api/v2/setup/status",
   ].includes(config.url);
   if (!screenRequest && !publicRequest) assertScreenAccountContext();
   const nativeScreenRequest = screenRequest && config.url?.startsWith('/api/v2/npep/screen/');
@@ -809,12 +809,6 @@ export const classworksV2Api = {
       signal,
       params: {_permissionsAt: Date.now()},
     }), "所在学校列表", membership => hasId(membership?.school));
-  },
-  async loginClassroomScreen(input) {
-    const response = await client.post("/api/v2/classroom-screens/login", input);
-    const result = readExpected(response, "大屏登录", value => typeof value?.token === "string" && Boolean(value.token.trim()));
-    saveClassroomScreenToken(result.token);
-    return result;
   },
   async unlockClassroomScreen(pin) {
     return unwrap(await client.post(

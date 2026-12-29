@@ -351,7 +351,7 @@ test("a batch of 105 confirmed notices stays confirmed and silent after screen r
   expect(saved).toHaveLength(105);
 });
 
-test("editing a published normal notice to minor persists the selected priority before screen startup", async ({browser, page, request}) => {
+test("editing a published normal notice to minor persists the selected priority", async ({browser, request}) => {
   await request.post(`${origin}/__test/release`, {data: {release: "previous"}});
   await request.post(`${api}/__test/reset`);
   const created = await request.post(`${api}/api/v2/publications`, {data: {
@@ -372,16 +372,12 @@ test("editing a published normal notice to minor persists the selected priority 
     const composer = editor.locator(".publication-composer");
     await composer.locator(".v-select").filter({hasText: "优先级"}).click();
     await editor.getByRole("option", {name: "次要", exact: true}).click();
-    await expect(composer.getByLabel('网页大屏与 NPEduTools 弹窗提示')).toBeEnabled();
+    await expect(composer.getByLabel('NPEduTools 弹窗提示')).toBeEnabled();
     const saved = editor.waitForResponse(response => response.url() === `${api}/api/v2/publications/${notice.id}` && response.request().method() === "PATCH");
     await composer.getByRole("button", {name: "保存修改", exact: true}).click();
     const response = await saved;
     expect(response.request().postDataJSON().priority).toBe("MINOR");
     expect((await response.json()).data.priority).toBe("MINOR");
-    await page.goto(origin);
-    const popup = page.locator(".screen-notice-popup");
-    await expect(popup).toContainText(notice.content);
-    await expect(popup).toContainText("次要");
   } finally { await teacher.close(); }
 });
 

@@ -117,7 +117,7 @@
                 </SettingRow>
 
                 <SettingRow
-                  description="背景图只保存在当前设备；大屏节能模式会关闭实时模糊。"
+                  description="背景图只保存在当前设备。"
                   title="自定义背景"
                 >
                   <template #scope>
@@ -152,7 +152,6 @@
                     <span>背景模糊</span><strong>{{ appearance.backgroundBlur }}px</strong>
                   </div>
                   <v-slider
-                    :disabled="context === 'screen' && screenSettings.performanceMode === 'efficient'"
                     :model-value="appearance.backgroundBlur"
                     color="primary"
                     hide-details
@@ -288,326 +287,12 @@
               </SettingsPanel>
             </template>
 
-            <template v-else-if="activeSection === 'screen-display'">
-              <SettingsPanel
-                description="只调整当前教室大屏的作业可读性。科目、正文和截止信息会一起调整。"
-                icon="mdi-monitor-eye"
-                title="显示与布局"
-              >
-                <div class="screen-reading-presets">
-                  <div class="setting-slider-label mb-3">
-                    <strong>阅读距离预设</strong>
-                    <ScopeChip type="screen" />
-                  </div>
-                  <v-btn-toggle
-                    class="screen-reading-presets__buttons"
-                    color="primary"
-                    :model-value="screenSettings.fontScale"
-                    variant="outlined"
-                    @update:model-value="$event && saveScreenSetting('fontScale', $event)"
-                  >
-                    <v-btn :value="120">
-                      近距操作
-                    </v-btn>
-                    <v-btn :value="160">
-                      普通教室
-                    </v-btn>
-                    <v-btn :value="200">
-                      后排阅读
-                    </v-btn>
-                  </v-btn-toggle>
-                  <div
-                    class="screen-reading-preview"
-                    :style="{'--screen-preview-scale': screenSettings.fontScale / 100}"
-                  >
-                    <strong>数学 · 今日作业</strong>
-                    <p>完成课本第 86 页习题，写出关键步骤。</p>
-                    <small>明日 08:00 截止</small>
-                  </div>
-                  <div class="text-caption text-medium-emphasis mt-2">
-                    预设是起点；请在教室后排核对实际大小，再用下方滑块微调。
-                  </div>
-                </div>
-                <div class="setting-slider-label">
-                  <span>作业字号微调</span><strong>{{ screenSettings.fontScale }}%</strong>
-                </div>
-                <v-slider
-                  :model-value="screenSettings.fontScale"
-                  color="primary"
-                  hide-details
-                  :max="200"
-                  :min="90"
-                  :step="10"
-                  thumb-label
-                  @update:model-value="saveScreenSetting('fontScale', $event)"
-                />
-                <div class="text-caption text-medium-emphasis mb-5">
-                  大屏上仍可使用 Ctrl + 加号/减号快速调整。
-                </div>
-
-                <SettingRow
-                  description="紧凑模式可以在一屏中展示更多作业。"
-                  title="空间密度"
-                >
-                  <template #scope>
-                    <ScopeChip type="screen" />
-                  </template>
-                  <v-btn-toggle
-                    :model-value="screenSettings.density"
-                    color="primary"
-                    mandatory
-                    variant="outlined"
-                    @update:model-value="saveScreenSetting('density', $event)"
-                  >
-                    <v-btn value="compact">
-                      紧凑
-                    </v-btn>
-                    <v-btn value="comfortable">
-                      舒适
-                    </v-btn>
-                  </v-btn-toggle>
-                </SettingRow>
-
-                <SettingRow
-                  description="自动模式会在 1080P、2K 和 4K 上分别限制合理的最大列数。"
-                  title="卡片列数"
-                >
-                  <template #scope>
-                    <ScopeChip type="screen" />
-                  </template>
-                  <v-btn-toggle
-                    class="column-toggle"
-                    :model-value="screenSettings.columns"
-                    color="primary"
-                    mandatory
-                    variant="outlined"
-                    @update:model-value="saveScreenSetting('columns', $event)"
-                  >
-                    <v-btn value="auto">
-                      自动
-                    </v-btn>
-                    <v-btn
-                      v-for="column in 5"
-                      :key="column"
-                      :value="String(column)"
-                    >
-                      {{ column }}
-                    </v-btn>
-                  </v-btn-toggle>
-                </SettingRow>
-
-                <SettingRow
-                  description="把常用录入按钮放在更容易触及的位置；默认位于屏幕底部中央。"
-                  title="录入按钮位置"
-                >
-                  <template #scope>
-                    <ScopeChip type="screen" />
-                  </template>
-                  <v-btn-toggle
-                    :model-value="screenSettings.actionPosition"
-                    color="primary"
-                    mandatory
-                    variant="outlined"
-                    @update:model-value="saveScreenSetting('actionPosition', $event)"
-                  >
-                    <v-btn value="left">
-                      左侧
-                    </v-btn>
-                    <v-btn value="center">
-                      中央
-                    </v-btn>
-                    <v-btn value="right">
-                      右侧
-                    </v-btn>
-                  </v-btn-toggle>
-                </SettingRow>
-
-                <SettingRow
-                  description="隐藏发布来源和发布时间可以进一步压缩卡片。"
-                  title="次要信息"
-                >
-                  <template #scope>
-                    <ScopeChip type="screen" />
-                  </template>
-                  <v-switch
-                    :model-value="screenSettings.showSecondaryMetadata"
-                    color="primary"
-                    hide-details
-                    @update:model-value="saveScreenSetting('showSecondaryMetadata', $event)"
-                  />
-                </SettingRow>
-              </SettingsPanel>
-            </template>
-
-            <template v-else-if="activeSection === 'screen-notifications'">
-              <SettingsPanel
-                description="普通和重要通知使用温和提示音；只有紧急通知使用警报并显示醒目横幅。"
-                icon="mdi-bell-outline"
-                title="通知与声音"
-              >
-                <SettingRow
-                  description="普通和重要通知使用温和提示音，紧急通知使用警报音。"
-                  title="新通知声音"
-                >
-                  <template #scope>
-                    <ScopeChip type="screen" />
-                  </template>
-                  <v-switch
-                    :model-value="screenSettings.urgentNoticeSound"
-                    color="error"
-                    hide-details
-                    @update:model-value="saveScreenSetting('urgentNoticeSound', $event)"
-                  />
-                </SettingRow>
-                <SettingRow
-                  description="播放普通通知使用的温和提示音，并启用当前浏览器的声音。"
-                  title="测试并启用声音"
-                >
-                  <template #scope>
-                    <ScopeChip type="device" />
-                  </template>
-                  <v-btn
-                    prepend-icon="mdi-volume-high"
-                    variant="tonal"
-                    @click="testNotificationSound"
-                  >
-                    播放测试音
-                  </v-btn>
-                </SettingRow>
-                <SettingRow
-                  :description="`页面失焦时额外显示 Windows 通知；${notificationPermissionLabel}`"
-                  title="后台系统通知"
-                >
-                  <template #scope>
-                    <ScopeChip type="screen" />
-                  </template>
-                  <div class="d-flex align-center ga-2">
-                    <v-btn
-                      v-if="notificationPermission === 'default'"
-                      prepend-icon="mdi-bell-check-outline"
-                      variant="tonal"
-                      @click="enableSystemNotifications"
-                    >
-                      授予权限
-                    </v-btn>
-                    <v-chip
-                      v-else-if="notificationPermission === 'denied'"
-                      color="warning"
-                      prepend-icon="mdi-bell-off-outline"
-                      variant="tonal"
-                    >
-                      请在浏览器站点设置中允许
-                    </v-chip>
-                    <v-switch
-                      :disabled="notificationPermission !== 'granted'"
-                      :model-value="screenSettings.backgroundSystemNotification"
-                      color="primary"
-                      hide-details
-                      @update:model-value="saveScreenSetting('backgroundSystemNotification', $event)"
-                    />
-                  </div>
-                </SettingRow>
-              </SettingsPanel>
-            </template>
-
-            <template v-else-if="activeSection === 'screen-performance'">
-              <SettingsPanel
-                description="节能模式适合长期运行的一体机；标准模式允许更多背景效果。"
-                icon="mdi-speedometer-slow"
-                title="性能与屏幕保护"
-              >
-                <SettingRow
-                  description="节能模式关闭实时背景模糊和非必要合成效果。"
-                  title="性能模式"
-                >
-                  <template #scope>
-                    <ScopeChip type="screen" />
-                  </template>
-                  <v-btn-toggle
-                    :model-value="screenSettings.performanceMode"
-                    color="primary"
-                    mandatory
-                    variant="outlined"
-                    @update:model-value="saveScreenSetting('performanceMode', $event)"
-                  >
-                    <v-btn
-                      prepend-icon="mdi-leaf"
-                      value="efficient"
-                    >
-                      节能
-                    </v-btn>
-                    <v-btn
-                      prepend-icon="mdi-auto-fix"
-                      value="standard"
-                    >
-                      标准
-                    </v-btn>
-                  </v-btn-toggle>
-                </SettingRow>
-                <SettingRow
-                  description="每 5 分钟移动 1～2 像素，降低固定画面长时间停留。"
-                  title="防烧屏轻微位移"
-                >
-                  <template #scope>
-                    <ScopeChip type="screen" />
-                  </template>
-                  <v-switch
-                    :model-value="screenSettings.antiBurnInShift"
-                    color="primary"
-                    hide-details
-                    @update:model-value="saveScreenSetting('antiBurnInShift', $event)"
-                  />
-                </SettingRow>
-              </SettingsPanel>
-            </template>
-
-            <template v-else-if="activeSection === 'classroom-tools'">
-              <SettingsPanel
-                description="选择课堂工具入口中显示的功能。"
-                icon="mdi-toolbox-outline"
-                title="课堂工具"
-              >
-                <SettingRow
-                  v-for="tool in classroomTools"
-                  :key="tool.id"
-                  :description="tool.description"
-                  :title="tool.title"
-                >
-                  <template #scope>
-                    <ScopeChip type="screen" />
-                  </template>
-                  <v-switch
-                    :model-value="toolSettings.enabledToolIds.includes(tool.id)"
-                    color="primary"
-                    hide-details
-                    @update:model-value="setToolEnabled(tool.id, $event)"
-                  />
-                </SettingRow>
-              </SettingsPanel>
-            </template>
-
             <template v-else-if="activeSection === 'device'">
               <SettingsPanel
                 description="查看当前设备状态并处理应用更新。"
                 icon="mdi-devices"
                 title="设备与维护"
               >
-                <SettingRow
-                  v-if="context === 'screen'"
-                  :description="`${screenWorkspaceCount} 个相关教学空间`"
-                  title="大屏绑定"
-                >
-                  <template #scope>
-                    <ScopeChip type="screen" />
-                  </template>
-                  <v-chip
-                    color="success"
-                    prepend-icon="mdi-monitor-lock"
-                    variant="tonal"
-                  >
-                    {{ screenClassName }}
-                  </v-chip>
-                </SettingRow>
                 <SettingRow
                   :description="storageDescription"
                   title="本机存储使用"
@@ -633,7 +318,7 @@
                   </v-btn>
                 </SettingRow>
                 <SettingRow
-                  description="重新选择设备用途，并检查大屏的声音、通知、麦克风和字号设置。"
+                  description="重新选择学生或教师入口。"
                   title="重新运行首次设置"
                 >
                   <template #scope>
@@ -648,7 +333,7 @@
                   </v-btn>
                 </SettingRow>
                 <SettingRow
-                  description="清理可重新下载的页面资源。选班、登录和大屏绑定将保留。"
+                  description="清理可重新下载的页面资源。选班和登录将保留。"
                   title="清理资源缓存"
                 >
                   <template #scope>
@@ -668,7 +353,7 @@
 
             <LocalDiagnosticPanel
               v-else-if="activeSection === 'diagnostics'"
-              :allow-school-attachment="context !== 'screen'"
+              allow-school-attachment
               page="settings-diagnostics"
             />
             <AboutNpClassworks v-else />
@@ -692,7 +377,8 @@
 </template>
 
 <script setup>
-import {computed, onMounted, onUnmounted, reactive, ref, watch} from "vue";
+import {computed, onMounted, reactive, ref, watch} from "vue";
+import {getAccountTokens} from "@/utils/classworksV2Client";
 import {appReloadBlockReason, requestAppReload} from "@/utils/appReloadProtection";
 import {useRoute, useRouter} from "vue-router";
 import {useClassworksV2Store} from "@/stores/classworksV2";
@@ -704,19 +390,6 @@ import ScopeChip from "@/components/v2/settings/ScopeChip.vue";
 import AboutNpClassworks from "@/components/v2/settings/AboutNpClassworks.vue";
 import LocalDiagnosticPanel from "@/components/admin/LocalDiagnosticPanel.vue";
 import {getSetting, setSetting} from "@/utils/settings";
-import {playProminentNotificationSound} from "@/utils/prominentNotificationSound";
-import {screenNotificationSoundProfile} from "@/utils/notificationAlerts";
-import {
-  loadScreenDisplaySettings,
-  saveScreenDisplaySettings,
-  SCREEN_DISPLAY_DEFAULTS,
-} from "@/utils/screenDisplaySettings";
-import {
-  CLASSROOM_TOOL_DEFAULTS,
-  loadClassroomToolSettings,
-  saveClassroomToolSettings,
-} from "@/utils/classroomToolSettings";
-import {resetScreenOobe} from "@/utils/classworksOobe";
 import {confirmAction} from "@/utils/actionDialog";
 import {clearApplicationResourceCaches} from "@/utils/appRecovery";
 import {schoolManagementEntryPath} from "@/utils/schoolManagementEntry.js";
@@ -730,23 +403,13 @@ const activeSection = ref(String(route.query.section || "appearance"));
 const snackbar = ref(false);
 const snackbarText = ref("");
 const storageEstimate = ref(null);
-const notificationPermission = ref(typeof Notification === "undefined" ? "unsupported" : Notification.permission);
-const notificationPermissionLabel = computed(() => ({
-  granted: "Windows 通知权限已授予",
-  denied: "Windows 通知权限已被浏览器阻止",
-  default: "尚未授予 Windows 通知权限",
-  unsupported: "当前浏览器不支持系统通知",
-}[notificationPermission.value]));
-
-const requestedContext = computed(() => ["student", "teacher", "screen"].includes(String(route.query.context))
+const context = computed(() => ["student", "teacher"].includes(String(route.query.context))
   ? String(route.query.context)
-  : "student");
-const context = computed(() => store.screenSession ? "screen" : requestedContext.value);
-const contextLabel = computed(() => ({student: "学生", teacher: "教师", screen: "班级大屏"}[context.value]));
+  : getAccountTokens().accessToken ? "teacher" : "student");
+const contextLabel = computed(() => ({student: "学生", teacher: "教师"}[context.value]));
 const contextIcon = computed(() => ({
   student: "mdi-book-open-variant",
   teacher: "mdi-account-tie-outline",
-  screen: "mdi-monitor-dashboard",
 }[context.value]));
 
 const appearance = reactive({
@@ -755,14 +418,6 @@ const appearance = reactive({
   backgroundBlur: getSetting("background.blur"),
   backgroundOpacity: getSetting("background.opacity"),
 });
-const screenSettings = ref({...SCREEN_DISPLAY_DEFAULTS});
-const toolSettings = ref({...CLASSROOM_TOOL_DEFAULTS, enabledToolIds: [...CLASSROOM_TOOL_DEFAULTS.enabledToolIds]});
-const bindingId = computed(() => store.screenSession?.binding?.id || "");
-
-const classroomTools = [
-  {id: "attendance", title: "考勤", description: "记录缺勤、迟到和不参与学生。"},
-];
-
 const commonItems = [
   {id: "appearance", title: "外观", icon: "mdi-palette-outline"},
 ];
@@ -771,14 +426,6 @@ const navItems = computed(() => {
     {id: "device", title: "设备与维护", icon: "mdi-devices"},
     {id: "diagnostics", title: "故障诊断", icon: "mdi-file-cog-outline"},
     {id: "about", title: "关于", icon: "mdi-information-outline"},
-  ];
-  if (context.value === "screen") return [
-    ...commonItems,
-    {id: "screen-display", title: "显示与布局", icon: "mdi-monitor-eye"},
-    {id: "screen-notifications", title: "通知与声音", icon: "mdi-bell-outline"},
-    {id: "screen-performance", title: "性能与屏保", icon: "mdi-speedometer-slow"},
-    {id: "classroom-tools", title: "课堂工具", icon: "mdi-toolbox-outline"},
-    ...maintenance,
   ];
   if (context.value === "teacher") return [
     ...commonItems,
@@ -802,8 +449,6 @@ const teacherTargetPreferencesDescription = computed(() => {
   const preferences = store.teacherTargetPreferences;
   return `已收藏 ${preferences.favorites.length} 组，保留 ${preferences.recent.length} 条最近使用记录；登录同一教师账号可跨设备使用`;
 });
-const screenClassName = computed(() => store.screenSession?.binding?.administrativeClass?.name || "班级大屏");
-const screenWorkspaceCount = computed(() => store.screenSession?.workspaces?.length || 0);
 const storageDescription = computed(() => {
   if (!storageEstimate.value) return "浏览器未提供存储统计";
   const used = (storageEstimate.value.usage / 1024 / 1024).toFixed(1);
@@ -815,24 +460,10 @@ watch(navItems, (items) => {
   if (!items.some((item) => item.id === activeSection.value)) activeSection.value = items[0]?.id || "appearance";
 }, {immediate: true});
 
-watch(bindingId, (id) => {
-  if (!id) return;
-  screenSettings.value = loadScreenDisplaySettings(id);
-  toolSettings.value = loadClassroomToolSettings(id);
-}, {immediate: true});
-
-watch(() => [context.value, screenSettings.value.performanceMode], () => {
-  document.body.classList.toggle(
-    "classworks-screen-efficient",
-    context.value === "screen" && screenSettings.value.performanceMode === "efficient",
-  );
-}, {immediate: true});
-
 onMounted(async () => {
   const bootstrap = {
     student: () => store.bootstrapStudent({promptForSelection: false}),
     teacher: () => store.bootstrapTeacher(),
-    screen: () => store.bootstrapClassroomScreen(),
   }[context.value];
   try {
     await bootstrap();
@@ -843,7 +474,6 @@ onMounted(async () => {
   loading.value = false;
 });
 
-onUnmounted(() => document.body.classList.remove("classworks-screen-efficient"));
 
 function notify(message) {
   snackbarText.value = message;
@@ -860,50 +490,6 @@ function saveAppearance(field, value) {
   if (!setSetting(mapping[field], value)) return;
   appearance[field] = value;
   notify("已保存到当前设备");
-}
-
-function saveScreenSetting(field, value) {
-  screenSettings.value = saveScreenDisplaySettings(bindingId.value, {
-    ...screenSettings.value,
-    [field]: value,
-  });
-  notify("当前大屏设置已保存");
-}
-
-async function testNotificationSound() {
-  try {
-    const profile = screenNotificationSoundProfile({priority: "NORMAL"}, {
-      singleSound: getSetting("notification.singleSound"),
-      urgentSound: getSetting("notification.urgentSound"),
-    });
-    const playback = await playProminentNotificationSound(profile.filename, {
-      gainValue: profile.gainValue,
-    });
-    if (!playback) throw new Error("提示音未能播放");
-    notify("测试音已播放");
-  } catch {
-    notify("浏览器阻止了声音播放，请检查站点声音权限");
-  }
-}
-
-async function enableSystemNotifications() {
-  if (typeof Notification === "undefined") {
-    notificationPermission.value = "unsupported";
-    notify("当前浏览器不支持 Windows 系统通知");
-    return;
-  }
-  notificationPermission.value = await Notification.requestPermission();
-  notify(notificationPermission.value === "granted"
-    ? "Windows 系统通知已启用"
-    : "系统通知未获授权，应用内提示音不受影响");
-}
-
-function setToolEnabled(id, enabled) {
-  const ids = new Set(toolSettings.value.enabledToolIds);
-  if (enabled) ids.add(id);
-  else ids.delete(id);
-  toolSettings.value = saveClassroomToolSettings(bindingId.value, {enabledToolIds: [...ids]});
-  notify("课堂工具设置已保存");
 }
 
 function goBack() {
@@ -926,7 +512,6 @@ function reloadApp() {
 }
 
 function restartOobe() {
-  if (bindingId.value) resetScreenOobe(bindingId.value);
   router.push({path: "/", query: {oobe: "1"}});
 }
 
@@ -937,7 +522,7 @@ async function clearResourceCaches() {
   if (reason) return notify(reason);
   if (!await confirmAction({
     title: "清理页面资源缓存",
-    message: "下次使用时会重新下载按需资源。离线启动文件、选班、登录、草稿和大屏绑定都会保留。",
+    message: "下次使用时会重新下载按需资源。离线启动文件、选班、登录和草稿都会保留。",
     confirmText: "清理缓存",
     color: "warning",
   })) return;
@@ -1001,19 +586,6 @@ async function clearResourceCaches() {
 .scope-chip--warning { background: rgba(var(--v-theme-warning), 0.14); color: rgb(var(--v-theme-warning)); }
 .settings-subsection { background: rgba(var(--v-theme-on-surface), 0.035); border-radius: 14px; margin: 4px 0 22px; padding: 20px; }
 .setting-slider-label { align-items: center; display: flex; justify-content: space-between; }
-.screen-reading-presets { padding: 20px 0 24px; }
-.screen-reading-presets__buttons { flex-wrap: wrap; height: auto; }
-.screen-reading-preview {
-  background: rgb(var(--v-theme-background));
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 14px;
-  margin-top: 16px;
-  overflow-wrap: anywhere;
-  padding: 16px 18px;
-}
-.screen-reading-preview strong { display: block; font-size: calc(1.05rem * var(--screen-preview-scale)); }
-.screen-reading-preview p { font-size: calc(1.1rem * var(--screen-preview-scale)); line-height: 1.55; margin: 8px 0; }
-.screen-reading-preview small { font-size: calc(0.85rem * var(--screen-preview-scale)); }
 .column-toggle { flex-wrap: wrap; height: auto; }
 
 @media (max-width: 900px) {

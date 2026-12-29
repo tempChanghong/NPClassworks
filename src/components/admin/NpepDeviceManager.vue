@@ -534,7 +534,7 @@
         <v-card-text>
           <p>{{ schoolName }} · {{ revoking.deviceName }} · {{ bindingName(revoking) }}</p>
           <p class="mt-3">
-            撤销后，这台 NPEduTools 不能继续上报状态，重新使用需要再次配对。网页大屏账号和 PIN 不受影响。
+            撤销后，这台 NPEduTools 不能继续上报状态，重新使用需要再次配对。班笺账号和 PIN 不受影响。
           </p>
         </v-card-text>
         <v-card-actions>

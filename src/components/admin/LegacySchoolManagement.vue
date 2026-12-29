@@ -750,6 +750,7 @@
             />
 
             <AdminHomeworkQuickInputs :manager="homeworkSettingsManager" />
+            <AdminHomeworkQuickDeadlines :manager="homeworkSettingsManager" />
 
             <v-row>
               <v-col
@@ -1033,7 +1034,7 @@
                     {{ selectedSchool?.school.name || '未选择学校' }} · {{ selectedTermName }}
                   </div>
                   <div class="text-body-2 text-medium-emphasis mt-1">
-                    大屏绑定可按原班核对，调班目标为已启用学期的有效行政班。解除浏览器绑定只影响网页登录；原生设备配对请前往「大屏互联」。
+                    解除设备绑定会使该账号当前的班笺或历史网页会话失效。NPEduTools 配对请前往「大屏互联」。
                   </div>
                 </div>
               </v-card-text>
@@ -1048,10 +1049,6 @@
               :target-term-id="pageScope.screenTarget ? selectedTermId : ''"
               @clear-target="clearOverviewScreenTarget"
             />
-            <div class="text-overline text-medium-emphasis mt-7 mb-2">
-              全校作业设置
-            </div>
-            <AdminHomeworkQuickDeadlines :manager="homeworkSettingsManager" />
           </template>
         </v-window-item>
 
@@ -2024,12 +2021,12 @@ const currentSectionHasUnsavedChanges = computed(() => {
   if (tab.value === 'terms') return termWriting.value || termActivationDialog.value ||
     Boolean(termDraftBaseline.value && termDraftBaseline.value !== termDraftSignature());
   if (tab.value.startsWith("npep-") && npepDirty.value) return true;
-  // Quick settings are shared by the screen and teacher panels, and stay editable during saving.
+  // Both school-wide homework presets are edited in the teacher panel.
   if (homeworkSettingsSnapshot.value && homeworkSettingsValue() !== homeworkSettingsSnapshot.value) return true;
   if (tab.value === "organization") return archivedOrganizationDirty.value || organizationText.value !== organizationTextSnapshot.value ||
     `${organizationAuthMode.value}:${organizationAllowOAuth.value}` !== organizationAuthSnapshot || Boolean(organizationSharedPassword.value);
   if (tab.value === "teachers") {
-    return hasHomeworkSettingChanges("quickInputs") || Boolean(
+    return hasHomeworkSettingChanges("quickInputs") || hasHomeworkSettingChanges("quickDeadlines") || Boolean(
       teacherEmail.value || teacherUsername.value || teacherName.value || teacherPin.value ||
       selectedWorkspaceCodes.value.length || assignmentBatchText.value.trim()
     );
@@ -2037,7 +2034,7 @@ const currentSectionHasUnsavedChanges = computed(() => {
   if (tab.value === "accounts") {
     return Boolean(newAdminUsername.value || newAdminName.value || newAdminPin.value);
   }
-  if (tab.value === "screens") return screenHasUnsavedChanges.value || hasHomeworkSettingChanges("quickDeadlines");
+  if (tab.value === "screens") return screenHasUnsavedChanges.value;
   return false;
 });
 
@@ -3159,7 +3156,7 @@ watch(tab, (_, previous) => {
 function loadAdminSummaries() {
   if (interceptSection.value) return;
   if (screenWorkspace.value) loadScreenAccounts();
-  if (screenWorkspace.value || tab.value === "teachers" && legacySectionReady.value && !pageScopeIssue.value && !pageScope.value.teachingTarget)
+  if (tab.value === "teachers" && legacySectionReady.value && !pageScopeIssue.value && !pageScope.value.teachingTarget)
     loadSchoolHomeworkSettings();
 }
 watch(selectedSchoolId, () => {

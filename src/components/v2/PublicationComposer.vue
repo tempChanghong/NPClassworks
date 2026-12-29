@@ -357,8 +357,8 @@
         :model-value="form.priority !== 'MINOR' || form.popupEnabled"
         :disabled="form.priority !== 'MINOR'"
         color="primary"
-        label="网页大屏与 NPEduTools 弹窗提示"
-        :hint="form.priority === 'MINOR' ? '此开关同时控制网页大屏与已连接的 NPEduTools；关闭后仍可接收通知，网页使用 Teams 默认提示音' : '普通、重要、紧急通知在网页大屏与已连接的 NPEduTools 中均须弹窗提示'"
+        label="NPEduTools 弹窗提示"
+        :hint="form.priority === 'MINOR' ? '关闭后仍可收到通知' : '普通、重要、紧急通知会在已连接的 NPEduTools 中弹窗提示'"
         persistent-hint
         class="mb-4"
         @update:model-value="form.popupEnabled = $event"
@@ -583,7 +583,7 @@
         variant="tonal"
         @click="openScreenPreview"
       >
-        预览大屏效果
+        预览作业
       </v-btn>
       <v-btn
         v-if="isEditing"

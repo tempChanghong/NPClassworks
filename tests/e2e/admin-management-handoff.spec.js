@@ -548,30 +548,17 @@ for (const [name, policy, message, probes] of fallbacks) test(`school management
   } finally { await context.close(); }
 });
 
-test('a locked screen cannot open the guide and temporary access expires there without losing the binding', async ({browser}) => {
-  const {context, page, trace} = await prepare(browser, {localStorage: screenStorage});
-  await context.route(api + '/api/v2/classroom-screens/unlock', route => route.fulfill({json: {data: {unlocked: true}}}));
+test('a retired screen no longer locks management or promotes temporary access', async ({browser}) => {
+  const {context, page, trace} = await prepare(browser, {localStorage: [
+    ...screenStorage, ...teacherStorage.slice(0, 2),
+    {name: 'classworks-v2-screen-temporary-exit', value: '{"id":"old"}'},
+  ]});
   try {
     await page.goto(origin + '/school-management');
-    await expect(page).toHaveURL(origin + '/');
-    expect(trace.deployments).toBe(0);
-    await page.clock.install({time: new Date('2026-11-24T12:00:00+08:00')});
-    await page.getByRole('button', {name: '更多', exact: true}).click();
-    await page.getByText('临时退出大屏', {exact: true}).click();
-    const dialog = page.getByRole('dialog');
-    await dialog.getByLabel('本大屏 PIN', {exact: false}).fill('1234');
-    await dialog.getByRole('button', {name: '验证并退出'}).click();
-    await expect(page.locator('.screen-temporary-unlock')).toBeVisible();
-    await page.evaluate(tokens => {
-      for (const {name, value} of tokens) localStorage.setItem(name, value);
-    }, teacherStorage.slice(0, 2));
-    await page.goto(origin + '/school-management');
-    await chooseSchool(page, alpha);
-    await page.clock.fastForward(16 * 60 * 1000);
-    await expect(page).toHaveURL(origin + '/');
-    await expect(page.getByRole('button', {name: '录入作业', exact: true}).first()).toBeVisible();
+    await expect(page).toHaveURL(origin + '/school-management');
+    await chooseSchool(page, alpha, true);
     expect(await page.evaluate(() => ['classworks-v2-access-token', 'classworks-v2-refresh-token', 'classworks-v2-screen-token']
-      .map(key => localStorage.getItem(key)))).toEqual([null, null, 'screen-token']);
+      .map(key => localStorage.getItem(key)))).toEqual([null, null, null]);
     expect(trace.errors).toEqual([]);
   } finally { await context.close(); }
 });

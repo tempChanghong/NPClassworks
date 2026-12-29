@@ -194,7 +194,6 @@ import {computed, nextTick, onBeforeUnmount, onMounted, ref, watch} from "vue";
 import {isNoHomework} from "@/utils/noHomework";
 import {
   calculateScreenFeedColumns,
-  SCREEN_DISPLAY_DEFAULTS,
   sanitizeScreenDisplaySettings,
 } from "@/utils/screenDisplaySettings";
 import {assignmentDueState} from "@/utils/publicationFeed";
@@ -208,7 +207,7 @@ const props = defineProps({
   publications: {type: Array, default: () => []},
   screenMode: Boolean,
   previewMode: Boolean,
-  settings: {type: Object, default: () => ({...SCREEN_DISPLAY_DEFAULTS})},
+  settings: {type: Object, default: () => ({showSecondaryMetadata: true})},
   canEdit: {type: Function, default: () => false},
   currentTime: {type: [Date, Number, String], default: () => new Date()},
   completionEnabled: Boolean,
@@ -236,13 +235,15 @@ let resizeFrame;
 const resizeQueue = new Set();
 const contentOwners = new WeakMap();
 
-const normalizedSettings = computed(() => sanitizeScreenDisplaySettings(props.settings));
 const gridStyle = computed(() => {
-  const settings = normalizedSettings.value;
+  if (!props.screenMode) return {
+    "--feed-columns": "repeat(auto-fit, minmax(min(100%, 360px), 1fr))",
+  };
+  const settings = sanitizeScreenDisplaySettings(props.settings);
   const width = containerWidth.value || window.innerWidth;
   const autoColumns = calculateScreenFeedColumns(width, settings.fontScale);
   return {
-    "--screen-font-scale": props.screenMode ? settings.fontScale / 100 : 1,
+    "--screen-font-scale": settings.fontScale / 100,
     "--feed-columns": settings.columns === "auto"
       ? `repeat(${autoColumns}, minmax(0, 1fr))`
       : `repeat(${settings.columns}, minmax(0, 1fr))`,
@@ -389,7 +390,7 @@ function targetNames(publication) {
 .homework-feed-grid {
   display: grid;
   gap: 20px;
-  grid-auto-flow: dense;
+  grid-auto-flow: row;
   grid-auto-rows: 1px;
   align-items: start;
   grid-template-columns: var(--feed-columns, repeat(auto-fit, minmax(min(100%, 420px), 1fr)));
@@ -468,7 +469,6 @@ function targetNames(publication) {
   font-size: calc(1.1rem * var(--screen-font-scale));
   line-height: 1.55;
 }
-.screen-feed { grid-auto-flow: row; }
 .screen-feed .publication-metadata {
   flex: 1 1 300px;
   min-width: 0;

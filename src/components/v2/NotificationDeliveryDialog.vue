@@ -73,7 +73,7 @@
             NPEduTools 通知回执
           </h3>
           <p class="text-caption text-medium-emphasis">
-            与网页大屏分别记录；展示或手动关闭不代表人员已读。
+            与历史网页回执分别记录。展示或手动关闭不代表人员已读。
           </p>
           <v-alert
             v-if="nativeNoticeLimit"

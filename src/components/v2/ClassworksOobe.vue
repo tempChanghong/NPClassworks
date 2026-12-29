@@ -53,50 +53,17 @@
         <span class="oobe-role-card__description">登录一次，管理自己负责的全部行政班和走班。</span>
         <span class="oobe-role-card__action">教师登录 <v-icon icon="mdi-arrow-right" /></span>
       </button>
-
-      <button
-        class="oobe-role-card"
-        type="button"
-        @click="$emit('select', 'screen')"
-      >
-        <v-avatar
-          color="info"
-          size="58"
-          variant="tonal"
-        >
-          <v-icon
-            icon="mdi-monitor-dashboard"
-            size="32"
-          />
-        </v-avatar>
-        <span class="oobe-role-card__title">班级大屏</span>
-        <span class="oobe-role-card__description">使用学校分配的大屏账号激活这台一体机。</span>
-        <span class="oobe-role-card__action">激活大屏 <v-icon icon="mdi-arrow-right" /></span>
-      </button>
-
-      <button
-        class="oobe-role-card oobe-role-card--admin"
-        type="button"
-        @click="$emit('admin')"
-      >
-        <v-avatar
-          color="warning"
-          size="58"
-          variant="tonal"
-        >
-          <v-icon
-            icon="mdi-shield-account-outline"
-            size="32"
-          />
-        </v-avatar>
-        <span class="oobe-role-card__title">学校管理员</span>
-        <span class="oobe-role-card__description">使用 Windows 管理端配置班级、教师账号和教室大屏。</span>
-        <span class="oobe-role-card__action">查看管理入口 <v-icon icon="mdi-open-in-new" /></span>
-      </button>
     </div>
 
     <div class="text-caption text-medium-emphasis text-center mt-6">
-      之后可以在页面顶部切换学生和教师模式；班级大屏需验证 PIN 后才能临时退出。
+      可随时在页面顶部切换学生和教师模式。
+      <v-btn
+        variant="text"
+        size="small"
+        @click="$emit('admin')"
+      >
+        学校管理员
+      </v-btn>
     </div>
   </section>
 </template>
@@ -161,7 +128,6 @@ defineEmits(["select", "admin"]);
   gap: 5px;
   margin-top: 18px;
 }
-.oobe-role-card--admin { background: rgba(var(--v-theme-warning), 0.045); }
 @media (max-width: 760px) {
   .oobe-shell { margin-top: 14px; }
   .oobe-role-grid { grid-template-columns: 1fr; }
