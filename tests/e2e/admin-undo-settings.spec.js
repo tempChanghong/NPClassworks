@@ -120,7 +120,7 @@ for (const width of [1440, 540]) for (const outcome of ['success', 'failure']) {
       quickDeadlines: [{label: '明早', dayOffset: 1, time: '07:30'}],
       quickInputs: [{label: '练习', text: '完成练习', group: '常用', subjectIds: [], insertMode: 'INLINE'}],
     };
-    const s = await openAdmin(browser, width, 'OWNER', settings, 'screens', async context => {
+    const s = await openAdmin(browser, width, 'OWNER', settings, 'teachers', async context => {
       await context.route(`${api}/api/v2/admin/schools/school/homework-settings`, async route => {
         if (route.request().method() === 'GET') {
           reads++;
@@ -145,10 +145,11 @@ for (const width of [1440, 540]) for (const outcome of ['success', 'failure']) {
       expect(writes).toEqual([{requestId: expect.any(String), expectedVersions: {quickDeadlines: 1},
         quickDeadlines: [{label: '新截止时间', dayOffset: 1, time: '07:30'}]}]);
       const confirmLeave = s.page.getByRole('dialog').getByRole('button', {name: '放弃并离开', exact: true});
-      await navigate(s.page, '教师分配');
-      await confirmLeave.click();
-      await expect(s.page.locator('.v-card-title', {hasText: '作业快捷输入'})).toBeVisible();
       await navigate(s.page, '大屏设备');
+      await confirmLeave.click();
+      await expect(s.page.locator('.admin-entity-list .v-list-item').filter({hasText: '一班大屏'})).toBeVisible();
+      await expect(card).toHaveCount(0);
+      await navigate(s.page, '教师分配');
       await confirmLeave.click();
       await expect(save).toHaveClass(/v-btn--loading/);
       expect(reads).toBe(originalReads);
