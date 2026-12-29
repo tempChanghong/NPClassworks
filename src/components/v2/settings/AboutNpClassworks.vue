@@ -27,7 +27,10 @@
               prepend-icon="mdi-tag-outline"
               variant="tonal"
             >
-              v{{ packageInfo.version }} · {{ packageInfo.codename }}（{{ packageInfo.codenameZh }}）
+              {{ packageInfo.releaseName }} · {{ packageInfo.codename }}（{{ packageInfo.codenameZh }}）
+            </v-chip>
+            <v-chip variant="tonal">
+              v{{ packageInfo.version }}
             </v-chip>
             <v-chip
               prepend-icon="mdi-web"
