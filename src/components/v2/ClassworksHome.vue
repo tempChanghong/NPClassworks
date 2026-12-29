@@ -587,6 +587,31 @@
           />
         </div>
 
+        <v-alert
+          v-if="teacherComposer?.interruptedLabel"
+          class="mb-4"
+          type="warning"
+          variant="tonal"
+        >
+          「{{ teacherComposer.interruptedLabel }}」未收到保存成功的回执。请先核对发布记录，输入仅保留在当前页面。
+          <div class="d-flex flex-wrap ga-2 mt-2">
+            <v-btn
+              :disabled="teacherComposer.requestBusy"
+              variant="tonal"
+              @click="teacherComposer.recoverInterrupted()"
+            >
+              找回上次输入
+            </v-btn>
+            <v-btn
+              :disabled="teacherComposer.requestBusy"
+              variant="text"
+              @click="teacherComposer.discardInterrupted()"
+            >
+              放弃上次输入
+            </v-btn>
+          </div>
+        </v-alert>
+
         <v-btn-toggle
           v-if="isCompactTeacher"
           :model-value="teacherTask"
@@ -663,6 +688,7 @@
             lg="7"
           >
             <publication-composer
+              :key="store.account?.id"
               ref="teacherComposer"
               :confirm-after-save="certifyAfterEditPublicationId === editingPublication?.id"
               :editing-publication="editingPublication"
@@ -670,6 +696,7 @@
               @draft-blocked="showDraftProblem"
               @published="showPublishedMessage"
               @reload-latest="editingPublication = $event"
+              @resume-failed="resumeFailedSubmission"
             />
           </v-col>
           <v-col
@@ -880,7 +907,7 @@ import {
 } from "@/utils/screenSaveFeedback";
 import {isPublicationRevisionConflict} from "@/utils/publicationConflict";
 import {getServerUrl} from "@/utils/socketClient";
-import {confirmAction} from "@/utils/actionDialog";
+import {confirmAction, settleActionDialog} from "@/utils/actionDialog";
 import {schoolManagementEntryPath} from "@/utils/schoolManagementEntry.js";
 import {
   CLASSWORKS_OOBE_VERSION,
@@ -957,7 +984,9 @@ function openTeacherTool() {
 
 const teacherTask = ref("records");
 const initialTaskPending = ref(true);
+const teacherActionBusyId = ref("");
 watch(() => store.teacherSessionVersion, () => {
+  teacherActionBusyId.value = "";
   teacherTask.value = "records";
   initialTaskPending.value = true;
 });
@@ -967,7 +996,6 @@ watch(() => store.teacherActionCenter, center => {
   initialTaskPending.value = false;
   if (todayActionCenter(center, currentBoardDay.value).summary?.total) teacherTask.value = "actions";
 });
-const teacherActionBusyId = ref("");
 const loginSchoolId = ref("");
 const loginUsername = ref("");
 const loginPassword = ref("");
@@ -1104,6 +1132,19 @@ function showDraftProblem(message) {
 
 async function confirmTeacherLeave() {
   const editor = teacherComposer.value;
+  if (editor?.interruptedLabel && !editor.requestBusy) {
+    const leave = await confirmAction({
+      title: "还有上次提交的输入未处理",
+      message: "离开后将无法找回这份输入。请先核对发布记录，或返回工作台找回。",
+      confirmText: "放弃上次输入并继续", cancelText: "返回工作台", color: "error",
+    });
+    if (!leave || disposed || editor !== teacherComposer.value) return false;
+  }
+  return confirmEditorSwitch();
+}
+
+async function confirmEditorSwitch() {
+  const editor = teacherComposer.value;
   if (editor?.requestBusy || changePinBusy.value) {
     showFeedback({title: "请等待当前操作完成", color: "warning", icon: "mdi-file-clock-outline"});
     return false;
@@ -1190,7 +1231,16 @@ watch(() => store.schools, (schools) => {
 }, {deep: true, immediate: true});
 watch(() => store.account, (account) => {
   if (account && activeRole.value === "teacher") finishRoleOobe("teacher");
-  if (!account) cancelTeacherEditor();
+});
+watch(() => store.account?.id, (id, previous) => {
+  if (!previous || id === previous) return;
+  if (mode.value === "teacher") settleActionDialog(false);
+  historyDialog.value = notificationDeliveryDialog.value = publicationResultDialog.value = false;
+  historyPublication.value = deliveryPublication.value = null;
+  publicationResult.value = {};
+  teacherTool.value = "";
+  snackbar.value = false;
+  cancelTeacherEditor();
 });
 // Discovery is optional for password login and runs only for OAuth schools.
 watch(() => showTeacherLogin.value && !oobeLanding.value &&
@@ -1231,7 +1281,7 @@ let stopWatchingAccount;
 onMounted(() => {
   window.addEventListener("storage", refreshPendingWork);
   stopWatchingAccount = watchAccountSessionChange(({external, wasSignedIn}) => {
-    if (external && wasSignedIn) {
+    if (wasSignedIn && (external || !getAccountTokens().accessToken)) {
       store.clearTeacherSessionState();
     }
   });
@@ -1371,18 +1421,20 @@ function openNotificationDelivery(publication) {
 async function openTeacherEditor(publication, {certifyAfterSave = false} = {}) {
   const resumeDraft = teacherComposer.value?.hasUnsavedChanges && editingPublication.value?.id === publication.id;
   if (resumeDraft && teacherComposer.value.requestBusy) {
+    void teacherComposer.value.reviewNewerRevision(publication);
     showFeedback({title: "请等待当前操作完成", color: "warning", icon: "mdi-file-clock-outline"});
     return;
   }
   if (!resumeDraft) {
     // Only an in-place editor switch keeps the previous request and its receipt alive.
-    if (!teacherComposer.value?.canSwitchDuringSave && !await confirmTeacherLeave()) return;
+    if (!teacherComposer.value?.canSwitchDuringSave && !await confirmEditorSwitch()) return;
     editingPublication.value = publication;
   }
   certifyAfterEditPublicationId.value = certifyAfterSave ? publication.id : "";
   teacherTask.value = "compose";
   await nextTick();
   teacherComposer.value?.$el?.scrollIntoView({behavior: "smooth", block: "start"});
+  if (resumeDraft) void teacherComposer.value?.reviewNewerRevision(publication);
   if (certifyAfterSave) {
     showFeedback({
       title: "已进入修改并确认流程",
@@ -1393,6 +1445,12 @@ async function openTeacherEditor(publication, {certifyAfterSave = false} = {}) {
   }
 }
 
+function resumeFailedSubmission(base, confirmAfterSave) {
+  editingPublication.value = base;
+  certifyAfterEditPublicationId.value = confirmAfterSave && base ? base.id : "";
+  teacherTask.value = "compose";
+}
+
 function cancelTeacherEditor() {
   editingPublication.value = null;
   certifyAfterEditPublicationId.value = "";
@@ -1401,6 +1459,7 @@ function cancelTeacherEditor() {
 function handleHistoryChanged(publication) {
   const restored = publication.revision !== historyPublication.value?.revision;
   historyPublication.value = publication;
+  if (restored) void teacherComposer.value?.reviewNewerRevision(publication);
   showFeedback(restored
     ? {
         title: "历史版本已恢复",
@@ -1414,17 +1473,28 @@ function handleHistoryChanged(publication) {
       });
 }
 
+function captureTeacherSession() {
+  const version = store.teacherSessionVersion;
+  const accountId = store.account?.id;
+  const server = getServerUrl();
+  return () => !disposed && activeRole.value === "teacher" && store.isTeacherSignedIn &&
+    version === store.teacherSessionVersion && accountId === store.account?.id && server === getServerUrl();
+}
+
 async function certifyPublication(publication) {
+  const current = captureTeacherSession();
   try {
     const certified = await store.certify(publication);
+    if (!current()) return;
     showFeedback({
       title: "当前版本已通过教师确认",
       detail: `版本 ${certified.revision} · 待处理事项已完成`,
       icon: "mdi-check-decagram-outline",
     });
   } catch (error) {
-    if (isPublicationRevisionConflict(error)) {
+    if (current() && isPublicationRevisionConflict(error)) {
       await store.refreshTeacherLists();
+      if (!current()) return;
       showFeedback({
         title: "没有确认旧版本",
         detail: "内容已被其他设备修改，请检查最新版本",
@@ -1436,17 +1506,20 @@ async function certifyPublication(publication) {
 }
 
 async function certifyActionItem(item) {
+  const current = captureTeacherSession();
   teacherActionBusyId.value = item.id;
   try {
     const certified = await store.certify(item.publication);
+    if (!current()) return;
     showFeedback({
       title: "当前版本已通过教师确认",
       detail: `版本 ${certified.revision} · 待处理事项已完成`,
       icon: "mdi-check-decagram-outline",
     });
   } catch (error) {
-    if (isPublicationRevisionConflict(error)) {
+    if (current() && isPublicationRevisionConflict(error)) {
       await store.refreshTeacherActionCenter({force: true});
+      if (!current()) return;
       showFeedback({
         title: "没有确认旧版本",
         detail: "内容刚刚发生变化，请重新检查最新版本",
@@ -1455,11 +1528,12 @@ async function certifyActionItem(item) {
       });
     }
   } finally {
-    teacherActionBusyId.value = "";
+    if (current() && teacherActionBusyId.value === item.id) teacherActionBusyId.value = "";
   }
 }
 
 async function restoreActionItem(item) {
+  const current = captureTeacherSession();
   const revision = item.lastCertifiedRevision?.revision;
   if (!revision) return;
   if (!await confirmAction({
@@ -1467,18 +1541,21 @@ async function restoreActionItem(item) {
     message: `将版本 #${revision} 恢复为当前内容。现有内容仍会保留在版本历史中。`,
     confirmText: "确认恢复",
     color: "warning",
-  })) return;
+  }) || !current()) return;
   teacherActionBusyId.value = item.id;
   try {
-    await store.restoreRevision(item.publication, revision, "teacher");
+    const restored = await store.restoreRevision(item.publication, revision, "teacher");
+    if (!current()) return;
+    if (restored) void teacherComposer.value?.reviewNewerRevision(restored);
     showFeedback({
       title: `已恢复教师确认版本 #${revision}`,
       detail: "当前状态：教师已确认 · 原来的当前版本仍保留在历史中",
       icon: "mdi-backup-restore",
     });
   } catch (error) {
-    if (isPublicationRevisionConflict(error)) {
+    if (current() && isPublicationRevisionConflict(error)) {
       await store.refreshTeacherActionCenter({force: true});
+      if (!current()) return;
       showFeedback({
         title: "没有恢复旧版本",
         detail: "当前内容已发生变化，请在待处理中心重新比较版本",
@@ -1487,7 +1564,7 @@ async function restoreActionItem(item) {
       });
     }
   } finally {
-    teacherActionBusyId.value = "";
+    if (current() && teacherActionBusyId.value === item.id) teacherActionBusyId.value = "";
   }
 }
 
@@ -1500,18 +1577,24 @@ async function showPublishedMessage(publication, context = {}) {
   }
 
   if (shouldCertify) {
+    const current = captureTeacherSession();
     try {
       const certified = await store.certify(publication);
+      if (!current()) return;
       showFeedback({
         title: "修改已保存并通过教师确认",
         detail: `版本 ${certified.revision || publication.revision} · 待处理事项已完成`,
         icon: "mdi-file-check-outline",
       });
-      publicationResult.value = certified;
-      publicationResultDialog.value = context.clearEditor !== false;
+      if (context.clearEditor !== false && !editingPublication.value && !teacherComposer.value?.hasUnsavedChanges) {
+        publicationResult.value = certified;
+        publicationResultDialog.value = true;
+      }
     } catch (error) {
+      if (!current()) return;
       if (isPublicationRevisionConflict(error)) {
         await store.refreshTeacherLists();
+        if (!current()) return;
         showFeedback({
           title: "修改已保存，但未完成确认",
           detail: "保存后内容又被其他设备修改，请在待处理中心检查最新版本",
@@ -1543,14 +1626,16 @@ function inspectResultDelivery(publication) {
 }
 
 async function withdrawPublication(publication) {
+  const current = captureTeacherSession();
   if (!await confirmAction({
     title: "撤回发布内容",
-    message: `确定撤回“${publication.title || publication.content.slice(0, 20)}”吗？`,
+    message: `确定撤回“${publication.title || publication.content?.slice(0, 20) || "未命名草稿"}”吗？`,
     confirmText: "确认撤回",
     color: "warning",
-  })) return;
+  }) || !current()) return;
   try {
     await store.withdraw(publication);
+    if (!current()) return;
     showFeedback({
       title: `${publication.type === "NOTICE" ? "通知" : "作业"}已撤回`,
       detail: "当前状态：不再向学生端和班笺展示",
@@ -1558,8 +1643,9 @@ async function withdrawPublication(publication) {
       icon: "mdi-undo-variant",
     });
   } catch (error) {
-    if (isPublicationRevisionConflict(error)) {
+    if (current() && isPublicationRevisionConflict(error)) {
       await store.refreshTeacherLists();
+      if (!current()) return;
       showFeedback({
         title: "没有撤回旧版本",
         detail: "内容已被其他设备修改，请核对最新发布记录",
@@ -1571,7 +1657,9 @@ async function withdrawPublication(publication) {
 }
 
 async function clonePublication(publication) {
+  const current = captureTeacherSession();
   await store.clone(publication);
+  if (!current()) return;
   showFeedback({
     title: publication.type === "ASSIGNMENT" ? "已复制为今天的新作业草稿" : "已复制为新通知草稿",
     detail: "当前状态：草稿",

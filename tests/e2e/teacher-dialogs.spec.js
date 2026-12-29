@@ -16,6 +16,40 @@ test.beforeEach(async ({page, request}) => {
   }}));
 });
 
+for (const expired of [false, true]) {
+  test("teacher dialogs close when the session ends " + (expired ? "during a read" : "in another tab"), async ({page, context, request}) => {
+    await request.post(api + "/api/v2/publications", {data: {type: "NOTICE", title: "旧账号通知", content: "交接测试"}});
+    let release;
+    if (expired) {
+      await page.route(api + "/api/v2/publications/*/screen-deliveries", route => {
+        release = () => route.fulfill({status: 401, json: {message: "请重新登录"}});
+      });
+      await page.route(api + "/accounts/refresh", route => route.fulfill({status: 401, json: {message: "登录失效"}}));
+    }
+    await page.goto(origin);
+    await page.locator(".teacher-task-nav button[value=records]").click();
+    await page.locator(".publication-list-item button").filter({has: page.locator(".mdi-dots-vertical")}).click();
+    await page.getByText(expired ? "查看大屏送达状态" : "撤回", {exact: true}).click();
+    const dialog = page.getByRole("dialog").filter({hasText: expired ? "大屏送达状态" : "撤回发布内容"});
+    await expect(dialog).toBeVisible();
+    if (expired) {
+      await expect.poll(() => Boolean(release)).toBe(true);
+      await release();
+    } else {
+      const other = await context.newPage();
+      await other.goto(origin + "/?oobe=1");
+      await other.evaluate(() => {
+        localStorage.removeItem("classworks-v2-access-token");
+        localStorage.removeItem("classworks-v2-refresh-token");
+      });
+      await other.close();
+    }
+    await expect(dialog).toBeHidden();
+    await expect(page.locator(".teacher-task-nav")).toHaveCount(0);
+    await expect(page.getByText("旧账号通知", {exact: true})).toHaveCount(0);
+  });
+}
+
 test("PIN validation stays in the dialog, supports repeat errors and blocks duplicate submits", async ({page}) => {
   const held = [], errors = [];
   page.on("pageerror", error => errors.push(error.message));

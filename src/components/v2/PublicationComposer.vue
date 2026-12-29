@@ -777,7 +777,7 @@ const props = defineProps({
   reuseDraft: {type: Object, default: null},
   validateReuse: {type: Function, default: null},
 });
-const emit = defineEmits(["published", "cancel", "reload-latest", "draft-blocked"]);
+const emit = defineEmits(["published", "cancel", "reload-latest", "draft-blocked", "resume-failed"]);
 const store = useClassworksV2Store();
 const editingBase = ref(null);
 const nativeNoticeLimit = computed(() => nativeNoticeLengthIssue(editingBase.value));
@@ -889,16 +889,26 @@ const textTargets = Object.fromEntries(["content", "optionalContent"].map(field 
 const cleanForm = ref("");
 const hasUnsavedChanges = computed(() => JSON.stringify(form) !== cleanForm.value);
 const submittedFormSnapshot = ref("");
+// Keep one interrupted submission in this editor's memory only. Until resolved,
+// a second save must finish before another editor can replace its input.
+const interrupted = ref(null);
 const canSwitchDuringSave = computed(() => Boolean(
   (saving.value || publishing.value)
+  && !interrupted.value
   && submittedFormSnapshot.value
   && JSON.stringify(form) === submittedFormSnapshot.value
 ));
 const canSaveDraft = computed(() => (!editingBase.value || editingBase.value.status === "DRAFT")
   && !conflict.value && !duplicateWarning.value && !store.teacherRulesLoading && !store.teacherRecovery);
-defineExpose({requestBusy, hasUnsavedChanges, canSwitchDuringSave, confirmLeave});
+const interruptedLabel = computed(() => {
+  const input = interrupted.value?.input;
+  return input && (input.title.trim() || input.content.trim() || "未命名草稿").slice(0, 32);
+});
+defineExpose({requestBusy, hasUnsavedChanges, canSwitchDuringSave, confirmLeave,
+  interruptedLabel, recoverInterrupted, discardInterrupted, reviewNewerRevision});
 watch(() => [store.account?.id, store.teacherSessionVersion, credentialEpoch.value, props.editingPublication, form.type, form.noHomework], () => { templatesOpen.value = false; screenPreview.value = null; }, {flush: "sync"});
 const releaseReloadProtection = registerAppReloadBlocker(() => {
+  if (interrupted.value) return "上次提交的输入尚未找回，请先处理后再刷新。";
   if (saving.value || publishing.value || conflictApplying.value || conflictCopying.value || conflictReloading.value) {
     return "正在保存或载入发布内容，请等待完成后再刷新。";
   }
@@ -1071,6 +1081,8 @@ watch(() => props.reuseDraft, (draft) => {
   editorGeneration++;
   reset();
   editingBase.value = null;
+  conflict.value = duplicateWarning.value = null;
+  localError.value = saveNotice.value = "";
   Object.assign(form, draft);
   form.targetWorkspaceIds = [...draft.targetWorkspaceIds];
   optionalExpanded.value = Boolean(form.optionalContent);
@@ -1097,7 +1109,8 @@ function captureEditor() {
   const current = () => alive() && generation === editorGeneration && source === props.editingPublication;
   return {
     alive, current, unchanged: () => current() && JSON.stringify(form) === serialized,
-    serialized, base: editingBase.value ? JSON.parse(JSON.stringify(editingBase.value)) : null,
+    serialized, previousHomework, clean: cleanForm.value,
+    base: editingBase.value ? JSON.parse(JSON.stringify(editingBase.value)) : null,
     targets: JSON.parse(JSON.stringify(currentTargetCombination.value)),
     confirmAfterSave: props.confirmAfterSave === true,
   };
@@ -1154,6 +1167,37 @@ async function confirmLeave() {
     return false;
   } finally {
     deciding = false;
+  }
+}
+
+async function discardInterrupted() {
+  const pending = interrupted.value;
+  if (pending && await confirmAction({
+    title: "放弃上次输入？", message: "这份输入仅保留在当前页面，放弃后无法找回。", confirmText: "放弃上次输入", color: "error",
+  }) && pending === interrupted.value) interrupted.value = null;
+}
+
+async function recoverInterrupted() {
+  const pending = interrupted.value;
+  if (!pending || !await confirmLeave() || pending !== interrupted.value || !mounted) return;
+  emit("resume-failed", pending.base, pending.confirmAfterSave);
+  await nextTick();
+  if (!mounted || pending !== interrupted.value || props.editingPublication !== pending.base) return;
+  editorGeneration++;
+  editingBase.value = pending.base;
+  originalContentJson = pending.base?.contentJson?.kind === "NO_HOMEWORK" ? null : pending.base?.contentJson || null;
+  conflict.value = duplicateWarning.value = null;
+  saveNotice.value = "";
+  Object.assign(form, pending.input);
+  previousHomework = pending.previousHomework;
+  cleanForm.value = pending.clean;
+  optionalExpanded.value = Boolean(form.optionalContent);
+  localError.value = pending.message;
+  interrupted.value = null;
+  if (pending.conflict && pending.base) {
+    conflictReloading.value = true;
+    try { await compareLatest(captureEditor(), pending.conflict, pending.status); }
+    finally { conflictReloading.value = false; }
   }
 }
 
@@ -1365,7 +1409,15 @@ async function submit(status, allowDuplicate = false) {
     store.rememberTeacherTargetCombination(edit.targets);
     return completeSave(publication, edit, {operation});
   } catch (error) {
-    if (!edit.current()) return;
+    if (!edit.alive()) return;
+    if (!edit.current()) {
+      interrupted.value = {
+        input: JSON.parse(edit.serialized), clean: edit.clean, previousHomework: edit.previousHomework,
+        base: edit.base, confirmAfterSave: edit.confirmAfterSave, status,
+        message: saveError(error), conflict: publicationConflictState(error, edit.base?.revision),
+      };
+      return;
+    }
     const duplicate = publicationDuplicateState(error);
     if (duplicate && edit.unchanged()) {
       duplicateWarning.value = duplicate;
@@ -1394,6 +1446,34 @@ function saveError(error) {
   }
   if ([404, 410].includes(error.response?.status)) return "原内容可能已被删除，请核对发布记录和回收站。";
   return describeApiError(error, "保存发布内容失败，请稍后重试");
+}
+
+let deferredReview = null;
+watch(requestBusy, busy => {
+  if (busy || !deferredReview) return;
+  const next = deferredReview;
+  deferredReview = null;
+  if (next.generation === editorGeneration) void reviewNewerRevision(next);
+}, {flush: "post"});
+
+async function reviewNewerRevision(publication) {
+  const base = editingBase.value;
+  if (!base || base.id !== publication.id || base.status !== "PUBLISHED"
+    || !(publication.revision > base.revision) || conflict.value?.latestRevision >= publication.revision) return;
+  if (requestBusy.value) {
+    if (deferredReview?.generation !== editorGeneration || deferredReview.revision < publication.revision) {
+      deferredReview = {id: base.id, revision: publication.revision, generation: editorGeneration};
+    }
+    return;
+  }
+  conflictReloading.value = true;
+  try {
+    await compareLatest(captureEditor(), {
+      expectedRevision: base.revision, latestRevision: publication.revision,
+    }, "PUBLISHED");
+  } finally {
+    conflictReloading.value = false;
+  }
 }
 
 async function compareLatest(edit, state, status) {
@@ -1429,7 +1509,8 @@ function conflictValue(row, key) {
 }
 
 async function applyLocalOnLatest() {
-  if (requestBusy.value || store.teacherRulesLoading || store.teacherRecovery || !conflict.value?.latestPublication) return;
+  if (requestBusy.value || store.teacherRulesLoading || store.teacherRecovery || !editingBase.value ||
+    editingBase.value.id !== conflict.value?.latestPublication?.id) return;
   if (currentDraft.value.error) { localError.value = currentDraft.value.error; return; }
   const status = conflict.value.status;
   const edit = captureEditor();

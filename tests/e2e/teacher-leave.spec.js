@@ -88,6 +88,33 @@ test.describe("teacher editor", () => {
     await expect(student(page)).toHaveClass(/v-btn--active/);
   });
 
+  test("a failed new draft resumes as a creation, never as an update to the next item", async ({page, request}) => {
+    await request.post(publications, {data: {subjectId: "math", content: "已发布的另一份作业"}});
+    await start(page);
+    let fail;
+    await page.route(publications, route => {
+      if (route.request().method() !== "POST" || fail) return route.continue();
+      fail = () => route.fulfill({status: 422, json: {message: "未保存草稿"}});
+    });
+    const save = page.getByRole("button", {name: "保存草稿", exact: true});
+    await save.click();
+    await expect.poll(() => Boolean(fail)).toBe(true);
+    await page.locator(".teacher-task-nav button[value=records]").click();
+    await page.locator(".publication-list-item").first().getByRole("button").last().click();
+    await page.getByText("编辑", {exact: true}).click();
+    await expect(bodyInput(page)).toHaveValue("已发布的另一份作业");
+    await fail();
+    await page.getByRole("button", {name: "找回上次输入"}).click();
+    await expect(bodyInput(page)).toHaveValue("尚未提交的数学作业");
+    await save.click();
+    await expect(bodyInput(page)).toHaveValue("");
+    const items = (await (await request.get(api + "/__test/state")).json()).data.items;
+    expect(items).toMatchObject([
+      {content: "已发布的另一份作业", revision: 1},
+      {content: "尚未提交的数学作业", status: "DRAFT", targetWorkspaceIds: ["class-a"]},
+    ]);
+  });
+
   test("save and leave switches roles only after the draft is persisted", async ({page, request}) => {
     await start(page);
     await student(page).click();

@@ -432,6 +432,103 @@ test.describe("compact teacher publishing", () => {
     expect(writes).toMatchObject([{content: "第 13 页", targetWorkspaceIds: ["class-a", "class-b"], status: "PUBLISHED"}]);
   });
 
+  test("a failed background edit can be recovered without overwriting the next editor", async ({page, request}) => {
+    await page.setViewportSize({width: 1440, height: 1000});
+    for (const title of ["作业甲", "作业乙"]) {
+      await request.post(api + "/api/v2/publications", {data: {
+        type: "ASSIGNMENT", subjectId: "math", targetWorkspaceIds: ["class-a"], title, content: title + "正文",
+      }});
+    }
+    let reject;
+    await page.route(api + "/api/v2/publications/pub-1", route => {
+      if (route.request().method() !== "PATCH" || reject) return route.continue();
+      reject = () => route.fulfill({status: 422, json: {message: "未能保存第一份修改"}});
+    });
+    await page.goto(origin);
+    const card = page.locator(".publication-composer");
+    const body = card.locator(".composer-body textarea").first();
+    async function edit(title) {
+      await page.locator(".publication-list-item").filter({hasText: title}).getByRole("button").last().click();
+      await page.getByText("编辑", {exact: true}).click();
+      await expect(body).toHaveValue(title + "正文");
+    }
+    await edit("作业甲");
+    await body.fill("甲的未保存修改");
+    const save = card.getByRole("button", {name: "保存修改", exact: true});
+    await save.click();
+    await expect.poll(() => Boolean(reject)).toBe(true);
+    await edit("作业乙");
+    await body.fill("乙的新输入");
+    await reject();
+    const recover = page.getByRole("button", {name: "找回上次输入"});
+    await expect(recover).toBeVisible();
+    await page.locator(".classworks-app-bar__settings").click();
+    await page.getByRole("button", {name: "返回工作台", exact: true}).click();
+    await expect(page).not.toHaveURL(/settings/);
+    await expect(body).toHaveValue("乙的新输入");
+    await recover.click();
+    await page.getByRole("button", {name: "继续编辑"}).click();
+    await expect(body).toHaveValue("乙的新输入");
+    await recover.click();
+    await page.getByRole("button", {name: "放弃修改"}).click();
+    await expect(body).toHaveValue("甲的未保存修改");
+    await expect(recover).toHaveCount(0);
+    const saved = page.waitForResponse(r => r.request().method() === "PATCH" && r.url() === api + "/api/v2/publications/pub-1");
+    await save.click();
+    expect((await (await saved).json()).data.content).toBe("甲的未保存修改");
+    expect((await (await request.get(api + "/api/v2/publications/pub-2")).json()).data.content).toBe("作业乙正文");
+  });
+
+  test("reopening a newer record compares the unsaved revision before any write", async ({page, request}) => {
+    await request.post(api + "/api/v2/publications", {data: {subjectId: "math", content: "原始正文"}});
+    const writes = [];
+    page.on("request", r => { if (r.method() === "PATCH") writes.push(r.url()); });
+    await page.goto(origin);
+    const nav = page.locator(".teacher-task-nav");
+    const card = page.locator(".publication-composer");
+    const edit = async content => {
+      await page.locator(".publication-list-item").filter({hasText: content}).getByRole("button").last().click();
+      await page.getByText("编辑", {exact: true}).click();
+    };
+    await edit("原始正文");
+    await card.locator(".composer-body textarea").first().fill("本机尚未保存");
+    await nav.locator("button[value=records]").click();
+    await request.post(api + "/__test/concurrent-edit", {data: {id: "pub-1", content: "异地更正"}});
+    await request.post(api + "/__test/invalidation-burst");
+    await edit("异地更正");
+    await expect(card.locator(".conflict-comparison")).toContainText("本机尚未保存");
+    await expect(card.locator(".conflict-comparison")).toContainText("异地更正");
+    expect(writes).toEqual([]);
+  });
+
+  test("late certification cannot reopen a previous teacher's receipt after logout", async ({page, context, request}) => {
+    const path = api + "/api/v2/publications";
+    const saved = await request.post(path, {data: {subjectId: "math", content: "旧会话正文"}});
+    const publication = {...(await saved.json()).data, isCertified: false};
+    await page.route(path + "/action-required?*", route => route.fulfill({json: {data: {
+      view: "teacher", items: [{id: publication.id, severity: "LOW", reason: "OTHER_UNCERTIFIED", publication}],
+      limit: 20, skip: 0, total: 1, summary: {total: 1, other: 1},
+    }}}));
+    let finish;
+    await page.route(path + "/pub-1/certify", route => {
+      finish = () => route.fulfill({json: {data: {...publication, revision: 2, isCertified: true}}});
+    });
+    await page.goto(origin);
+    await page.locator(".teacher-action-center").getByText("修改并确认").click();
+    const card = page.locator(".publication-composer");
+    await card.locator(".composer-body textarea").first().fill("旧会话修改");
+    await card.getByText("保存修改并确认", {exact: true}).click();
+    await expect.poll(() => Boolean(finish)).toBe(true);
+    const other = await context.newPage();
+    await other.goto(origin + "/?oobe=1");
+    await other.evaluate(() => localStorage.clear());
+    await expect(page.getByText("登录教师工作台", {exact: true})).toBeVisible();
+    await Promise.all([page.waitForResponse(path + "/pub-1/certify"), finish()]);
+    await page.evaluate(() => new Promise(resolve => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))));
+    await expect(page.getByText("作业发布结果", {exact: true})).toHaveCount(0);
+    await expect(page.getByText("修改已保存并通过教师确认", {exact: true})).toHaveCount(0);
+  });
+
   test("resuming an edit keeps typed text and follows the latest confirmation choice", async ({page, request}) => {
     const saved = await request.post(api + "/api/v2/publications", {
       data: {title: "等待确认", content: "原始正文", boardDate: "2026-10-03"},

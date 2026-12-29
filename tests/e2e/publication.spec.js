@@ -305,7 +305,9 @@ test("teacher expiry status updates while open and existing publication types ar
     const composer = page.locator(".publication-composer");
     await expect(composer.getByRole("button", {name: "作业", exact: true})).toBeDisabled();
     await expect(composer.getByRole("button", {name: "通知", exact: true})).toBeDisabled();
-    await expect(composer.locator(".publication-preview")).toContainText("保存后不会显示");
+    const warning = composer.locator("summary").filter({hasText: "时间与优先级"});
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText("保存后不会显示");
     await composer.getByRole("button", {name: "保存修改", exact: true}).click();
     await expect(page.getByRole("dialog").filter({hasText: "通知发布结果"})).toContainText("已过期");
     await expect(composer.getByRole("button", {name: "通知", exact: true})).toBeEnabled();
