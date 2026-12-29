@@ -99,7 +99,7 @@ export const boardActions = {
       const schoolId = (savedSchoolExists ? this.selection.schoolId : "")
         || (this.schools.length === 1 ? this.schools[0].id : "");
       if (!schoolId) {
-        this.selectionDialog = promptForSelection;
+        if (promptForSelection) this.selectionDialog = true;
         return;
       }
       const catalog = savedSchoolExists && catalogRequest ? await catalogRequest
@@ -110,7 +110,7 @@ export const boardActions = {
       if (this.feedAudience === "student" && this.studentFeedScope !== studentFeedScope(this)) this.clearFeedSnapshot();
       if (!classId || !this.selection.administrativeClassId || !this.administrativeClasses.some(item => item.id === classId)) {
         if (this.selection.administrativeClassId) this.clearStudentSelection();
-        this.selectionDialog = promptForSelection;
+        if (promptForSelection) this.selectionDialog = true;
         return;
       }
 
@@ -148,7 +148,7 @@ export const boardActions = {
         this.selectionIssues = error.response.data.data?.issues || [];
         this.selectionNeedsConfirmation = true;
         this.studentNotice = "请重新确认走班选择：每个走班科目都要选择教学班或明确标记为不修读。";
-        this.selectionDialog = promptForSelection;
+        if (promptForSelection) this.selectionDialog = true;
       } else if (temporaryCatalogFailure(error)) {
         this.studentRecovery = "暂时无法核对走班，已保留原选择。";
       } else throw error;
@@ -162,7 +162,7 @@ export const boardActions = {
       if (error.response?.data?.code === "ADMIN_CLASS_NOT_FOUND") {
         this.clearStudentSelection();
         this.studentNotice = "原行政班已停用，请重新选择班级。";
-        this.selectionDialog = promptForSelection;
+        if (promptForSelection) this.selectionDialog = true;
       } else if (temporaryCatalogFailure(error)) {
         this.studentRecovery = "暂时无法加载班级信息，联网后会重新核对。";
       } else {
@@ -242,6 +242,18 @@ export const boardActions = {
       throw error;
     }
     if (!isCurrent()) return;
+    const selection = {
+      schoolId,
+      schoolName: school.name,
+      termId: (catalog ? catalog.term : this.term)?.id,
+      administrativeClassId,
+      administrativeClassName: administrativeClass.name,
+      courseGroupIds: validation.normalized.courseGroupIds,
+      declinedSubjectIds: validation.normalized.declinedSubjectIds,
+      confirmedAt: validation.confirmedAt,
+    };
+    // A refused storage write must leave the current board and draft intact.
+    saveSelection(selection);
     const version = ++this.studentBootstrapVersion;
     this.studentScopePending = false;
     this.studentLoading = false;
@@ -254,27 +266,18 @@ export const boardActions = {
       this.studentSubjects = catalog.subjects;
     }
     this.courseOptions = options;
-    const sanitizedCourseGroupIds = validation.normalized.courseGroupIds;
-    this.selection = {
-      schoolId,
-      schoolName: school.name,
-      termId: this.term?.id,
-      administrativeClassId,
-      administrativeClassName: administrativeClass.name,
-      courseGroupIds: sanitizedCourseGroupIds,
-      declinedSubjectIds: validation.normalized.declinedSubjectIds,
-      confirmedAt: validation.confirmedAt,
-    };
+    this.selection = selection;
     this.selectionIssues = validation.issues || [];
     this.selectionNeedsConfirmation = false;
-    saveSelection(this.selection);
+    this.studentError = "";
+    this.studentNotice = "";
+    this.selectionDialog = false;
     if (this.feedAudience === "student") {
+      if (this.studentFeedScope !== studentFeedScope(this)) this.clearFeedSnapshot();
       leaveWorkspaces(oldWorkspaceIds);
       await joinBeforeRead(this);
     }
     if (version !== this.studentBootstrapVersion) return;
-    // Closing the selector while waiting cannot cancel an already saved selection.
-    if (isCurrent()) this.selectionDialog = false;
     if (this.feedAudience === "student") await this.loadStudentFeed();
   },
 

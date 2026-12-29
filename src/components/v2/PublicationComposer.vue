@@ -1271,8 +1271,9 @@ onUnmounted(() => {
   if (frame) window.cancelAnimationFrame(frame);
 });
 
-watch([localError, conflict, duplicateWarning], () => {
-  const alert = (conflictAlert.value || duplicateAlert.value || errorAlert.value)?.$el;
+// A retry can clear and restore the same message in one render.
+watch(() => [localError.value, conflict.value, duplicateWarning.value], () => {
+  const alert = (errorAlert.value || conflictAlert.value || duplicateAlert.value)?.$el;
   if (!alert || !alert.getClientRects().length || [...document.querySelectorAll(".v-dialog.v-overlay--active")].some(dialog => !dialog.contains(alert))) return;
   alert.focus({preventScroll: true});
   alert.scrollIntoView({block: "center"});

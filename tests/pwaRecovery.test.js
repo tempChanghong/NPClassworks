@@ -59,6 +59,47 @@ test("authoritative selection errors still require a decision or clear the missi
   assert.deepEqual(store.feed, []);
 });
 
+test("a background recheck cannot dismiss an open selector with invalid choices", async () => {
+  const store = student();
+  store.selectionDialog = true;
+  h.routes.set(validate, (_req, reply) => reply({code: "STUDENT_SELECTION_INVALID", data: {issues: ["subject"]}}, 422));
+  await store.bootstrapStudent({promptForSelection: false});
+  assert.equal(store.selectionDialog, true);
+  assert.equal(store.selectionNeedsConfirmation, true);
+});
+
+test("a refused storage write leaves the active class and editor intact", async () => {
+  const store = student();
+  await store.bootstrapStudent();
+  const selection = store.selection, board = store.feed;
+  store.selectionDialog = true;
+  const write = h.storage.setItem;
+  h.storage.setItem = () => { throw new Error("storage full"); };
+  try {
+    await assert.rejects(store.commitStudentSelection(selection), /storage full/);
+  } finally {
+    h.storage.setItem = write;
+  }
+  assert.equal(store.selection, selection);
+  assert.equal(store.feed, board);
+  assert.equal(store.selectionDialog, true);
+});
+
+test("the selector closes after saving even if a recheck supersedes the room join", async () => {
+  const store = student();
+  await store.bootstrapStudent();
+  store.selectionDialog = true;
+  h.realtime.leaveWorkspaces();
+  h.realtime.setConnected(true);
+  const saving = store.commitStudentSelection(store.selection);
+  await eventually(() => assert.ok(h.realtime.rooms.has("class-a")));
+  assert.equal(store.selectionDialog, false);
+  const recheck = store.bootstrapStudent({promptForSelection: false});
+  h.realtime.emitServerEvent("workspaces-joined", {workspaceIds: ["class-a"]});
+  await Promise.all([saving, recheck]);
+  assert.equal(store.selectionDialog, false);
+});
+
 test("late validation cannot restore a selection cleared by the student", async () => {
   const store = student();
   const started = deferred(), release = deferred();

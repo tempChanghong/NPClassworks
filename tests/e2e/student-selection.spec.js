@@ -85,6 +85,7 @@ test("persisted stopped groups are removed on reload and replacement selection w
   await s.page.getByRole("option", {name: "物理新班"}).click();
   await save.click();
   await expect(dialog).not.toBeVisible();
+  await expect(s.page.getByText("请重新确认走班选择：", {exact: false})).toHaveCount(0);
   await expect(s.page.getByText("行政班作业保持可见", {exact: true})).toBeVisible();
   await s.page.reload();
   await expect(s.page.getByText("行政班作业保持可见", {exact: true})).toBeVisible();

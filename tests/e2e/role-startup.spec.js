@@ -25,6 +25,47 @@ function requests(page) {
   return paths;
 }
 
+test("confirming the same class finishes onboarding and drops an obsolete role on reload", async ({page}) => {
+  let offline = true;
+  await page.route(api + "/api/v2/catalog/terms/current?**", route => offline
+    ? route.fulfill({status: 503, json: {message: "暂时无法加载学期"}}) : route.continue());
+  await page.goto(origin + "/?oobe=1&mode=teacher&keep=1");
+  await page.getByRole("button", {name: /学生看作业/}).click();
+  const retry = page.getByRole("button", {name: "重新核对", exact: true});
+  await expect(retry).toBeVisible();
+  offline = false;
+  await retry.click();
+  await page.getByRole("dialog").getByRole("button", {name: "保存并查看作业"}).click();
+  await expect(page).toHaveURL(origin + "/?keep=1");
+  await page.reload();
+  await expect(page.locator(".oobe-shell")).toHaveCount(0);
+  await expect(page.locator(".student-empty-state")).toBeVisible();
+});
+
+test("first selection retries missing schools and course options without reopening the dialog", async ({page}) => {
+  await page.addInitScript(() => localStorage.clear());
+  let empty = true, offline = true;
+  await page.route(api + "/api/v2/catalog/schools", route => empty
+    ? route.fulfill({json: {data: []}}) : route.continue());
+  await page.route(api + "/api/v2/catalog/administrative-classes/class-a/course-options", route => offline
+    ? route.fulfill({status: 503, json: {message: "走班查询失败"}}) : route.continue());
+  await page.goto(origin + "/?mode=student");
+  const dialog = page.getByRole("dialog");
+  const retry = dialog.getByRole("button", {name: "重新加载"});
+  await expect(retry).toBeVisible();
+  empty = false;
+  await retry.click();
+  await dialog.locator(".v-select").filter({hasText: "行政班"}).locator(".v-field").click();
+  await page.getByRole("option", {name: "高一一班"}).click();
+  const save = dialog.getByRole("button", {name: "保存并查看作业"});
+  await expect(retry).toBeVisible();
+  await expect(save).toBeDisabled();
+  offline = false;
+  await retry.click();
+  await save.click();
+  await expect(dialog).not.toBeVisible();
+});
+
 test("student startup and resume skip teacher APIs even with a saved teacher session", async ({page}) => {
   const paths = requests(page);
   await page.goto(origin);

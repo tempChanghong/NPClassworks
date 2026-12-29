@@ -327,6 +327,20 @@ test.describe("bounded publication rendering", () => {
 test.describe("compact teacher publishing", () => {
   test.use({storageState, serviceWorkers: "block", viewport: {width: 390, height: 844}});
 
+  test("repeating an invalid publish returns focus to the validation message", async ({page}) => {
+    await page.setViewportSize({width: 320, height: 568});
+    await page.goto(origin);
+    await page.locator(".teacher-task-nav").getByText("新建发布").click();
+    const card = page.locator(".publication-composer");
+    const error = card.locator('.v-alert[tabindex="-1"]');
+    for (let i = 0; i < 2; i++) {
+      await page.evaluate(() => window.scrollTo({top: 0, behavior: "instant"}));
+      await card.getByText("核对并发布").click();
+      await expect(error).toBeFocused();
+      await expect(error).toBeInViewport();
+    }
+  });
+
   for (const width of [320, 390, 768]) test("first screen and keyboard at " + width, async ({page}, testInfo) => {
     const height = width === 320 ? 568 : 844;
     await page.setViewportSize({width, height});
@@ -416,6 +430,33 @@ test.describe("compact teacher publishing", () => {
     await review.getByText("正式发布").click();
     await expect(body).toHaveValue("");
     expect(writes).toMatchObject([{content: "第 13 页", targetWorkspaceIds: ["class-a", "class-b"], status: "PUBLISHED"}]);
+  });
+
+  test("resuming an edit keeps typed text and follows the latest confirmation choice", async ({page, request}) => {
+    const saved = await request.post(api + "/api/v2/publications", {
+      data: {title: "等待确认", content: "原始正文", boardDate: "2026-10-03"},
+    });
+    const publication = {...(await saved.json()).data, isCertified: false};
+    await page.route(api + "/api/v2/publications/action-required?*", route => route.fulfill({json: {data: {
+      view: "teacher", items: [{id: publication.id, severity: "LOW", reason: "OTHER_UNCERTIFIED", publication}],
+      limit: 20, skip: 0, total: 1, summary: {total: 1, other: 1},
+    }}}));
+    await page.goto(origin);
+    const nav = page.locator(".teacher-task-nav");
+    const card = page.locator(".publication-composer");
+    const editAndConfirm = page.locator(".teacher-action-center").getByText("修改并确认");
+    await editAndConfirm.click();
+    const body = card.locator(".composer-body textarea").first();
+    await body.fill("保留当前输入");
+    await nav.locator("button[value=records]").click();
+    await page.locator(".teacher-publication-manager .publication-list-item").first().locator(".v-btn").last().click();
+    await page.getByText("编辑", {exact: true}).click();
+    await expect(body).toHaveValue("保留当前输入");
+    await expect(card).not.toContainText("保存修改并确认");
+    await nav.locator("button[value=actions]").click();
+    await editAndConfirm.click();
+    await expect(body).toHaveValue("保留当前输入");
+    await expect(card).toContainText("保存修改并确认");
   });
 
   test("initial pending work selects actions, live updates respect manual navigation", async ({page, request}) => {

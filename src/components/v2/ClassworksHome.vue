@@ -241,26 +241,16 @@
       </v-alert>
 
       <v-alert
-        v-if="store.studentError"
-        class="mb-5"
-        closable
-        type="error"
-        variant="tonal"
-      >
-        {{ store.studentError }}
-      </v-alert>
-
-      <v-alert
-        v-if="store.studentRecovery"
+        v-if="store.studentError || store.studentRecovery"
         class="mb-4"
-        type="warning"
+        :type="store.studentError ? 'error' : 'warning'"
         variant="tonal"
       >
-        {{ store.studentRecovery }}
+        {{ store.studentError || store.studentRecovery }}
         <v-btn
           :loading="store.studentLoading"
           variant="text"
-          @click="store.bootstrapStudent({promptForSelection: false})"
+          @click="retryStudentStartup"
         >
           重新核对
         </v-btn>
@@ -1114,11 +1104,11 @@ function showDraftProblem(message) {
 
 async function confirmTeacherLeave() {
   const editor = teacherComposer.value;
-  if (!editor) return true;
-  if (editor.requestBusy || changePinBusy.value) {
+  if (editor?.requestBusy || changePinBusy.value) {
     showFeedback({title: "请等待当前操作完成", color: "warning", icon: "mdi-file-clock-outline"});
     return false;
   }
+  if (!editor) return true;
   const version = store.teacherSessionVersion;
   const allowed = await editor.confirmLeave();
   if (disposed || editor !== teacherComposer.value || version !== store.teacherSessionVersion) return false;
@@ -1137,6 +1127,17 @@ async function signOutTeacher() {
 }
 
 const activeRole = computed(() => appReady.value && !oobeLanding.value ? mode.value : "");
+async function retryStudentStartup() {
+  await store.bootstrapStudent({promptForSelection: false});
+  if (!disposed && activeRole.value === "student") finishStudentStartup();
+}
+
+function finishStudentStartup() {
+  if (store.studentLoading || store.studentError || store.studentRecovery) return;
+  if (!store.selection.administrativeClassId || !oobeState.value.completed) store.selectionDialog = true;
+  else if (oobeState.value.roleHint !== "student") finishRoleOobe("student");
+}
+
 watch(activeRole, async (role, previous, onCleanup) => {
   let current = true;
   onCleanup(() => { current = false; });
@@ -1148,7 +1149,7 @@ watch(activeRole, async (role, previous, onCleanup) => {
   if (role !== "student") store.selectionDialog = false;
   const feed = store.setFeedAudience(role);
   if (!role) return;
-  if (previous && route.query.mode && route.query.mode !== role) {
+  if (route.query.mode && route.query.mode !== role) {
     const query = {...route.query};
     delete query.mode;
     void router.replace({path: "/", query});
@@ -1156,10 +1157,7 @@ watch(activeRole, async (role, previous, onCleanup) => {
   const startup = role === "teacher" ? store.bootstrapTeacher() : feed;
   store.startRealtime({activeRole: () => activeRole.value, startup});
   await startup;
-  if (!current || role !== "student" ||
-    store.studentError || store.studentRecovery) return;
-  if (!store.selection.administrativeClassId || !oobeState.value.completed) store.selectionDialog = true;
-  else if (oobeState.value.roleHint !== "student") finishRoleOobe("student");
+  if (current && role === "student") finishStudentStartup();
 });
 
 // These entry points used to get the school picker as a side effect of
@@ -1208,8 +1206,9 @@ async (needed, _, onCleanup) => {
   } catch { /* Password login remains usable. */ }
   finally { if (current) providersLoading.value = false; }
 });
-watch(() => store.selection.administrativeClassId, (administrativeClassId) => {
-  if (administrativeClassId && mode.value === "student") {
+watch(() => store.selectionDialog, open => {
+  if (!open && activeRole.value === "student" && store.selection.administrativeClassId &&
+    (!oobeState.value.completed || oobeState.value.roleHint !== "student")) {
     finishRoleOobe("student");
   }
 });
@@ -1370,13 +1369,16 @@ function openNotificationDelivery(publication) {
 }
 
 async function openTeacherEditor(publication, {certifyAfterSave = false} = {}) {
-  if (teacherComposer.value?.hasUnsavedChanges && editingPublication.value?.id === publication.id) {
-    teacherTask.value = "compose";
+  const resumeDraft = teacherComposer.value?.hasUnsavedChanges && editingPublication.value?.id === publication.id;
+  if (resumeDraft && teacherComposer.value.requestBusy) {
+    showFeedback({title: "请等待当前操作完成", color: "warning", icon: "mdi-file-clock-outline"});
     return;
   }
-  // Only an in-place editor switch keeps the previous request and its receipt alive.
-  if (!teacherComposer.value?.canSwitchDuringSave && !await confirmTeacherLeave()) return;
-  editingPublication.value = publication;
+  if (!resumeDraft) {
+    // Only an in-place editor switch keeps the previous request and its receipt alive.
+    if (!teacherComposer.value?.canSwitchDuringSave && !await confirmTeacherLeave()) return;
+    editingPublication.value = publication;
+  }
   certifyAfterEditPublicationId.value = certifyAfterSave ? publication.id : "";
   teacherTask.value = "compose";
   await nextTick();
