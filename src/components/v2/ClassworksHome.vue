@@ -311,8 +311,24 @@
         {{ store.studentError }}
       </v-alert>
 
+      <v-alert
+        v-if="store.studentRecovery"
+        class="mb-4"
+        type="warning"
+        variant="tonal"
+      >
+        {{ store.studentRecovery }}
+        <v-btn
+          :loading="store.studentLoading"
+          variant="text"
+          @click="store.bootstrapStudent({promptForSelection: false})"
+        >
+          重新核对
+        </v-btn>
+      </v-alert>
+
       <v-skeleton-loader
-        v-if="store.studentLoading"
+        v-if="store.studentLoading && !store.studentFeedReadAt"
         type="article, article"
       />
 
@@ -323,6 +339,21 @@
           :date="store.boardDate"
           @change="store.setBoardDate"
         />
+        <v-alert
+          v-if="store.feedLoadError && store.studentFeedReadAt"
+          class="mb-4"
+          type="warning"
+          variant="tonal"
+        >
+          作业更新失败，当前显示 {{ new Date(store.studentFeedReadAt).toLocaleTimeString("zh-CN") }} 获取的内容。
+          <v-btn
+            :loading="store.feedLoading"
+            variant="text"
+            @click="store.loadStudentFeed()"
+          >
+            重试
+          </v-btn>
+        </v-alert>
         <HomeworkSubjectStatus v-if="!isCompactStudent" />
         <PreparationBoard v-if="!isCompactStudent" />
         <div
@@ -341,7 +372,7 @@
           type="article, article"
         />
         <v-empty-state
-          v-else-if="store.feedLoadError && (!store.isFeedForCurrentDate || !store.feed.length)"
+          v-else-if="store.feedLoadError && !store.studentFeedReadAt"
           class="student-empty-state rounded-xl"
           :headline="isCompactStudent ? undefined : '作业加载失败'"
           icon="mdi-cloud-alert-outline"
@@ -422,7 +453,7 @@
         rounded
       />
       <v-alert
-        v-if="store.teacherError"
+        v-if="store.teacherError && !store.teacherRecovery && ![store.teacherHistoryError, store.teacherActionsError].includes(store.teacherError)"
         class="mb-5"
         closable
         type="error"
@@ -431,8 +462,31 @@
         {{ store.teacherError }}
       </v-alert>
 
+      <v-alert
+        v-if="store.teacherRecovery"
+        class="mb-4"
+        type="warning"
+        variant="tonal"
+      >
+        {{ store.account ? "暂时无法核对发布设置，请稍后重试。" : "暂时无法验证教师身份，联网后会自动重试。" }}
+        <v-btn
+          :loading="store.teacherLoading"
+          variant="text"
+          @click="store.bootstrapTeacher()"
+        >
+          重试
+        </v-btn>
+        <v-btn
+          v-if="!store.account"
+          variant="text"
+          @click="store.signOutTeacher()"
+        >
+          退出账号
+        </v-btn>
+      </v-alert>
+
       <v-card
-        v-if="!store.isTeacherSignedIn"
+        v-if="!store.isTeacherSignedIn && !store.teacherRecovery"
         class="mx-auto rounded-xl"
         max-width="680"
       >
@@ -532,7 +586,7 @@
         </v-card-text>
       </v-card>
 
-      <template v-else>
+      <template v-else-if="store.isTeacherSignedIn">
         <v-card
           class="mb-6 rounded-xl"
           variant="tonal"
@@ -615,7 +669,22 @@
           </v-btn>
         </v-btn-toggle>
 
+        <v-alert
+          v-if="store.teacherActionsError && (!isCompactTeacher || teacherTask === 'actions')"
+          class="mb-4"
+          type="warning"
+          variant="tonal"
+        >
+          待处理事项未能更新。
+          <v-btn
+            variant="text"
+            @click="store.refreshTeacherActionCenter()"
+          >
+            重试
+          </v-btn>
+        </v-alert>
         <TeacherActionCenter
+          v-if="!store.teacherActionsError || store.teacherActionCenter.items.length"
           v-show="!isCompactTeacher || teacherTask === 'actions'"
           :busy-id="teacherActionBusyId"
           :center="todayTeacherActions"
@@ -647,7 +716,22 @@
             cols="12"
             lg="5"
           >
+            <v-alert
+              v-if="store.teacherHistoryError"
+              class="mb-4"
+              type="warning"
+              variant="tonal"
+            >
+              发布记录未能更新。
+              <v-btn
+                variant="text"
+                @click="store.refreshTeacherPublications()"
+              >
+                重试
+              </v-btn>
+            </v-alert>
             <TeacherPublicationManager
+              v-if="!store.teacherHistoryError || store.teacherPublications.length"
               :trash-enabled="store.teacherTrashEnabled"
               :loading="store.teacherPublicationsLoading"
               :publications="store.teacherPublications"
@@ -829,7 +913,9 @@ import {useClassworksV2Store} from "@/stores/classworksV2";
 import {
   classworksV2Api,
   describeApiError,
+  getOAuthProviders,
   loginWithSchoolAccount,
+  watchAccountSessionChange,
   startOAuthLogin,
 } from "@/utils/classworksV2Client";
 import ClassSelectionDialog from "@/components/v2/ClassSelectionDialog.vue";
@@ -1074,10 +1160,17 @@ function openSettings(context = mode.value) {
 
 watch(mode, async (value) => {
   if (value === "screen" && screenTemporarilyUnlocked.value) endScreenTemporaryExit();
-  if (value === "teacher" && !store.account && !store.teacherLoading) store.bootstrapTeacher();
+  if (value === "teacher" && !store.teacherLoading) {
+    const retry = store.teacherRecovery && appReady.value && navigator.onLine !== false;
+    if (retry || (!store.teacherRecovery && !store.account)) void store.bootstrapTeacher();
+  }
   if (value === "screen") store.selectionDialog = false;
   if (value === "screen") await store.setFeedAudience("screen");
-  if (value === "student") await store.setFeedAudience("student");
+  if (value === "student") {
+    if (store.studentRecovery && store.feedAudience === "student") {
+      if (!store.studentLoading && navigator.onLine !== false) await store.bootstrapStudent({promptForSelection: false});
+    } else await store.setFeedAudience("student");
+  }
 });
 watch(() => store.schools, (schools) => {
   if (!loginSchoolId.value && schools.length) loginSchoolId.value = schools[0].id;
@@ -1102,19 +1195,51 @@ watch(() => store.screenSession, (session, previous) => {
 });
 watch(() => store.account, (account) => {
   if (account && mode.value === "teacher") finishRoleOobe("teacher");
+  if (!account) cancelTeacherEditor();
 });
+// A restored session skipped provider discovery. Load login options on logout.
+watch(() => Boolean(store.account || store.teacherRecovery),
+  async (hasSession, previous) => {
+    if (hasSession || !previous || store.oauthProviders.length) return;
+    const version = store.teacherSessionVersion;
+    try {
+      const providers = await getOAuthProviders();
+      if (version === store.teacherSessionVersion) store.oauthProviders = providers;
+    } catch { /* Password login remains usable. */ }
+  });
 watch(() => store.selection.administrativeClassId, (administrativeClassId) => {
   if (administrativeClassId && mode.value === "student" && !screenTemporarilyUnlocked.value) {
     finishRoleOobe("student");
   }
 });
 
+// Mark the actual task surface after Vue commits the view, not the shell paint.
+function markOnce(name) {
+  if (!globalThis.performance.getEntriesByName?.(name).length) globalThis.performance.mark?.(name);
+}
+watch(() => appReady.value && !oobeLanding.value && mode.value === "student" &&
+  store.studentFeedReadAt && store.isFeedForCurrentDate && !store.feedLoadError, ready => {
+  if (ready) markOnce("classworks.student.ready");
+}, {flush: "post"});
+watch(() => appReady.value && !oobeLanding.value && mode.value === "teacher" && store.isTeacherSignedIn &&
+  (!isCompactTeacher.value || teacherTask.value === "compose"), ready => {
+  if (ready) markOnce("classworks.teacher.editor");
+}, {flush: "post"});
+
+let disposed = false;
+let stopWatchingAccount;
 onMounted(async () => {
+  stopWatchingAccount = watchAccountSessionChange(({external, wasSignedIn}) => {
+    if (external && wasSignedIn) {
+      store.clearTeacherSessionState();
+    }
+  });
   await Promise.all([
     store.bootstrapStudent({promptForSelection: false}),
     store.bootstrapTeacher(),
     store.bootstrapClassroomScreen(),
   ]);
+  if (disposed) return;
   const hasStudentSelection = Boolean(store.selection.administrativeClassId);
   const forceOobe = route.query.oobe === "1";
   if (store.screenSession) {
@@ -1127,9 +1252,10 @@ onMounted(async () => {
   } else if (route.query.mode === "teacher") {
     mode.value = "teacher";
     oobeLanding.value = false;
-  } else if (store.isTeacherSignedIn && (!hasStudentSelection || oobeState.value.roleHint === "teacher")) {
+  } else if ((store.isTeacherSignedIn || store.teacherRecovery) && (!hasStudentSelection || oobeState.value.roleHint === "teacher")) {
     mode.value = "teacher";
-    finishRoleOobe("teacher");
+    if (store.isTeacherSignedIn) finishRoleOobe("teacher");
+    else oobeLanding.value = false;
   } else if (hasStudentSelection) {
     mode.value = "student";
     finishRoleOobe("student");
@@ -1149,11 +1275,16 @@ onMounted(async () => {
       hasScreenSession: Boolean(store.screenSession),
     });
   }
+  // Let the initial mode watcher settle before treating later role switches as retries.
+  await nextTick();
+  if (disposed) return;
   appReady.value = true;
-  store.startRealtime();
+  store.startRealtime({activeRole: () => mode.value});
 });
 
 onUnmounted(() => {
+  disposed = true;
+  stopWatchingAccount?.();
   store.stopRealtime();
 });
 

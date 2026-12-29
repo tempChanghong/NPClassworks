@@ -40,6 +40,8 @@ function collectSample(reason) {
     reason,
     uptimeMinutes: rounded((globalThis.performance.now() - startedAt) / 60000),
     appMountedMs: appMountedAt ? Math.round(appMountedAt - startedAt) : null,
+    studentReadyMs: Math.round(globalThis.performance.getEntriesByName?.("classworks.student.ready")[0]?.startTime || 0) || null,
+    teacherEditorMs: Math.round(globalThis.performance.getEntriesByName?.("classworks.teacher.editor")[0]?.startTime || 0) || null,
     firstContentfulPaintMs: Math.round(fcp),
     largestContentfulPaintMs: Math.round(lcp),
     navigation: summarizeNavigationTiming(navigation),
