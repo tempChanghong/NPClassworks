@@ -52,6 +52,7 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
   }
   const screenStatusOptions = [
     {title: "全部状态", value: "ALL"},
+    {title: "班笺已登录", value: "NATIVE_LOGIN"},
     {title: "在线", value: "ONLINE"},
     {title: "需关注", value: "DEGRADED"},
     {title: "离线", value: "OFFLINE"},
@@ -192,10 +193,10 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
     const scope = operationScope();
     if (!scope.current()) return;
     if (!await confirmAction({
-      title: "解除大屏的浏览器绑定？",
-      message: `将解除“${screen.name}”的网页浏览器绑定。`,
-      details: ["旧网页会话将失效，已配对的原生设备不会因此撤销", "只有启用学期和有效班级的启用绑定可重新网页登录"],
-      confirmText: "解除浏览器绑定",
+      title: "解除大屏设备绑定？",
+      message: `“${screen.name}”当前的班笺或历史网页会话将失效。`,
+      details: ["请先核对原设备上的草稿和待发布作业", "班笺需重新登录，NPEduTools 配对不受影响"],
+      confirmText: "解除设备绑定",
       color: "error",
     })) return;
     const job = beginMutation(scope);
@@ -203,7 +204,7 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
     try {
       await classworksV2Api.resetClassroomScreenDevice(scope.schoolId, screen.id);
       if (!job.current()) return;
-      successMessage.value = "浏览器绑定已解除，旧网页会话已失效。";
+      successMessage.value = "大屏设备绑定已解除，请在目标设备上重新登录班笺。";
       await loadScreenAccounts({afterMutation: true});
     } catch (error) {
       if (job.current()) errorMessage.value = describeApiError(error, "重置大屏设备失败");
@@ -219,8 +220,8 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
     if (!await confirmAction({
       title: `${action}大屏绑定？`,
       message: `将${action}“${screen.name}”。`,
-      details: isActive ? ["原学期或班级未启用时仍不能网页登录", "原生设备旧配对不会恢复"] :
-        ["这台屏无法值守，若有现行原生配对将失效", "原班和网页账号配置仍会保留"],
+      details: isActive ? ["原学期或班级未启用时仍不能登录班笺", "NPEduTools 旧配对不会恢复"] :
+        ["班笺将无法连接学校，现有 NPEduTools 配对将失效", "原班和大屏账号配置仍会保留"],
       confirmText: action,
       color: isActive ? "success" : "warning",
     })) return;
@@ -253,6 +254,10 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
     const login = screen.loginCode ? `账号 ${screen.loginCode}` : "旧版绑定（需设置账号）";
     const device = screen.deviceFingerprint ? "设备已激活" : "等待设备首次登录";
     const status = screen.isActive ? "已启用" : "已停用";
+    if (screen.dutyState === "NATIVE_LOGIN") {
+      const time = new Date(screen.nativeScreenLoginAt).toLocaleString("zh-CN");
+      return `${screen.administrativeClass?.name || "未绑定班级"} · ${login} · 班笺登录于 ${time} · 不监测实时在线状态`;
+    }
     const heartbeat = screen.lastHeartbeatAt
       ? `心跳 ${new Date(screen.lastHeartbeatAt).toLocaleString("zh-CN")}`
       : "尚无值守心跳";
@@ -264,6 +269,7 @@ export function useScreenAccountManager({selectedSchoolId, errorMessage, success
 
   function screenDutyName(state) {
     return {
+      NATIVE_LOGIN: "班笺已登录",
       ONLINE: "在线",
       DEGRADED: "需关注",
       OFFLINE: "离线",

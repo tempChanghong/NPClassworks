@@ -748,8 +748,14 @@ test("screen list preserves its snapshot after HTTP failure and shows fresh stat
     await expect(panel).toContainText("一班大屏");
     await expect(panel).not.toContainText("当前学校还没有大屏账号");
     await m.page.unroute(`${api}/api/v2/admin/schools/school/classroom-screens`);
+    await m.page.route(`${api}/api/v2/admin/schools/school/classroom-screens`, route => route.fulfill({json: {data: [
+      {id: "screen-a", name: "一班大屏", isActive: true, dutyState: "NATIVE_LOGIN", nativeScreenLoginAt: new Date().toISOString()},
+    ]}}));
     await panel.getByRole("button", {name: "刷新大屏列表", exact: true}).click();
     await expect(panel.locator(".screen-list-status .v-alert")).toHaveCount(0);
+    await expect(panel).toContainText("班笺已登录");
+    await expect(panel).toContainText("不监测实时在线状态");
+    await expect(panel).not.toContainText("重载页面");
     expect(m.errors).toEqual([]);
   } finally { await m.context.close(); }
 });
