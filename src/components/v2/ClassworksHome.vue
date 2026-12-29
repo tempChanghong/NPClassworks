@@ -675,7 +675,7 @@
           type="warning"
           variant="tonal"
         >
-          待处理事项未能更新。
+          待处理事项未能更新。<span>{{ store.teacherActionsError }}</span>
           <v-btn
             variant="text"
             @click="store.refreshTeacherActionCenter()"
@@ -712,7 +712,7 @@
             />
           </v-col>
           <v-col
-            v-show="!isCompactTeacher || teacherTask === 'records' || (teacherTask === 'actions' && !todayTeacherActions.summary.total)"
+            v-show="showTeacherRecords"
             cols="12"
             lg="5"
           >
@@ -722,7 +722,7 @@
               type="warning"
               variant="tonal"
             >
-              发布记录未能更新。
+              发布记录未能更新。<span>{{ store.teacherHistoryError }}</span>
               <v-btn
                 variant="text"
                 @click="store.refreshTeacherPublications()"
@@ -732,6 +732,7 @@
             </v-alert>
             <TeacherPublicationManager
               v-if="!store.teacherHistoryError || store.teacherPublications.length"
+              :active="showTeacherRecords"
               :trash-enabled="store.teacherTrashEnabled"
               :loading="store.teacherPublicationsLoading"
               :publications="store.teacherPublications"
@@ -1049,6 +1050,8 @@ const screenTemporarilyUnlocked = computed(() => screenExitState.value.unlocked)
 const screenUnlockRemainingSeconds = computed(() => screenExitState.value.remainingSeconds);
 const currentBoardDay = useCurrentBoardDate();
 const todayTeacherActions = computed(() => todayActionCenter(store.teacherActionCenter, currentBoardDay.value));
+const showTeacherRecords = computed(() => !isCompactTeacher.value || teacherTask.value === "records" ||
+  (teacherTask.value === "actions" && !todayTeacherActions.value.summary.total));
 watch(currentBoardDay, () => {
   if (store.account) void store.refreshTeacherActionCenter();
 });

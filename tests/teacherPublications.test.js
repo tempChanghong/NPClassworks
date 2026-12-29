@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   filterTeacherPublications,
+  nextTeacherPublicationChange,
   teacherPublicationFilterOptions,
   teacherPublicationState,
   teacherPublicationStats,
@@ -87,4 +88,24 @@ test("teacher filter options deduplicate subjects and prioritize administrative 
   ]);
   assert.deepEqual(options.subjects.map((item) => item.title), ["物理"]);
   assert.deepEqual(options.workspaces.map((item) => item.title), ["高二1班", "物理A1"]);
+});
+
+test("teacher clock covers the badge, actual delete eligibility and notice expiry exactly once", () => {
+  const start = Date.parse("2026-12-01T00:00:00Z");
+  const at = seconds => new Date(start + seconds * 1000).toISOString();
+  const record = publication({publishAt: at(60)});
+  const items = [
+    record,
+    publication({status: "DRAFT", publishAt: at(45)}),
+    publication({status: "WITHDRAWN", publishAt: at(5)}),
+    publication({expiresAt: at(20), publishAt: "bad date"}),
+    publication({type: "NOTICE", expiresAt: at(70)}),
+  ];
+  assert.equal(nextTeacherPublicationChange(items, start), start + 30000);
+  assert.equal(teacherPublicationState(record, {now: start + 29999}).key, "scheduled");
+  assert.equal(teacherPublicationState(record, {now: start + 30000}).key, "published");
+  assert.equal(nextTeacherPublicationChange(items, start + 30000), start + 60000);
+  assert.equal(nextTeacherPublicationChange(items, start + 60000), start + 70000);
+  assert.equal(nextTeacherPublicationChange(items, start + 70000), null);
+  assert.equal(nextTeacherPublicationChange([], start), null);
 });

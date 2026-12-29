@@ -105,3 +105,98 @@ test("teacher desktop retains editor and records side by side", async ({browser}
     await context.close();
   }
 });
+
+test.describe("bounded publication rendering", () => {
+  test.use({serviceWorkers: "block", storageState, viewport: {width: 390, height: 844}});
+
+  async function serveRecords(page, items) {
+    await page.route(api + "/api/v2/publications?*", route => {
+      const params = new URL(route.request().url()).searchParams;
+      const skip = Number(params.get("skip")), limit = Number(params.get("limit"));
+      return route.fulfill({json: {data: {
+        items: items.slice(skip, skip + limit), total: items.length, publicationTrash: true,
+      }}});
+    });
+    await page.goto(origin);
+    return page.locator(".teacher-publication-manager");
+  }
+
+  test("large histories preserve the page, reading position and filters without keeping hidden rows", async ({page}) => {
+    const items = Array.from({length: 305}, (_, i) => ({
+      id: "pub-" + i, title: "练习 " + i, type: "ASSIGNMENT", status: "PUBLISHED", isCertified: true,
+      updatedAt: new Date(1700000000000 - i * 1000).toISOString(), revision: 1,
+    }));
+    const manager = await serveRecords(page, items);
+    const rows = manager.locator(".publication-list-item");
+    const list = manager.locator(".publication-list");
+    const nav = page.locator(".teacher-task-nav");
+    const search = manager.getByRole("textbox", {name: "搜索标题、正文、科目或班级"});
+    await expect(manager).toContainText("305 / 305");
+    await expect(rows).toHaveCount(20);
+    await manager.getByLabel("最后一页").click();
+    await expect(rows).toHaveCount(5);
+    await expect(rows.last()).toContainText("练习 304");
+    await search.fill("练习 304");
+    await expect(rows).toHaveCount(1);
+    await expect(manager).toContainText("1 / 305");
+    await search.fill("练习");
+    await expect(rows.first()).toContainText("练习 0");
+    const next = manager.getByLabel("下一页");
+    await next.focus();
+    await next.press("Enter");
+    await expect(rows.first()).toContainText("练习 20");
+    await expect(rows.first().locator(".v-list-item-title")).toBeFocused();
+    await manager.locator(".manager-more-states summary").click();
+    await list.evaluate(el => { el.scrollTop = 500; });
+    const scroll = () => list.evaluate(el => el.scrollTop);
+    await expect.poll(scroll).toBe(500);
+    await nav.getByRole("button", {name: "新建发布"}).click();
+    await expect(rows).toHaveCount(0);
+    items.unshift({...items[0], id: "new", title: "练习 新", updatedAt: "2025-02-01T00:00:00Z"});
+    const refreshed = page.waitForResponse(response => response.url().includes("/api/v2/publications?") && response.url().includes("skip=300"));
+    await page.evaluate(() => window.dispatchEvent(new globalThis.Event("online")));
+    await refreshed;
+    await nav.getByRole("button", {name: "发布记录"}).click();
+    await expect(manager).toContainText("306 / 306");
+    await expect(search).toHaveValue("练习");
+    await expect(manager.locator(".manager-more-states")).toHaveJSProperty("open", true);
+    await expect(rows.first()).toContainText("练习 19");
+    await expect.poll(scroll).toBeGreaterThan(500);
+    await nav.getByRole("button", {name: "新建发布"}).click();
+    await page.setViewportSize({width: 1440, height: 980});
+    await expect(rows).toHaveCount(20);
+    await expect(page.locator(".publication-composer")).toBeVisible();
+    await page.setViewportSize({width: 390, height: 844});
+    await expect(rows).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  });
+
+  test("status, deletion eligibility and expiry track distinct boundaries and catch up on return", async ({page}) => {
+    const start = Date.parse("2026-12-01T00:00:00Z");
+    await page.clock.install({time: new Date(start)});
+    const manager = await serveRecords(page, [
+      {id: "scheduled", type: "ASSIGNMENT", status: "PUBLISHED", title: "定时作业",
+        isCertified: true, publishAt: new Date(start + 120000).toISOString()},
+      {id: "notice", type: "NOTICE", status: "PUBLISHED", title: "短通知",
+        isCertified: true, expiresAt: new Date(start + 180000).toISOString()},
+    ]);
+    const assignment = manager.locator('[data-record-id="scheduled"]');
+    const notice = manager.locator('[data-record-id="notice"]');
+    await expect(assignment).toContainText("定时发布");
+    await page.clock.fastForward(91000);
+    await expect(assignment).toContainText("教师已确认");
+    await assignment.getByLabel("发布操作").click();
+    await expect(page.getByText("编辑", {exact: true})).toBeVisible();
+    await expect(page.getByText("删除作业", {exact: true})).toHaveCount(0);
+    await page.clock.fastForward(30000);
+    await expect(page.getByText("删除作业", {exact: true})).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(notice).toContainText("教师已确认");
+    await page.locator('.teacher-task-nav button[value="compose"]').click();
+    await expect(notice).toHaveCount(0);
+    await page.clock.fastForward(61000);
+    await page.locator('.teacher-task-nav button[value="records"]').click();
+    await expect(notice).toContainText("已过期");
+    await expect(manager.locator(".manager-more-states")).toContainText("已过期 1");
+  });
+});

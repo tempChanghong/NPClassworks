@@ -81,6 +81,7 @@
       </details>
 
       <v-text-field
+        ref="search"
         v-model="query"
         clearable
         density="compact"
@@ -161,35 +162,43 @@
 
     <v-divider />
     <v-list
-      v-if="filteredPublications.length"
+      v-if="active && pageItems.length"
+      ref="list"
       class="publication-list"
       lines="three"
+      @scroll.passive="rememberPosition"
     >
       <template
-        v-for="publication in filteredPublications"
+        v-for="{publication, state} in pageItems"
         :key="publication.id"
       >
-        <v-list-item class="publication-list-item py-3">
+        <v-list-item
+          class="publication-list-item py-3"
+          :data-record-id="publication.id"
+        >
           <template #prepend>
             <v-avatar
-              :color="state(publication).color"
+              :color="state.color"
               variant="tonal"
             >
               <v-icon :icon="publication.type === 'NOTICE' ? 'mdi-bullhorn-outline' : 'mdi-book-outline'" />
             </v-avatar>
           </template>
 
-          <v-list-item-title class="font-weight-bold text-wrap">
+          <v-list-item-title
+            class="font-weight-bold text-wrap"
+            tabindex="-1"
+          >
             {{ publication.title || publication.content || "未命名草稿" }}
           </v-list-item-title>
           <v-list-item-subtitle class="publication-list-subtitle mt-1">
             <div class="d-flex align-center flex-wrap ga-1 mb-1">
               <v-chip
-                :color="state(publication).color"
+                :color="state.color"
                 size="x-small"
                 variant="tonal"
               >
-                {{ state(publication).label }}
+                {{ state.label }}
               </v-chip>
               <v-chip
                 size="x-small"
@@ -239,7 +248,7 @@
                 </template>
                 <v-list>
                   <v-list-item
-                    v-if="state(publication).key === 'pending'"
+                    v-if="state.key === 'pending'"
                     class="text-success"
                     prepend-icon="mdi-check-decagram-outline"
                     title="教师确认当前版本"
@@ -263,7 +272,7 @@
                     @click="$emit('edit', publication)"
                   />
                   <v-list-item
-                    v-if="trashEnabled && publication.type === 'ASSIGNMENT' && publication.status === 'PUBLISHED' && Date.parse(publication.publishAt) <= now.getTime()"
+                    v-if="trashEnabled && publication.type === 'ASSIGNMENT' && publication.status === 'PUBLISHED' && Date.parse(publication.publishAt) <= now"
                     class="text-error"
                     prepend-icon="mdi-trash-can-outline"
                     title="删除作业"
@@ -286,7 +295,7 @@
     </v-list>
 
     <v-empty-state
-      v-else
+      v-else-if="active"
       :headline="hasFilters ? '没有符合条件的发布' : '还没有发布记录'"
       icon="mdi-text-box-search-outline"
       :text="hasFilters ? '清除部分筛选条件后再试' : '切换到新建发布，创建第一项作业或通知'"
@@ -304,6 +313,44 @@
         </v-btn>
       </template>
     </v-empty-state>
+    <nav
+      v-if="active && pageCount > 1"
+      class="publication-pager d-flex align-center justify-center py-2"
+      aria-label="发布记录分页"
+    >
+      <v-btn
+        aria-label="第一页"
+        :disabled="page === 1"
+        icon="mdi-page-first"
+        variant="text"
+        @click="goToPage(1)"
+      />
+      <v-btn
+        aria-label="上一页"
+        :disabled="page === 1"
+        icon="mdi-chevron-left"
+        variant="text"
+        @click="goToPage(page - 1)"
+      />
+      <span
+        class="px-2 text-body-2"
+        aria-live="polite"
+      >{{ page }} / {{ pageCount }}</span>
+      <v-btn
+        aria-label="下一页"
+        :disabled="page === pageCount"
+        icon="mdi-chevron-right"
+        variant="text"
+        @click="goToPage(page + 1)"
+      />
+      <v-btn
+        aria-label="最后一页"
+        :disabled="page === pageCount"
+        icon="mdi-page-last"
+        variant="text"
+        @click="goToPage(pageCount)"
+      />
+    </nav>
     <v-dialog
       v-model="statusLegendDialog"
       max-width="620"
@@ -349,11 +396,11 @@
 </template>
 
 <script setup>
-import {computed, defineAsyncComponent, ref, watch} from "vue";
-import {useNow} from "@vueuse/core";
+import {computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch} from "vue";
 import {nativeNoticeLengthIssue} from "@/utils/nativeNoticeDelivery";
 import {
   filterTeacherPublications,
+  nextTeacherPublicationChange,
   teacherPublicationFilterOptions,
   teacherPublicationState,
   teacherPublicationStats,
@@ -361,6 +408,7 @@ import {
 import {PUBLICATION_STATUS, PUBLICATION_STATUS_TABLE} from "@/utils/publicationStatus";
 
 const props = defineProps({
+  active: {type: Boolean, default: true},
   trashEnabled: Boolean,
   publications: {type: Array, default: () => []},
   loading: Boolean,
@@ -370,7 +418,30 @@ defineEmits(["trash", "refresh", "certify", "history", "edit", "clone", "withdra
 const query = ref("");
 const reuseOpen = ref(false);
 const TeacherHomeworkReuse = defineAsyncComponent(() => import("@/components/v2/TeacherHomeworkReuse.vue"));
-const now = useNow({interval: 1000});
+const now = ref(Date.now());
+const records = computed(() => props.active ? props.publications : []);
+let timer;
+function syncClock() {
+  clearTimeout(timer);
+  if (!props.active) return;
+  now.value = Date.now();
+  if (document.visibilityState === "hidden") return;
+  const next = nextTeacherPublicationChange(records.value, now.value);
+  if (next !== null) timer = setTimeout(syncClock, Math.min(next - now.value, 2_147_483_647));
+}
+watch(records, syncClock);
+onMounted(() => {
+  syncClock();
+  document.addEventListener("visibilitychange", syncClock);
+  window.addEventListener("pageshow", syncClock);
+  window.addEventListener("focus", syncClock);
+});
+onUnmounted(() => {
+  clearTimeout(timer);
+  document.removeEventListener("visibilitychange", syncClock);
+  window.removeEventListener("pageshow", syncClock);
+  window.removeEventListener("focus", syncClock);
+});
 const stateFilter = ref("");
 const typeFilter = ref("");
 const subjectFilter = ref("");
@@ -399,9 +470,9 @@ const advancedFilterCount = computed(() => [
   typeFilter.value, subjectFilter.value, workspaceFilter.value, boardDateFilter.value,
 ].filter(Boolean).length);
 
-const stats = computed(() => teacherPublicationStats(props.publications, {now: now.value}));
-const options = computed(() => teacherPublicationFilterOptions(props.publications));
-const filteredPublications = computed(() => filterTeacherPublications(props.publications, {
+const stats = computed(() => teacherPublicationStats(records.value, {now: now.value}));
+const options = computed(() => teacherPublicationFilterOptions(records.value));
+const filteredPublications = computed(() => filterTeacherPublications(records.value, {
   now: now.value,
   query: query.value,
   state: stateFilter.value,
@@ -416,6 +487,7 @@ const hasFilters = computed(() => Boolean(
 ));
 
 watch(options, (value) => {
+  if (!props.active) return;
   if (subjectFilter.value && !value.subjects.some((item) => item.value === subjectFilter.value)) {
     subjectFilter.value = "";
   }
@@ -424,22 +496,85 @@ watch(options, (value) => {
   }
 });
 
-function state(publication) {
-  return teacherPublicationState(publication, {now: now.value});
+// Keep the form, filters and expanded sections mounted. Only the current
+// record page has row components, including after many page changes.
+const pageSize = 20;
+const list = ref(null);
+const search = ref(null);
+const page = ref(1);
+const pageCount = computed(() => Math.max(1, Math.ceil(filteredPublications.value.length / pageSize)));
+const pageItems = computed(() => filteredPublications.value
+  .slice((page.value - 1) * pageSize, page.value * pageSize)
+  .map(publication => ({publication, state: teacherPublicationState(publication, {now: now.value})})));
+
+let position = null;
+function rememberPosition() {
+  const el = list.value?.$el;
+  if (!el?.clientHeight) return;
+  if (!el.scrollTop) { position = null; return; }
+  const top = el.getBoundingClientRect().top;
+  const anchor = Array.from(el.querySelectorAll("[data-record-id]")).find(row => row.getBoundingClientRect().bottom > top);
+  position = anchor && {id: anchor.dataset.recordId, offset: anchor.getBoundingClientRect().top - top, scroll: el.scrollTop};
+}
+
+watch(() => props.active, active => {
+  if (!active) rememberPosition();
+});
+
+function resetPosition() {
+  position = null;
+  if (list.value) list.value.$el.scrollTop = 0;
+}
+watch([query, stateFilter, typeFilter, subjectFilter, workspaceFilter, boardDateFilter], () => {
+  page.value = 1;
+  resetPosition();
+});
+watch(filteredPublications, (items) => {
+  if (!props.active) return;
+  const index = position ? items.findIndex(item => item.id === position.id) : -1;
+  if (index >= 0) page.value = Math.floor(index / pageSize) + 1;
+  else {
+    position = null;
+    if (page.value > pageCount.value) {
+      page.value = pageCount.value;
+      resetPosition();
+    }
+  }
+});
+watch(pageItems, async () => {
+  if (!props.active || !position) return;
+  // The parent column's v-show runs after the row patch. Wait until it is
+  // measurable before restoring the anchor, otherwise scrollTop clamps to 0.
+  await nextTick();
+  const el = list.value?.$el;
+  if (!el || !el.clientHeight || !position) return;
+  const anchor = Array.from(el.querySelectorAll("[data-record-id]")).find(row => row.dataset.recordId === position.id);
+  el.scrollTop = anchor
+    ? el.scrollTop + anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - position.offset
+    : position.scroll;
+}, {flush: "post"});
+
+async function goToPage(value) {
+  if (!props.active) return;
+  resetPosition();
+  page.value = Math.max(1, Math.min(pageCount.value, value));
+  await nextTick();
+  if (!props.active) return;
+  const first = list.value?.$el.querySelector("[data-record-id]");
+  if (!first) return search.value?.focus();
+  first.scrollIntoView({block: "nearest"});
+  first?.querySelector(".v-list-item-title")?.focus({preventScroll: true});
 }
 
 function targetNames(publication) {
   return publication.targets?.map((target) => target.workspace?.name).filter(Boolean).join("、") || "无发布目标";
 }
 
+const dateTime = new Intl.DateTimeFormat("zh-CN", {
+  month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+});
 function formatDateTime(value) {
-  if (!value) return "未知时间";
-  return new Intl.DateTimeFormat("zh-CN", {
-    month: "numeric",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(value));
+  return value ? dateTime.format(new Date(value)) : "未知时间";
 }
 
 function resetFilters() {
@@ -454,7 +589,8 @@ function resetFilters() {
 
 <style scoped>
 .teacher-publication-manager { overflow: hidden; }
-.publication-list { max-height: 780px; overflow-y: auto; }
+.publication-list { max-height: 780px; overflow-y: auto; overflow-anchor: none; }
+.publication-pager { flex-wrap: wrap; font-variant-numeric: tabular-nums; }
 .publication-list-item { min-width: 0; }
 .publication-list-subtitle { -webkit-line-clamp: unset; white-space: normal; }
 .manager-more-states > summary,
