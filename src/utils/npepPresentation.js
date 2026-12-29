@@ -4,10 +4,10 @@ const messages = {
   IMAGE_DIMENSIONS: '自习座位表超出图片尺寸限制，请缩减尺寸并保持姓名可读。',
   IMAGE_NO_LONGER_RETAINED: '此历史图片已超过保留版本范围，请重新上传原图。',
 
-  SCREEN_TOKEN_INVALID: '大屏登录已失效，请重新登录对应班级大屏。',
-  SCREEN_PAIRING_DISABLED: '学校尚未开放此大屏的网页配对，请联系管理员。',
-  PREAUTHORIZATION_CHANGED: '学校预授权或大屏登录凭据已变化，请刷新并重新生成配对码。',
-  PAIRING_CODE_UNAVAILABLE: '配对码已过期、使用或被替换，请重新生成。',
+  SCREEN_TOKEN_INVALID: '大屏凭据无法核实，请联系管理员核对设备登记。',
+  SCREEN_PAIRING_DISABLED: '旧码接入未开放，请在 NPEduTools 查找班级大屏或联系管理员审批。',
+  PREAUTHORIZATION_CHANGED: '学校预授权已变更，请刷新并核对班级接入设置。',
+  PAIRING_CODE_UNAVAILABLE: '该配对码不可用，请在 NPEduTools 查找班级大屏或联系管理员审批。',
   CLASSISLAND_EXECUTABLE_INVALID: 'ClassIsland 程序位置无效，请在大屏设置中修正。',
   EXAMAWARE_EXECUTABLE_INVALID: 'ExamAware 程序位置无效，请在大屏设置中修正。',
   EXAMAWARE_EXECUTABLE_UNREADABLE: '无法读取 ExamAware 程序文件，请检查路径和权限。',
@@ -42,7 +42,7 @@ const messages = {
   APPROVER_NO_LONGER_AUTHORIZED: "原批准人的授权已失效，请重新发起配对。",
   NOT_FOUND: "未找到对应申请或设备，请核对短码和学校。", PAIRING_EXPIRED: "配对申请已过期，请在设备上重新申请。",
   PAIRING_STATE_CONFLICT: "申请状态已变化，请在设备上查看结果；需要更改时重新申请。",
-  BINDING_OCCUPIED: "该大屏已关联一台互联设备，请先核实并撤销原登记。", BINDING_CHANGED: "大屏绑定或班级状态已变化，请重新核对。",
+  BINDING_OCCUPIED: "该大屏已有设备接入，请核对原登记。如需换机，请在 NPEduTools 申请换机。", BINDING_CHANGED: "大屏绑定或班级状态已变化，请重新核对。",
   REVISION_CONFLICT: "设备绑定已变化，请刷新列表后重新操作。", IDEMPOTENCY_CONFLICT: "本次操作内容已变化，请重新核对。",
   INSTANCE_MISMATCH: "互联服务身份已变化，请重新打开面板并核对。", PROTOCOL_UNSUPPORTED: "当前互联协议不兼容，请升级后再试。",
   TEMPORARILY_UNAVAILABLE: "互联服务未启用或暂时不可用，请联系服务管理员。", CAPABILITY_DENIED: "当前仅支持查看设备状态。",
@@ -53,6 +53,9 @@ const messages = {
   SESSION_SUPERSEDED: '设备会话已变化，请刷新后重新核对。',
 };
 export function npepErrorMessage(error) {
+  if (error?.response?.status === 410 && error.response.data?.code === 'BROWSER_SCREEN_RETIRED') {
+    return '网页大屏已停用，请在 NPEduTools 查找班级大屏或联系管理员审批。';
+  }
   const detail = error?.response?.data?.error;
   if (detail?.code === "RATE_LIMITED") return `操作过于频繁，请${Number.isInteger(detail.retryAfterSeconds) ? `等待 ${detail.retryAfterSeconds} 秒后` : '稍后'}重试。`;
   return messages[detail?.code] || (error?.response?.status === 404 ? "当前服务器尚未提供 NPEP 互联服务。" : "操作未能完成，请刷新核对结果后重试。");

@@ -40,7 +40,7 @@
         class="pairing-access-overview"
       >
         <div><span>当前范围大屏</span><strong>{{ eligible.length }}</strong></div>
-        <div><span>已开放网页配对</span><strong>{{ enabledCount }}</strong></div>
+        <div><span>已开放预授权</span><strong>{{ enabledCount }}</strong></div>
         <div><span>状态待核对</span><strong>{{ unknownCount }}</strong></div>
       </div>
 
@@ -86,7 +86,7 @@
           >
             <v-select
               v-model="batchEnabled"
-              label="网页配对"
+              label="预授权"
               :items="[{title:'开放',value:true},{title:'关闭',value:false}]"
               :disabled="busy"
               variant="outlined"
@@ -112,7 +112,7 @@
           class="pairing-access-preview mt-4"
           border
         >
-          <h4>{{ preview.termName }} · {{ preview.targetName }} · {{ preview.enabled ? '开放' : '关闭' }}网页配对</h4>
+          <h4>{{ preview.termName }} · {{ preview.targetName }} · {{ preview.enabled ? '开放' : '关闭' }}预授权</h4>
           <div class="pairing-access-preview-metrics">
             <div><span>有效大屏</span><strong>{{ preview.totalScreens }}</strong></div>
             <div><span>将修改</span><strong>{{ preview.changedScreens }}</strong></div>
@@ -125,7 +125,7 @@
             v-if="!preview.enabled && preview.changedScreens"
             class="pairing-access-note mt-2"
           >
-            被关闭大屏的未完成网页配对将失效。已连接设备不会解绑。
+            关闭后，相关大屏尚未完成的口令接入、换机和旧码配对将失效。已连接设备不会解绑。
           </p>
           <v-list
             max-height="220"
@@ -149,7 +149,7 @@
             v-if="preview.changedScreens"
             v-model="batchConfirmed"
             :disabled="busy"
-            label="已核对范围，同意批量修改网页配对预授权"
+            label="已核对范围，同意批量修改大屏预授权"
             hide-details
           />
           <div class="pairing-access-actions">
@@ -182,7 +182,7 @@
           <h3 id="pairing-access-individual-title">
             逐台核对与调整
           </h3>
-          <p>开放后可在大屏“课堂工具 → 连接 NPEduTools”生成配对码；关闭会使未完成的网页配对失效。</p>
+          <p>请在 NPEduTools 查找班级大屏并申请接入。预授权用于班级管理口令接入、换机和旧码配对。关闭后，未完成的这些申请将失效，已连接设备保持绑定。</p>
         </div>
         <div
           v-if="loaded && eligible.length"
@@ -210,7 +210,7 @@
               variant="tonal"
               @click="toggle(binding.id)"
             >
-              {{ policies[binding.id]?.enabled ? '关闭网页配对' : '开放网页配对' }}
+              {{ policies[binding.id]?.enabled ? '关闭预授权' : '开放预授权' }}
             </v-btn>
             <v-btn
               :disabled="busy"
@@ -357,7 +357,7 @@ async function runBatch(save) {
     if (current !== generation || selected !== selection()) return;
     if (!save) { preview.value = result.data; batchConfirmed.value = false; }
     else {
-      message.value = `已${body.enabled ? '开放' : '关闭'} ${result.data.changedScreens} 台大屏的网页配对；${result.data.unchangedScreens} 台保持原状态。`;
+      message.value = `已${body.enabled ? '开放' : '关闭'} ${result.data.changedScreens} 台大屏的预授权；${result.data.unchangedScreens} 台保持原状态。`;
       clearPreview();
       const latest = await npepAdminApi.pairingAccess(school,{signal:controller.signal});
       if (current === generation && selected === selection()) policies.value = Object.fromEntries(latest.data.items.map(p=>[p.screenBindingId,p]));

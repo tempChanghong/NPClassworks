@@ -23,7 +23,7 @@ test("NPEP school UI approves a real pairing and revokes the confirmed PostgreSQ
   await expect(panel).toContainText("当前没有已登记");
   await expect(panel.locator('.device-operations')).toContainText('学校运维概览');
   await expect(panel.locator('.device-operations').getByRole('button', {name: /全部登记/})).toContainText('0');
-  await panel.getByRole("button", {name: /旧版桌面短码配对/}).click();
+  await panel.getByRole("button", {name: /桌面短码审批/}).click();
   await panel.getByLabel("8 位配对短码").fill(created.data.userCode);
   await panel.getByRole("button", {name: "核对配对申请", exact: true}).click();
   await expect(panel.locator(".npep-candidate")).toContainText("真实互联测试设备");
