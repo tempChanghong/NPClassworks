@@ -86,6 +86,53 @@ test("teacher mobile opens record editing in the composer", async ({browser, req
   }
 });
 
+test("conflict during typing compares and saves the latest input even when lists stall", async ({browser, request}) => {
+  const path = `${api}/api/v2/publications`;
+  await request.post(path, {data: {subjectId: "math", boardDate: "2026-10-03", content: "原始正文"}});
+  const context = await browser.newContext({viewport: {width: 390, height: 844}, serviceWorkers: "block", storageState});
+  const page = await context.newPage();
+  const patch = Promise.withResolvers(), lists = Promise.withResolvers();
+  try {
+    await page.goto(origin);
+    await page.locator(".publication-list-item").first().getByLabel("发布操作").click();
+    await page.getByText("编辑", {exact: true}).click();
+    const composer = page.locator(".publication-composer");
+    const body = composer.getByRole("textbox", {name: "正文 正文", exact: true});
+    await expect(body).toHaveValue("原始正文");
+    await request.patch(path + "/pub-1", {headers: {"If-Match": '"1"'}, data: {content: "远端版本"}});
+    const attempts = [];
+    await page.route(path + "/pub-1", async route => {
+      if (route.request().method() === "PATCH") {
+        attempts.push(route.request().postDataJSON().content);
+        await patch.promise;
+      }
+      await route.continue();
+    });
+    await body.fill("第一次输入");
+    await composer.getByRole("button", {name: "保存修改", exact: true}).click();
+    await expect.poll(() => attempts.length).toBe(1);
+    await body.fill("等待期间输入");
+    patch.resolve();
+    await expect(composer.locator(".conflict-comparison")).toContainText("等待期间输入");
+    await body.fill("最后核对的正文");
+    await expect(composer.locator(".conflict-comparison")).toContainText("最后核对的正文");
+    await page.route(path + "?*", async route => {
+      await lists.promise;
+      await route.fulfill({status: 503, json: {message: "列表暂不可用"}});
+    });
+    await composer.getByText("以我的输入生成新版本").click();
+    await page.getByRole("button", {name: "保存新版本", exact: true}).click();
+    await expect(body).toHaveValue("");
+    lists.resolve();
+    await expect(page.getByText("列表暂未更新", {exact: false})).toBeAttached();
+    expect(attempts).toEqual(["第一次输入", "最后核对的正文"]);
+    expect((await (await request.get(path + "/pub-1")).json()).data.content).toBe("最后核对的正文");
+  } finally {
+    patch.resolve(); lists.resolve();
+    await context.close();
+  }
+});
+
 test("teacher desktop retains editor and records side by side", async ({browser}) => {
   const context = await browser.newContext({
     viewport: {width: 1440, height: 1000}, serviceWorkers: "block", storageState,

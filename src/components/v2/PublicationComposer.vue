@@ -485,6 +485,15 @@
         variant="tonal"
       >
         <div>{{ conflictMessage }}</div>
+        <v-btn
+          v-if="!conflict.latestPublication"
+          :disabled="requestBusy"
+          size="small"
+          variant="text"
+          @click="retryComparison"
+        >
+          重新核对
+        </v-btn>
         <div
           v-if="publicationConflictRows.length"
           class="conflict-comparison mt-3"
@@ -618,6 +627,7 @@ import HandwritingTextInput from "@/features/handwriting/HandwritingTextInput.vu
 import {createTextInputTarget} from "@/utils/textInputTarget";
 import HomeworkQuickInputBar from "@/components/v2/HomeworkQuickInputBar.vue";
 import {useClassworksV2Store} from "@/stores/classworksV2";
+import {isAmbiguousPublishError} from "@/utils/teacherPublicationRequest";
 import {describeApiError, getAccountTokens} from "@/utils/classworksV2Client";
 import {nativeNoticeLengthIssue} from "@/utils/nativeNoticeDelivery";
 import {todayBoardDate} from "@/utils/boardDate";
@@ -658,8 +668,7 @@ const publishing = ref(false);
 const localError = ref("");
 const saveNotice = ref("");
 const conflict = ref(null);
-const conflictInput = ref(null);
-const conflictFormSnapshot = ref("");
+
 const conflictReloading = ref(false);
 const conflictCopying = ref(false);
 const conflictApplying = ref(false);
@@ -826,8 +835,16 @@ const publishButtonLabel = computed(() => {
   return "正式发布";
 });
 const conflictMessage = computed(() => publicationConflictMessage(conflict.value));
-const publicationConflictRows = computed(() => buildConflictComparison(
-  conflictInput.value,
+function conflictDraft(status) {
+  try {
+    return {input: publicationDraftInput(form, originalContentJson, status, correctionEligible.value)};
+  } catch (error) {
+    return {error: error.message};
+  }
+}
+const currentDraft = computed(() => conflict.value ? conflictDraft(conflict.value.status) : {});
+const publicationConflictRows = computed(() => !currentDraft.value.input || !conflict.value?.latestPublication ? [] : buildConflictComparison(
+  currentDraft.value.input,
   conflict.value?.latestPublication,
   PUBLICATION_CONFLICT_FIELDS,
 ));
@@ -884,8 +901,6 @@ watch(() => props.editingPublication, (publication) => {
   editingBase.value = publication;
   conflict.value = null;
   duplicateWarning.value = null;
-  conflictInput.value = null;
-  conflictFormSnapshot.value = "";
   localError.value = "";
   saveNotice.value = "";
   if (!publication) {
@@ -931,7 +946,7 @@ watch(() => [form.dueAt, form.materialsDate, form.materials, form.noHomework, fo
   reuseDatesConfirmed.value = false;
 });
 
-function captureEditor(savedForm) {
+function captureEditor() {
   const generation = editorGeneration;
   const accountVersion = store.teacherSessionVersion;
   const accountId = store.account?.id;
@@ -948,7 +963,6 @@ function captureEditor(savedForm) {
   const current = () => alive() && generation === editorGeneration && source === props.editingPublication;
   return {
     alive, current, unchanged: () => current() && JSON.stringify(form) === serialized,
-    savedForm: savedForm || serialized,
     serialized, base: editingBase.value ? JSON.parse(JSON.stringify(editingBase.value)) : null,
     targets: JSON.parse(JSON.stringify(currentTargetCombination.value)),
     confirmAfterSave: props.confirmAfterSave === true,
@@ -957,14 +971,15 @@ function captureEditor(savedForm) {
 
 function completeSave(publication, edit, details) {
   if (!edit.alive()) return;
-  const clearEditor = edit.unchanged() && edit.serialized === edit.savedForm;
+  const clearEditor = edit.unchanged();
   if (clearEditor) {
     reset();
     editingBase.value = null;
   } else if (edit.current()) {
     // Keep later input, but the next save must use the revision/ID that was actually saved.
     editingBase.value = publication;
-    const savedForm = JSON.parse(edit.savedForm);
+    originalContentJson = publication.contentJson?.kind === "NO_HOMEWORK" ? null : publication.contentJson || null;
+    const savedForm = JSON.parse(edit.serialized);
     // Consume only the submitted reason. A reason typed while saving belongs
     // to the next edit and must survive this older request's completion.
     if (form.correctionReason === savedForm.correctionReason) form.correctionReason = "";
@@ -972,8 +987,6 @@ function completeSave(publication, edit, details) {
   }
   if (edit.current()) {
     conflict.value = null;
-    conflictInput.value = null;
-    conflictFormSnapshot.value = "";
   }
   if (edit.current()) saveNotice.value = clearEditor ? "" : "本次提交已保存；之后输入的修改仍未保存。";
   emit("published", publication, {...details, clearEditor, confirmAfterSave: edit.confirmAfterSave});
@@ -984,7 +997,6 @@ function cancelEditing() {
   editingBase.value = null;
   reset();
   conflict.value = null;
-  conflictInput.value = null;
   localError.value = "";
   saveNotice.value = "";
   emit("cancel");
@@ -1105,9 +1117,9 @@ async function submit(status, allowDuplicate = false) {
     store.rememberTeacherTargetCombination(edit.targets);
     completeSave(publication, edit, {operation});
   } catch (error) {
-    if (!edit.unchanged()) return;
+    if (!edit.current()) return;
     const duplicate = publicationDuplicateState(error);
-    if (duplicate) {
+    if (duplicate && edit.unchanged()) {
       duplicateWarning.value = duplicate;
       duplicateStatus.value = status;
       conflict.value = null;
@@ -1116,27 +1128,41 @@ async function submit(status, allowDuplicate = false) {
       return;
     }
     const nextConflict = publicationConflictState(error, edit.base?.revision);
-    if (nextConflict) {
-      conflictInput.value = submittedInput;
-      conflictFormSnapshot.value = edit.serialized;
-      localError.value = "";
-      try {
-        const latestPublication = await store.latestPublication(edit.base.id, "teacher");
-        if (!edit.unchanged()) return;
-        conflict.value = {...nextConflict, latestPublication};
-        store.teacherError = "";
-      } catch {
-        if (!edit.unchanged()) return;
-        conflict.value = nextConflict;
-      }
+    if (nextConflict && edit.base) {
+      await compareLatest(edit, nextConflict, status);
     } else {
-      localError.value = !error.response && navigator.onLine === false
-        ? "当前离线，保存失败，正文已保留在当前页面。请联网后重试，或复制文字留存。"
-        : describeApiError(error, "保存发布内容失败，请稍后重试");
+      localError.value = submittedInput ? saveError(error) : error.message;
+      if (!edit.unchanged()) localError.value += " 本次提交后的输入仍保留在这里。";
     }
   } finally {
     flag.value = false;
     submittedFormSnapshot.value = "";
+  }
+}
+
+function saveError(error) {
+  if (error.receiptUnknown || ((error.response || error.isAxiosError) && isAmbiguousPublishError(error))) {
+    return "暂时无法确认提交结果，输入已保留。请先核对发布记录，避免重复发布。";
+  }
+  if ([404, 410].includes(error.response?.status)) return "原内容可能已被删除，请核对发布记录和回收站。";
+  return describeApiError(error, "保存发布内容失败，请稍后重试");
+}
+
+async function compareLatest(edit, state, status) {
+  store.teacherError = "";
+  localError.value = "";
+  try {
+    const latestPublication = await store.latestPublication(edit.base.id, "teacher");
+    if (!edit.current()) return;
+    if (latestPublication?.id !== edit.base.id || !Number.isSafeInteger(latestPublication.revision) ||
+        latestPublication.revision < state.latestRevision) throw new Error("版本不匹配");
+    conflict.value = {...state, latestRevision: latestPublication.revision, latestPublication, status};
+  } catch (error) {
+    if (!edit.current()) return;
+    conflict.value = {...state, status};
+    localError.value = [404, 410].includes(error.response?.status)
+      ? "原内容可能已被删除，请核对回收站。当前输入可以另存为草稿。"
+      : "暂时无法取得最新版本，输入已保留。请稍后重新核对或另存为草稿。";
   }
 }
 
@@ -1155,10 +1181,12 @@ function conflictValue(row, key) {
 }
 
 async function applyLocalOnLatest() {
-  if (requestBusy.value || !conflict.value?.latestPublication || !conflictInput.value) return;
-  const edit = captureEditor(conflictFormSnapshot.value);
+  if (requestBusy.value || !conflict.value?.latestPublication) return;
+  if (currentDraft.value.error) { localError.value = currentDraft.value.error; return; }
+  const status = conflict.value.status;
+  const edit = captureEditor();
   const base = JSON.parse(JSON.stringify(conflict.value.latestPublication));
-  const input = JSON.parse(JSON.stringify(conflictInput.value));
+  const input = JSON.parse(JSON.stringify(currentDraft.value.input));
   if (!await confirmAction({
     title: "用当前输入生成新版本",
     message: "服务器当前版本会保留，你的输入将保存为下一个新版本。",
@@ -1172,20 +1200,21 @@ async function applyLocalOnLatest() {
     const updated = await store.updatePublication(base, input);
     completeSave(updated, edit, {operation: "updated", conflictResolved: true});
   } catch (error) {
-    if (!edit.unchanged()) return;
+    if (!edit.current()) return;
     const nextConflict = publicationConflictState(error, base.revision);
-    if (nextConflict) {
-      let latestPublication;
-      try { latestPublication = await store.latestPublication(base.id, "teacher"); } catch { /* Keep the conflict retry available. */ }
-      if (!edit.unchanged()) return;
-      conflict.value = {...nextConflict, latestPublication};
-      localError.value = "保存期间内容再次发生变化，已更新对比，请重新确认。";
-    } else {
-      localError.value = store.teacherError;
-    }
+    if (nextConflict) await compareLatest(edit, nextConflict, status);
+    else localError.value = saveError(error);
   } finally {
     conflictApplying.value = false;
   }
+}
+
+async function retryComparison() {
+  if (requestBusy.value || !conflict.value) return;
+  conflictReloading.value = true;
+  try {
+    await compareLatest(captureEditor(), conflict.value, conflict.value.status);
+  } finally { conflictReloading.value = false; }
 }
 
 async function reloadLatest() {
@@ -1212,17 +1241,17 @@ async function reloadLatest() {
 }
 
 async function saveConflictCopy() {
-  if (requestBusy.value || !conflictInput.value) return;
-  const edit = captureEditor(conflictFormSnapshot.value);
-  const input = JSON.parse(JSON.stringify(conflictInput.value));
+  if (requestBusy.value || !conflict.value) return;
+  const edit = captureEditor();
+  const {input, error} = conflictDraft("DRAFT");
+  if (error) { localError.value = error; return; }
   conflictCopying.value = true;
   localError.value = "";
   try {
-    const copied = await store.publish({...input, status: "DRAFT"});
+    const copied = await store.publish(input);
     completeSave(copied, edit, {operation: "created"});
-  } catch {
-    if (!edit.unchanged()) return;
-    localError.value = store.teacherError;
+  } catch (error) {
+    if (edit.current()) localError.value = saveError(error);
   } finally {
     conflictCopying.value = false;
   }

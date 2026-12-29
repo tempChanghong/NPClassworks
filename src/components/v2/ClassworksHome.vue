@@ -676,6 +676,20 @@
         </v-btn-toggle>
 
         <v-alert
+          v-if="isCompactTeacher && teacherTask === 'compose' && (store.teacherHistoryError || store.teacherActionsError)"
+          class="mb-4"
+          type="warning"
+          variant="tonal"
+        >
+          列表暂未更新，刷新只会读取最新记录。
+          <v-btn
+            variant="text"
+            @click="store.refreshTeacherLists()"
+          >
+            刷新列表
+          </v-btn>
+        </v-alert>
+        <v-alert
           v-if="store.teacherActionsError && (!isCompactTeacher || teacherTask === 'actions')"
           class="mb-4"
           type="warning"
@@ -1553,10 +1567,10 @@ async function certifyPublication(publication) {
     });
   } catch (error) {
     if (isPublicationRevisionConflict(error)) {
-      await Promise.all([store.refreshTeacherPublications(), store.refreshTeacherActionCenter()]);
+      await store.refreshTeacherLists();
       showFeedback({
         title: "没有确认旧版本",
-        detail: "内容已被其他设备修改，列表已刷新，请检查最新版本",
+        detail: "内容已被其他设备修改，请检查最新版本",
         color: "warning",
         icon: "mdi-alert-outline",
       });
@@ -1575,7 +1589,7 @@ async function certifyActionItem(item) {
     });
   } catch (error) {
     if (isPublicationRevisionConflict(error)) {
-      await store.refreshTeacherActionCenter();
+      await store.refreshTeacherActionCenter({force: true});
       showFeedback({
         title: "没有确认旧版本",
         detail: "内容刚刚发生变化，请重新检查最新版本",
@@ -1607,10 +1621,10 @@ async function restoreActionItem(item) {
     });
   } catch (error) {
     if (isPublicationRevisionConflict(error)) {
-      await store.refreshTeacherActionCenter();
+      await store.refreshTeacherActionCenter({force: true});
       showFeedback({
         title: "没有恢复旧版本",
-        detail: "当前内容已发生变化，待处理中心已刷新，请重新比较版本",
+        detail: "当前内容已发生变化，请在待处理中心重新比较版本",
         color: "warning",
         icon: "mdi-alert-outline",
       });
@@ -1640,7 +1654,7 @@ async function showPublishedMessage(publication, context = {}) {
       publicationResultDialog.value = context.clearEditor !== false;
     } catch (error) {
       if (isPublicationRevisionConflict(error)) {
-        await Promise.all([store.refreshTeacherPublications(), store.refreshTeacherActionCenter()]);
+        await store.refreshTeacherLists();
         showFeedback({
           title: "修改已保存，但未完成确认",
           detail: "保存后内容又被其他设备修改，请在待处理中心检查最新版本",
@@ -1688,10 +1702,10 @@ async function withdrawPublication(publication) {
     });
   } catch (error) {
     if (isPublicationRevisionConflict(error)) {
-      await Promise.all([store.refreshTeacherPublications(), store.refreshTeacherActionCenter()]);
+      await store.refreshTeacherLists();
       showFeedback({
         title: "没有撤回旧版本",
-        detail: "内容已被其他设备修改，发布列表已刷新",
+        detail: "内容已被其他设备修改，请核对最新发布记录",
         color: "warning",
         icon: "mdi-alert-outline",
       });

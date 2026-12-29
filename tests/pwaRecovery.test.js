@@ -295,3 +295,158 @@ test("an invalidation during the initial feed waits for it and replaces the outd
     assert.equal(reads, 2);
   } finally { release.resolve(); store.stopRealtime(); }
 });
+
+for (const late of [false, true]) {
+  test("joining the class " + (late ? "after HTTP reconciles the gap once" : "before HTTP needs only one read"), async () => {
+    const store = student();
+    h.realtime.setConnected(true);
+    let reads = 0;
+    h.routes.set(feed, (_req, reply) => reply({items: [{id: ++reads}]}));
+    const startup = store.bootstrapStudent();
+    store.startRealtime({startup});
+    await eventually(() => assert.ok(h.realtime.rooms.has("class-a")));
+    if (late) await startup;
+    else assert.equal(reads, 0);
+    h.realtime.emitServerEvent("workspaces-joined", {workspaceIds: ["other"]});
+    for (let i = 0; i < 3; i++) h.realtime.emitServerEvent("workspaces-joined", {workspaceIds: ["class-a"]});
+    await startup;
+    await new Promise(resolve => setTimeout(resolve, 350));
+    assert.equal(reads, late ? 2 : 1);
+    assert.equal(store.feed[0].id, reads);
+  });
+}
+
+for (const role of ["student", "teacher"]) {
+  test(role + " shares manual reads but rechecks changes received during a slow response", async () => {
+    const store = student();
+    store.feedAudience = role;
+    if (role === "teacher") {
+      h.api.saveAccountTokens({accessToken: "teacher"});
+      await store.bootstrapTeacher();
+    }
+    const release = deferred();
+    let reads = 0;
+    h.routes.set(role === "student" ? feed : history, async (_req, reply) => {
+      const id = ++reads;
+      if (id === 1) await release.promise;
+      reply({items: [{id}]});
+    });
+    store.startRealtime();
+    const read = () => role === "student" ? store.loadStudentFeed() : store.refreshTeacherPublications();
+    const pending = Promise.all([read(), read(), read()]);
+    try {
+      await eventually(() => assert.equal(reads, 1));
+      for (const type of ["restored", "updated", "withdrawn", "updated"]) {
+        h.realtime.emitServerEvent("publication." + type);
+      }
+      await new Promise(resolve => setTimeout(resolve, 350));
+      assert.equal(reads, 1);
+      h.realtime.emitServerEvent("publication.feed.changed");
+      release.resolve();
+      await pending;
+      await eventually(() => assert.equal((role === "student" ? store.feed : store.teacherPublications)[0]?.id, 2));
+      assert.equal(reads, 2);
+    } finally { release.resolve(); store.stopRealtime(); }
+  });
+}
+
+test("confirmed writes resolve before list responses, with independent failure and retry state", async () => {
+  const store = h.newStore();
+  store.feedAudience = "teacher";
+  h.api.saveAccountTokens({accessToken: "teacher"});
+  await store.bootstrapTeacher();
+  const release = deferred();
+  const fail = async (req, reply) => { await release.promise; unavailable(req, reply); };
+  h.routes.set(history, fail);
+  h.routes.set(history + "/action-required", fail);
+  let saved;
+  try {
+    void store.publish({status: "PUBLISHED", content: "只提交一次"}).then(result => { saved = result; });
+    await eventually(() => assert.equal(saved?.id, "publication-1"));
+    assert.ok(store.teacherPublicationsLoading && store.teacherActionCenterLoading);
+  } finally { release.resolve(); }
+  await eventually(() => assert.ok(store.teacherHistoryError && store.teacherActionsError));
+  assert.equal(store.teacherError, "");
+  h.routes.set(history, (_req, reply) => reply({items: h.publications}));
+  await store.refreshTeacherPublications();
+  assert.equal(store.teacherHistoryError, "");
+  assert.equal(store.teacherPublications.length, 1);
+  assert.equal(h.publications.length, 1);
+});
+
+test("a malformed or unrelated receipt and a generic 404 never authorize another POST", async () => {
+  const store = h.newStore();
+  store.feedAudience = "teacher";
+  h.api.saveAccountTokens({accessToken: "teacher"});
+  await store.bootstrapTeacher();
+  let writes = 0, key;
+  h.routes.set("POST /api/v2/publications", (req, reply) => {
+    writes++;
+    key = req.body.clientRequestId;
+    h.routes.set(history + "/receipts/" + key, unavailable);
+    reply({}, 504);
+  });
+  const input = {status: "PUBLISHED", content: "仅一次"};
+  await assert.rejects(store.publish(input));
+  for (const [status, body] of [[200, {}], [200, {clientRequestId: "other", publicationId: "a", publication: {id: "a"}}],
+    [404, {code: "NOT_FOUND"}], [403, {}]]) {
+    h.routes.set(history + "/receipts/" + key, (_req, reply) => reply(body, status));
+    await assert.rejects(store.publish(input));
+    assert.equal(writes, 1);
+    assert.match(store.teacherError, /核对/);
+  }
+  h.routes.set(history + "/receipts/" + key, (_req, reply) => reply({
+    clientRequestId: key, publicationId: "accepted", publication: {id: "accepted", revision: 1},
+  }));
+  assert.equal((await store.publish(input)).id, "accepted");
+  assert.equal(writes, 1);
+});
+
+test("trash refresh removes only a confirmed target and preserves newer revisions", async () => {
+  const store = student();
+  store.selection.courseGroupIds = {math: "class-b"};
+  h.publications[0].targets.push({workspaceId: "class-b"});
+  await store.loadStudentFeed();
+  h.routes.set(feed, unavailable);
+  const op = {action: "TRASH", workspaceId: "class-a", publicationId: "visible", revision: 1, boardDate: store.boardDate};
+  await store.refreshAfterTrash(op, {confirmed: false});
+  assert.equal(store.feed[0].targets.length, 2);
+  await store.refreshAfterTrash(op);
+  assert.deepEqual(store.feed[0].targets, [{workspaceId: "class-b"}]);
+  store.feed[0].revision = 3;
+  await store.refreshAfterTrash({...op, workspaceId: "class-b"});
+  assert.equal(store.feed[0].revision, 3);
+});
+
+test("a socket connecting just after discovery joins before the first scan without duplicating it", async () => {
+  const store = student();
+  h.realtime.setConnected(false);
+  let reads = 0;
+  h.routes.set(feed, (_req, reply) => reply({items: [{id: ++reads}]}));
+  const startup = store.bootstrapStudent();
+  store.startRealtime({startup});
+  await eventually(() => assert.equal(store.selection.confirmedAt, "now"));
+  assert.equal(reads, 0);
+  h.realtime.setConnected(true);
+  h.realtime.emitServerEvent("connect");
+  assert.ok(h.realtime.rooms.has("class-a"));
+  h.realtime.emitServerEvent("workspaces-joined", {workspaceIds: ["class-a"]});
+  await startup;
+  await new Promise(resolve => setTimeout(resolve, 350));
+  assert.equal(reads, 1);
+});
+
+test("a hidden student page defers changes and reconciles once when shown", async () => {
+  const store = student();
+  let reads = 0;
+  h.routes.set(feed, (_req, reply) => reply({items: [{id: ++reads}]}));
+  store.startRealtime();
+  document.visibilityState = "hidden";
+  for (let i = 0; i < 5; i++) h.realtime.emitServerEvent("publication.updated");
+  await new Promise(resolve => setTimeout(resolve, 350));
+  assert.equal(reads, 0);
+  document.visibilityState = "visible";
+  window.dispatchEvent(new globalThis.Event("visibilitychange"));
+  await eventually(() => assert.equal(store.feed[0]?.id, 1));
+  assert.equal(reads, 1);
+});

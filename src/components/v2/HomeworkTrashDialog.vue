@@ -326,7 +326,8 @@ async function load(undoId = "") {
   stage.value = "list";
   rows.value = [];
   try {
-    const results = await Promise.allSettled(spaces.value.map(space => api.trashList(props.mode, space.id)));
+    const destinations = undoId ? spaces.value.filter(space => space.id === receipt.value.workspaceId) : spaces.value;
+    const results = await Promise.allSettled(destinations.map(space => api.trashList(props.mode, space.id)));
     if (!active(version)) return;
     const failure = results.find(r => r.status === "rejected");
     if (failure) error.value = describeApiError(failure.reason, "部分班组加载失败，请刷新。");
@@ -346,9 +347,17 @@ function viewRestored() {
   store.setBoardDate(day);
 }
 
-function refresh(op) {
-  void store.refreshAfterTrash(op);
-  if (!screen.value) Promise.allSettled([store.refreshTeacherPublications(), store.refreshTeacherActionCenter()]);
+async function refresh(op, confirmed = false) {
+  const version = generation;
+  const results = await Promise.allSettled([
+    store.refreshAfterTrash(op, {confirmed}),
+    !screen.value && store.refreshTeacherLists(),
+  ]);
+  if (!confirmed || !active(version) || stage.value !== "done") return;
+  const failed = screen.value ? store.feedLoadError : store.teacherHistoryError || store.teacherActionsError;
+  if (failed || results.some(result => result.status === "rejected")) {
+    error.value = "操作已完成，列表暂未更新，请稍后刷新。";
+  }
 }
 function finish(op, result) {
   if (!matchesReceipt(op, result)) throw new Error("回执与请求不一致，请重新查询。");
@@ -357,7 +366,7 @@ function finish(op, result) {
   pending.value = selected.value = review.value = snapshot.value = null;
   stage.value = "done";
   if (screen.value && op.action === "TRASH") emit("deleted", op.publicationId);
-  refresh(op);
+  void refresh(op, true);
 }
 function forgetDamaged() {
   localStorage.removeItem(pending.value.damagedKey);
@@ -387,7 +396,7 @@ async function lookup(acknowledged = false) {
         snapshot.value = board.items.filter(item => item.subjectId === op.subjectId &&
           item.targets?.some(t => t.workspaceId === op.workspaceId));
         if (acknowledged && previous) {
-          const revisions = items => JSON.stringify(items.map(item => [item.id, item.revision]));
+          const revisions = items => JSON.stringify(items.map(item => [item.id, item.revision]).sort(([a], [b]) => a.localeCompare(b)));
           if (revisions(previous) === revisions(snapshot.value)) acknowledge();
           else error.value = "作业板已有变化，请再次核对。";
         }
@@ -425,7 +434,7 @@ async function submit() {
         trashScope(getServerUrl(), props.mode, null, session.binding) !== key ||
         !session.workspaces.some(space => space.id === target.value && independentSpace(space))) throw new Error("大屏权限已变化，请刷新。");
     }
-    if (!valid.value) return;
+    if (!valid.value) throw new Error("恢复期限已过或班组权限已变化，请刷新回收站。");
     op = trashOperation(selected.value, target.value, globalThis.crypto.randomUUID());
     rememberTrash(localStorage, key, op);
   } catch (e) {
@@ -443,6 +452,10 @@ async function submit() {
     const {status, data} = e.response || {};
     if (data?.code && [400, 401, 403, 404, 409, 410, 422, 428].includes(status)) {
       localStorage.removeItem(key + op.clientRequestId);
+      if (status === 401) {
+        error.value = "登录已失效，请重新登录后核对。";
+        return;
+      }
       if (op.action === "RESTORE" && data.code === "HOMEWORK_TRASH_CONFLICT") {
         refresh(op);
         await compare(op, data.details, version);

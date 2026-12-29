@@ -70,7 +70,7 @@ test("an older paginated refresh cannot overwrite a newer teacher list", async (
   });
   const old = store.refreshTeacherPublications();
   await eventually(() => assert.equal(calls, 1));
-  await store.refreshTeacherPublications();
+  await store.refreshTeacherPublications({force: true});
   gate.resolve(); await old;
   assert.deepEqual(store.teacherPublications.map(item => item.id), ["current"]);
   assert.equal(calls, 2);

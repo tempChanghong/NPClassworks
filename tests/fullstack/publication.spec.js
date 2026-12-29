@@ -276,6 +276,37 @@ test("teacher publish commits a revision and reaches the screen through real Soc
   expect(screen.errors).toEqual([]);
 });
 
+test("a lost teacher response is reconciled by the KV receipt without a second write", async ({classroom}) => {
+  const {page} = await classroom.open("teacher");
+  const path = `${api}/api/v2/publications`;
+  const posts = [];
+  await page.route(path, async route => {
+    if (route.request().method() !== "POST") return route.continue();
+    posts.push(route.request().postDataJSON().clientRequestId);
+    const committed = await route.fetch();
+    expect(committed.status()).toBe(201);
+    await route.abort("failed");
+  });
+  const composer = page.locator(".publication-composer");
+  await composer.locator(".v-select").filter({hasText: "科目"}).first().click();
+  await page.getByRole("option", {name: "数学", exact: true}).click();
+  await composer.getByRole("combobox", {name: "发布到 发布到", exact: true}).click();
+  await page.getByRole("option", {name: /高一一班/}).click();
+  await page.keyboard.press("Escape");
+  const body = composer.getByRole("textbox", {name: "正文 正文", exact: true});
+  await body.fill("响应中断后核对本次作业");
+  const receipt = page.waitForResponse(response => response.url().startsWith(path + "/receipts/"));
+  await composer.getByRole("button", {name: "正式发布", exact: true}).click();
+  const response = await receipt;
+  expect(response.status()).toBe(200);
+  expect(posts).toEqual([(await response.json()).data.clientRequestId]);
+  await expect(body).toHaveValue("");
+  const rows = await classroom.rows();
+  expect(rows).toHaveLength(1);
+  expect(rows[0].revisions).toHaveLength(1);
+  expect(rows[0].content).toBe("响应中断后核对本次作业");
+});
+
 test("offline PWA reload preserves queued input and reconnect/replay creates only one database row", async ({classroom, request}) => {
   const screen = await classroom.open("screen");
   await screen.page.evaluate(async () => { await navigator.serviceWorker.ready; });

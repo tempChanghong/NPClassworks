@@ -24,9 +24,7 @@ for (const restore of [false, true]) for (const operation of ['save', 'merge', '
     await nextTick();
     const confirmed = s.form.content;
     if (operation !== 'save') {
-      s.conflict.value = {latestRevision: 2, latestPublication: {...original, revision: 2}};
-      s.conflictInput.value = {content: confirmed, subjectId: 'math', targetWorkspaceIds: ['class-a'], status: 'PUBLISHED'};
-      s.conflictFormSnapshot.value = JSON.stringify(s.form);
+      s.conflict.value = {status: 'PUBLISHED', latestRevision: 2, latestPublication: {...original, revision: 2}};
     }
     const path = operation === 'reload' ? 'GET /api/v2/publications/teacher-source'
       : operation === 'copy' ? 'POST /api/v2/publications' : 'PATCH /api/v2/publications/teacher-source';
