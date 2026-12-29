@@ -31,7 +31,7 @@ async function seedBoard(request, {missingSubject = ""} = {}) {
   }
 }
 
-async function openBoard(browser, role, width, height, {empty = false, settings = null} = {}) {
+async function openBoard(browser, role, width, height, {empty = false, settings = null, feedRoute} = {}) {
   const storage = {
     "classworks-v2-oobe": JSON.stringify({version: 1, completed: true, roleHint: role}),
     ...(role === "student" ? {"classworks-v2-student-selection": JSON.stringify({
@@ -50,6 +50,7 @@ async function openBoard(browser, role, width, height, {empty = false, settings 
       .map(([name, value]) => ({name, value}))}]},
   });
   const reply = (route, data) => route.fulfill({json: {data}});
+  if (feedRoute) await context.route(`${api}/api/v2/publications/feed?**`, feedRoute);
   await context.route(`${api}/api/v2/catalog/schools`, route => reply(route, [school]));
   await context.route(`${api}/api/v2/catalog/subjects?**`, route => reply(route, subjects));
   await context.route(`${api}/api/v2/catalog/workspaces?**`, route => reply(route, [classroom]));
@@ -72,6 +73,54 @@ async function openBoard(browser, role, width, height, {empty = false, settings 
   await page.locator(empty ? ".student-empty-state" : ".publication-card").first().waitFor();
   return {context, page, errors};
 }
+
+test("student reads 105 assignments in batches with global filters, completion and export", async ({browser, request}) => {
+  await seedBoard(request);
+  const rows = Array.from({length: 105}, (_, i) => {
+    const subject = subjects[i === 104 ? 1 : 0];
+    return {id: "paper-" + String(i).padStart(3, "0"), subjectId: subject.id, subject, revision: 1,
+      status: "PUBLISHED", type: "ASSIGNMENT", boardDate: date, isCertified: true, priority: i === 104 ? "MINOR" : "NORMAL",
+      content: "测试习题第" + i + "份", publishAt: fixed.toISOString(), updatedAt: fixed.toISOString(),
+      targets: [{workspaceId: classroom.id, workspace: classroom}]};
+  });
+  const requests = [];
+  const feedRoute = async route => {
+    const query = new URL(route.request().url()).searchParams;
+    const ids = query.get("detailIds")?.split(",");
+    if (ids) {
+      requests.push(ids);
+      return route.fulfill({json: {data: {items: rows.filter(row => ids.includes(row.id)).reverse()}}});
+    }
+    expect(query.get("studentView")).toBe("summary");
+    const start = query.get("afterId") ? 100 : 0;
+    const items = rows.slice(start, start + 100).map(row => ({...row, content: undefined, summaryOnly: true}));
+    return route.fulfill({json: {data: {items, generatedAt: fixed.toISOString(), nextAfterId: start ? null : items.at(-1).id}}});
+  };
+  const {page, context, errors} = await openBoard(browser, "student", 390, 844, {feedRoute});
+  try {
+    const cards = page.locator(".publication-card");
+    await expect(cards).toHaveCount(24);
+    expect(requests.map(batch => batch.length)).toEqual([24]);
+    await page.getByRole("button", {name: /加载更多/}).click();
+    await expect(cards).toHaveCount(48);
+    expect(requests.flat()).not.toContain("paper-104");
+    await page.locator(".student-filter-disclosure > summary").click();
+    await page.locator(".feed-control-select").first().click();
+    await page.getByRole("option", {name: "数学"}).click();
+    await expect(cards).toHaveCount(1);
+    await expect(cards).toContainText("测试习题第104份");
+    expect(requests.at(-1)).toEqual(["paper-104"]);
+    await cards.getByRole("button", {name: "标记完成"}).click();
+    await expect(page.locator(".student-filter-disclosure > summary")).toContainText("本机已完成 1/105");
+    await page.getByRole("button", {name: "更多", exact: true}).click();
+    await page.getByText("复制文字清单", {exact: true}).click();
+    const preview = page.locator(".homework-print-dialog textarea").first();
+    await expect(preview).toHaveValue(/测试习题第104份/);
+    await expect(preview).toHaveValue(/测试习题第90份/);
+    expect(requests.every(batch => batch.length <= 24)).toBe(true);
+    expect(errors).toEqual([]);
+  } finally { await context.close(); }
+});
 
 test("student mobile reaches homework and retains tools and completion", async ({browser, request}) => {
   await seedBoard(request);

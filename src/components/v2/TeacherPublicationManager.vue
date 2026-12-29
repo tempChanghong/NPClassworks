@@ -13,7 +13,7 @@
         size="small"
         variant="tonal"
       >
-        {{ filteredPublications.length }} / {{ stats.all }}
+        {{ resultCount }} / {{ stats.all }}
       </v-chip>
       <v-spacer />
       <v-btn
@@ -294,8 +294,12 @@
       </template>
     </v-list>
 
+    <v-progress-linear
+      v-else-if="active && (loading || (awaitingFilters && !readError))"
+      indeterminate
+    />
     <v-empty-state
-      v-else-if="active"
+      v-else-if="active && !readError"
       :headline="hasFilters ? '没有符合条件的发布' : '还没有发布记录'"
       icon="mdi-text-box-search-outline"
       :text="hasFilters ? '清除部分筛选条件后再试' : '切换到新建发布，创建第一项作业或通知'"
@@ -314,7 +318,7 @@
       </template>
     </v-empty-state>
     <nav
-      v-if="active && pageCount > 1"
+      v-if="active && pageCount > 1 && !awaitingFilters"
       class="publication-pager d-flex align-center justify-center py-2"
       aria-label="发布记录分页"
     >
@@ -398,6 +402,7 @@
 <script setup>
 import {computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch} from "vue";
 import {nativeNoticeLengthIssue} from "@/utils/nativeNoticeDelivery";
+import {teacherPageSize as pageSize} from "@/utils/completeTeacherCollection";
 import {
   filterTeacherPublications,
   nextTeacherPublicationChange,
@@ -411,25 +416,37 @@ const props = defineProps({
   active: {type: Boolean, default: true},
   trashEnabled: Boolean,
   publications: {type: Array, default: () => []},
+  history: {type: Object, default: null},
+  loadPage: {type: Function, required: true},
   loading: Boolean,
+  readError: Boolean,
 });
 defineEmits(["trash", "refresh", "certify", "history", "edit", "clone", "withdraw", "delivery"]);
 
-const query = ref("");
+const seed = props.history?.filters || {};
+const query = ref(seed.query || "");
 const reuseOpen = ref(false);
 const TeacherHomeworkReuse = defineAsyncComponent(() => import("@/components/v2/TeacherHomeworkReuse.vue"));
 const now = ref(Date.now());
 const records = computed(() => props.active ? props.publications : []);
 let timer;
+let searchTimer;
+let reconciledDeadline;
 function syncClock() {
   clearTimeout(timer);
   if (!props.active) return;
   now.value = Date.now();
   if (document.visibilityState === "hidden") return;
-  const next = nextTeacherPublicationChange(records.value, now.value);
+  const remote = Date.parse(props.history?.nextChangeAt);
+  if (remote <= now.value && reconciledDeadline !== remote) {
+    reconciledDeadline = remote;
+    void props.loadPage({force: true, initial: true});
+  }
+  const local = nextTeacherPublicationChange(records.value, now.value);
+  const next = remote > now.value ? Math.min(local ?? Infinity, remote) : local;
   if (next !== null) timer = setTimeout(syncClock, Math.min(next - now.value, 2_147_483_647));
 }
-watch(records, syncClock);
+watch([records, () => props.history], syncClock);
 onMounted(() => {
   syncClock();
   document.addEventListener("visibilitychange", syncClock);
@@ -438,15 +455,16 @@ onMounted(() => {
 });
 onUnmounted(() => {
   clearTimeout(timer);
+  clearTimeout(searchTimer);
   document.removeEventListener("visibilitychange", syncClock);
   window.removeEventListener("pageshow", syncClock);
   window.removeEventListener("focus", syncClock);
 });
-const stateFilter = ref("");
-const typeFilter = ref("");
-const subjectFilter = ref("");
-const workspaceFilter = ref("");
-const boardDateFilter = ref("");
+const stateFilter = ref(seed.state || "");
+const typeFilter = ref(seed.type || "");
+const subjectFilter = ref(seed.subjectId || "");
+const workspaceFilter = ref(seed.workspaceId || "");
+const boardDateFilter = ref(seed.boardDate || "");
 const statusLegendDialog = ref(false);
 const statusTable = PUBLICATION_STATUS_TABLE;
 const typeOptions = [
@@ -470,17 +488,21 @@ const advancedFilterCount = computed(() => [
   typeFilter.value, subjectFilter.value, workspaceFilter.value, boardDateFilter.value,
 ].filter(Boolean).length);
 
-const stats = computed(() => teacherPublicationStats(records.value, {now: now.value}));
-const options = computed(() => teacherPublicationFilterOptions(records.value));
-const filteredPublications = computed(() => filterTeacherPublications(records.value, {
-  now: now.value,
-  query: query.value,
+const stats = computed(() => props.history?.stats ?? teacherPublicationStats(records.value, {now: now.value}));
+const options = computed(() => props.history?.options ?? teacherPublicationFilterOptions(records.value));
+const filters = computed(() => Object.fromEntries(Object.entries({
+  query: query.value?.trim(),
   state: stateFilter.value,
   type: typeFilter.value,
   subjectId: subjectFilter.value,
   workspaceId: workspaceFilter.value,
   boardDate: boardDateFilter.value,
-}));
+}).filter(([, value]) => value)));
+const awaitingFilters = computed(() => props.history && JSON.stringify(filters.value) !== JSON.stringify(props.history.filters));
+const filteredPublications = computed(() => props.history
+  ? (awaitingFilters.value ? [] : records.value)
+  : filterTeacherPublications(records.value, {...filters.value, now: now.value}));
+const resultCount = computed(() => props.history?.total ?? filteredPublications.value.length);
 const hasFilters = computed(() => Boolean(
   query.value || stateFilter.value || typeFilter.value || subjectFilter.value
   || workspaceFilter.value || boardDateFilter.value,
@@ -498,13 +520,12 @@ watch(options, (value) => {
 
 // Keep the form, filters and expanded sections mounted. Only the current
 // record page has row components, including after many page changes.
-const pageSize = 20;
 const list = ref(null);
 const search = ref(null);
 const page = ref(1);
-const pageCount = computed(() => Math.max(1, Math.ceil(filteredPublications.value.length / pageSize)));
-const pageItems = computed(() => filteredPublications.value
-  .slice((page.value - 1) * pageSize, page.value * pageSize)
+const pageCount = computed(() => Math.max(1, Math.ceil(resultCount.value / pageSize)));
+const pageItems = computed(() => (props.history ? filteredPublications.value :
+  filteredPublications.value.slice((page.value - 1) * pageSize, page.value * pageSize))
   .map(publication => ({publication, state: teacherPublicationState(publication, {now: now.value})})));
 
 let position = null;
@@ -525,12 +546,21 @@ function resetPosition() {
   position = null;
   if (list.value) list.value.$el.scrollTop = 0;
 }
-watch([query, stateFilter, typeFilter, subjectFilter, workspaceFilter, boardDateFilter], () => {
+watch(filters, (current, previous) => {
   page.value = 1;
   resetPosition();
+  clearTimeout(searchTimer);
+  if (!props.history) return;
+  const load = () => props.loadPage({filters: current, initial: true});
+  if (current.query !== previous.query) searchTimer = setTimeout(load, 220);
+  else void load();
 });
+watch(() => props.history, (history, previous) => {
+  if (!previous && history && awaitingFilters.value) void props.loadPage({filters: filters.value, initial: true});
+  if (history) page.value = 1 + Math.floor(history.skip / pageSize);
+}, {immediate: true});
 watch(filteredPublications, (items) => {
-  if (!props.active) return;
+  if (!props.active || props.history) return;
   const index = position ? items.findIndex(item => item.id === position.id) : -1;
   if (index >= 0) page.value = Math.floor(index / pageSize) + 1;
   else {
@@ -555,9 +585,14 @@ watch(pageItems, async () => {
 }, {flush: "post"});
 
 async function goToPage(value) {
-  if (!props.active) return;
+  if (!props.active || awaitingFilters.value || props.loading) return;
   resetPosition();
-  page.value = Math.max(1, Math.min(pageCount.value, value));
+  const target = Math.max(1, Math.min(pageCount.value, value));
+  if (props.history) {
+    await props.loadPage({filters: filters.value, skip: (target - 1) * pageSize,
+      cursor: target === page.value + 1 ? props.history.nextCursor : undefined, initial: true});
+    if (awaitingFilters.value || page.value !== target) return;
+  } else page.value = target;
   await nextTick();
   if (!props.active) return;
   const first = list.value?.$el.querySelector("[data-record-id]");

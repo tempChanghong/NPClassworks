@@ -9,7 +9,7 @@ import {
 import {getServerUrl, joinWorkspaces, leaveWorkspaces} from "@/utils/socketClient";
 import {isTransientScreenRequestError} from "./screenRequestError";
 import {todayBoardDate} from "@/utils/boardDate";
-import {completeTeacherCollection} from "@/utils/completeTeacherCollection";
+import {teacherPage} from "@/utils/completeTeacherCollection";
 import {
   loadTeacherTargetPreferences,
   loadTeacherTargetSyncState,
@@ -366,16 +366,22 @@ export const teacherActions = {
     ]);
   },
 
-  async refreshTeacherPublications({initial = false, force = false} = {}) {
+  async refreshTeacherPublications({initial = false, force = false, filters, skip = 0, cursor} = {}) {
     if (!this.isTeacherSignedIn) return;
-    return sharedRead(this, "history", this.teacherSessionVersion, force, async track => {
+    if (filters) this.teacherHistoryQuery = {filters, skip};
+    const query = this.teacherHistoryQuery;
+    const scope = JSON.stringify([this.teacherSessionVersion, query]);
+    return sharedRead(this, "history", scope, force, async track => {
       const isCurrent = collectionRequest(this, "teacherPublicationsRequestVersion");
       track(isCurrent);
       this.teacherPublicationsLoading = true;
       try {
-        const result = await completeTeacherCollection(params => classworksV2Api.publications(params), {isCurrent});
+        const result = await teacherPage(params => classworksV2Api.publications(params), {...query, cursor, isCurrent});
         if (!result || !isCurrent()) return;
-        this.teacherPublications = result.items;
+        const {items, ...metadata} = result;
+        this.teacherHistoryPage = result.view === "teacher" ? metadata : null;
+        this.teacherHistoryQuery = this.teacherHistoryPage ? {filters: result.filters, skip: result.skip} : {};
+        this.teacherPublications = items;
         this.teacherTrashEnabled = result.publicationTrash === true;
         if (this.teacherError === this.teacherHistoryError) this.teacherError = "";
         this.teacherHistoryError = "";
@@ -384,6 +390,8 @@ export const teacherActions = {
         if (teacherSessionExpired(this, error)) return;
         if (!isTransientScreenRequestError(error)) {
           this.teacherPublications = []; this.teacherTrashEnabled = false;
+          this.teacherHistoryPage = null;
+          this.teacherHistoryQuery = {};
         }
         this.teacherHistoryError = describeApiError(error, "刷新发布记录失败");
         if (!initial) this.teacherError = this.teacherHistoryError;
@@ -393,15 +401,21 @@ export const teacherActions = {
     });
   },
 
-  async refreshTeacherActionCenter({initial = false, force = false} = {}) {
+  async refreshTeacherActionCenter({initial = false, force = false, reason, skip = 0} = {}) {
     if (!this.isTeacherSignedIn) return;
-    return sharedRead(this, "actions", this.teacherSessionVersion, force, async track => {
+    const boardDate = todayBoardDate();
+    if (reason !== undefined || this.teacherActionQuery?.filters?.boardDate !== boardDate) {
+      this.teacherActionQuery = {filters: {boardDate, ...(reason && {reason})}, skip};
+    }
+    const query = this.teacherActionQuery;
+    return sharedRead(this, "actions", JSON.stringify([this.teacherSessionVersion, query]), force, async track => {
       const isCurrent = collectionRequest(this, "teacherActionCenterRequestVersion");
       track(isCurrent);
       this.teacherActionCenterLoading = true;
       try {
-        const result = await completeTeacherCollection(params => classworksV2Api.actionRequiredPublications(params), {isCurrent});
+        const result = await teacherPage(params => classworksV2Api.actionRequiredPublications(params), {...query, actions: true, isCurrent});
         if (!result || !isCurrent()) return;
+        this.teacherActionQuery = {filters: query.filters, skip: result.skip};
         this.teacherActionCenter = result;
         if (this.teacherError === this.teacherActionsError) this.teacherError = "";
         this.teacherActionsError = "";
@@ -457,6 +471,9 @@ export const teacherActions = {
     this.teacherSubjects = [];
     this.teacherHomeworkSettingsBySchool = {};
     this.teacherPublications = [];
+    this.teacherHistoryPage = null;
+    this.teacherHistoryQuery = {};
+    this.teacherActionQuery = {};
     this.teacherTrashEnabled = false;
     this.teacherActionCenter = {
       items: [],

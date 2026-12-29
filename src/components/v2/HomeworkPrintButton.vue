@@ -26,9 +26,10 @@
       <v-card-title>作业清单预览</v-card-title>
       <v-card-text>
         <p class="mb-3 text-body-2">
-          预览当前班级与日期的已加载作业，可复制文字、生成图片或打印。内容以本次打开时为准；保存 PDF 请在系统打印窗口选择“另存为 PDF”。
+          预览当前班级与日期的作业，可复制文字、生成图片或打印。内容以本次打开时为准；保存 PDF 请在系统打印窗口选择“另存为 PDF”。
         </p>
         <v-btn-toggle
+          v-if="snapshot"
           v-model="mode"
           mandatory
           color="primary"
@@ -49,7 +50,12 @@
         >
           {{ error }}
         </v-alert>
-        <template v-if="mode === 'text'">
+        <v-progress-linear
+          v-if="!snapshot && !error"
+          aria-label="正在加载完整清单"
+          indeterminate
+        />
+        <template v-if="snapshot && mode === 'text'">
           <p>勾选需要分享的科目（默认全选）：</p>
           <div class="d-flex flex-wrap ga-3">
             <v-checkbox
@@ -79,7 +85,7 @@
           </v-alert>
         </template>
         <iframe
-          v-if="opened"
+          v-if="opened && snapshot"
           v-show="mode === 'print'"
           ref="preview"
           class="homework-print-preview"
@@ -118,7 +124,7 @@
           关闭
         </v-btn>
         <v-spacer />
-        <template v-if="mode === 'text'">
+        <template v-if="snapshot && mode === 'text'">
           <v-btn
             :disabled="!selectedSubjects.length"
             variant="text"
@@ -138,7 +144,7 @@
           </v-btn>
         </template>
         <v-btn
-          v-if="mode === 'print'"
+          v-if="snapshot && mode === 'print'"
           :disabled="!ready || generating"
           prepend-icon="mdi-image-outline"
           variant="tonal"
@@ -147,7 +153,7 @@
           {{ generating ? `生成中 ${progress}` : images.length ? '重新生成图片' : '生成清单图片' }}
         </v-btn>
         <v-btn
-          v-if="mode === 'print'"
+          v-if="snapshot && mode === 'print'"
           color="primary"
           :disabled="!ready"
           prepend-icon="mdi-printer-outline"
@@ -184,7 +190,7 @@ const snapshot = shallowRef(null), mode = ref("print"), selectedSubjects = ref([
 const textPreview = ref(null), copying = ref(false), copyNotice = ref("");
 const textSubjects = computed(() => homeworkTextSubjects(snapshot.value));
 const textDocument = computed(() => homeworkTextDocument(snapshot.value, selectedSubjects.value));
-let imageController, generation = 0, mounted = true;
+let imageController, detailController, generation = 0, mounted = true;
 watch(selectedSubjects, () => { generation++; copyNotice.value = ""; error.value = ""; }, {deep: true, flush: "sync"});
 function clearImages() {
   imageController?.abort(); imageController = null; generating.value = false;
@@ -197,10 +203,10 @@ const disabled = computed(() => props.customSnapshot ? false : store.feedLoading
 // A preview is a fixed copy. Changing the audience/date/selection discards it.
 watch(() => JSON.stringify([store.feedAudience, store.boardDate, store.activeWorkspaceIds,
   store.screenSession?.binding?.id, props.className, props.scopeLabel]), () => { opened.value = false; });
-watch(opened, value => { if (!value) { generation++; html.value = ""; ready.value = false; snapshot.value = null; copyNotice.value = ""; clearImages(); } }, {flush: "sync"});
-onUnmounted(() => { mounted = false; generation++; clearImages(); });
+watch(opened, value => { if (!value) { detailController?.abort(); generation++; html.value = ""; ready.value = false; snapshot.value = null; copyNotice.value = ""; clearImages(); } }, {flush: "sync"});
+onUnmounted(() => { detailController?.abort(); mounted = false; generation++; clearImages(); });
 
-function openPreview(view = "print") {
+async function openPreview(view = "print") {
   if (disabled.value) return;
   const screen = store.feedAudience === "screen";
   const warning = screen && store.screenQueueReadError
@@ -208,8 +214,23 @@ function openPreview(view = "print") {
     : screen && store.screenPendingUploads.length
       ? `本机还有 ${store.screenPendingUploads.length} 项待处理作业，未包含在本清单中。` : "";
   generation++;
+  detailController?.abort();
+  let publications = store.feed;
+  if (!screen && !props.customSnapshot && publications.some(row => row.summaryOnly)) {
+    const controller = new AbortController();
+    detailController = controller;
+    error.value = "";
+    opened.value = true;
+    try {
+      publications = await store.loadStudentDetails(publications, controller.signal);
+      if (controller.signal.aborted) return;
+    } catch {
+      if (!controller.signal.aborted) error.value = "未能核对完整清单，请刷新作业后重试。";
+      return;
+    }
+  }
   snapshot.value = props.customSnapshot ? JSON.parse(JSON.stringify(props.customSnapshot)) : homeworkPrintSnapshot({
-    publications: store.feed, preparations: store.feedPreparations, workspaceIds: store.activeWorkspaceIds, boardDate: store.boardDate,
+    publications, preparations: store.feedPreparations, workspaceIds: store.activeWorkspaceIds, boardDate: store.boardDate,
     className: props.className, scopeLabel: props.scopeLabel, generatedAt: store.feedGeneratedAt,
     cached: store.feedUsingCache, warning,
   });

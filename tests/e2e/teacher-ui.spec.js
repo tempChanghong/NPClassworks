@@ -168,6 +168,79 @@ test.describe("bounded publication rendering", () => {
     return page.locator(".teacher-publication-manager");
   }
 
+  test("teacher pages use global counts, a cursor, date-specific reuse and full edit details", async ({page, request}) => {
+    const full = "完整作业".repeat(55) + "正文末尾";
+    const day = "2026-10-03";
+    const saved = await request.post(api + "/api/v2/publications", {data: {
+      title: "深页记录", content: full, boardDate: day, subjectId: "math",
+    }});
+    const row = {...(await saved.json()).data, content: "摘要…"};
+    const reads = [];
+    await page.route(api + "/api/v2/publications?*", route => {
+      const params = Object.fromEntries(new URL(route.request().url()).searchParams);
+      reads.push(params);
+      const {view, query, boardDate} = params, skip = Number(params.skip), limit = Number(params.limit);
+      const total = query || boardDate ? 1 : 1000;
+      const items = total === 1 ? [row] : Array.from({length: limit}, (_, i) => ({
+        ...row, id: "list-" + (skip + i), title: "记录 " + (skip + i),
+      }));
+      return route.fulfill({json: {data: {items, view, limit, skip, total,
+        stats: {all: 1000, published: 1000}, options: {subjects: [], workspaces: []},
+        latestReuseDate: day, nextCursor: skip + limit < total ? "after-" + (skip + limit) : null}}});
+    });
+    await page.goto(origin);
+    const manager = page.locator(".teacher-publication-manager");
+    const rows = manager.locator(".publication-list-item");
+    await expect(manager).toContainText("1000 / 1000");
+    await expect(rows).toHaveCount(20);
+    expect(reads).toHaveLength(1);
+    await manager.getByLabel("下一页").click();
+    await expect(rows.first()).toContainText("记录 20");
+    expect(reads.at(-1)).toMatchObject({cursor: "after-20", skip: "20"});
+    await manager.getByLabel("最后一页").click();
+    await expect(rows.last()).toContainText("记录 999");
+    await manager.getByRole("button", {name: "复用历史作业"}).click();
+    await expect(page.locator(".homework-reuse-dialog")).toContainText("深页记录");
+    expect(reads.at(-1)).toMatchObject({boardDate: day, skip: "0", type: "ASSIGNMENT"});
+    await page.getByTitle("关闭历史复用").click();
+    await manager.getByRole("textbox", {name: "搜索标题、正文、科目或班级"}).fill("正文末尾");
+    await expect(manager).toContainText("1 / 1000");
+    await expect(rows).toHaveCount(1);
+    expect(reads.at(-1)).toMatchObject({query: "正文末尾", skip: "0"});
+    await rows.first().locator(".v-btn").last().click();
+    await page.getByText("编辑", {exact: true}).click();
+    await expect(page.locator(".publication-composer").getByRole("textbox", {name: "正文 正文", exact: true})).toHaveValue(full);
+  });
+
+  test("today's action counts and reasons cover records outside the current page", async ({page}) => {
+    const reads = [];
+    await page.route(api + "/api/v2/publications/action-required?*", route => {
+      const params = Object.fromEntries(new URL(route.request().url()).searchParams);
+      reads.push(params);
+      const skip = Number(params.skip), limit = Number(params.limit);
+      const total = params.reason ? 1 : 21;
+      const items = Array.from({length: Math.min(limit, total - skip)}, (_, i) => {
+        const id = params.reason ? "20" : String(skip + i);
+        return {id, severity: "LOW", reason: id === "20" ? "CREATED_BY_SCREEN" : "OTHER_UNCERTIFIED",
+          publication: {id, content: "任务 " + id, type: "ASSIGNMENT", boardDate: params.boardDate, updatedAt: new Date()}};
+      });
+      return route.fulfill({json: {data: {view: params.view, items, limit, skip, total,
+        summary: {total: 21, createdByScreen: 1, other: 20}}}});
+    });
+    await page.goto(origin);
+    const center = page.locator(".teacher-action-center");
+    await expect(center.locator(".action-item")).toHaveCount(20);
+    expect(reads[0].boardDate).toMatch(/^\d{4}-\d\d-\d\d$/);
+    await center.getByRole("button", {name: "下一页"}).click();
+    await expect(center.locator(".action-item")).toHaveCount(1);
+    await center.getByText("大屏新录入 1", {exact: true}).click();
+    await expect.poll(() => reads.at(-1).reason).toBe("CREATED_BY_SCREEN");
+    expect(reads.at(-1).skip).toBe("0");
+    await expect(center).toContainText("21 项");
+    await expect(center).toContainText("任务 20");
+    await expect(center.getByRole("navigation")).toHaveCount(0);
+  });
+
   test("large histories preserve the page, reading position and filters without keeping hidden rows", async ({page}) => {
     const items = Array.from({length: 305}, (_, i) => ({
       id: "pub-" + i, title: "练习 " + i, type: "ASSIGNMENT", status: "PUBLISHED", isCertified: true,

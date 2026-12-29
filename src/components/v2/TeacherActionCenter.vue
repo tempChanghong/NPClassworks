@@ -57,7 +57,7 @@
             :color="activeReason === filter.value ? filter.color : undefined"
             :prepend-icon="filter.icon"
             :variant="activeReason === filter.value ? 'flat' : 'tonal'"
-            @click="activeReason = filter.value"
+            @click="selectReason(filter.value)"
           >
             {{ filter.title }} {{ filter.count }}
           </v-chip>
@@ -213,6 +213,27 @@
           icon="mdi-check-all"
           text="可以切换到其他待处理分类"
         />
+        <nav
+          v-if="center.view === 'teacher' && center.total > center.limit"
+          class="d-flex ga-3 align-center justify-center mt-3"
+          aria-label="待处理分页"
+        >
+          <v-btn
+            :disabled="loading || !center.skip"
+            variant="text"
+            @click="selectReason(activeReason, center.skip - center.limit)"
+          >
+            上一页
+          </v-btn>
+          <span>{{ 1 + center.skip / center.limit }} / {{ Math.ceil(center.total / center.limit) }}</span>
+          <v-btn
+            :disabled="loading || center.skip + center.limit >= center.total"
+            variant="text"
+            @click="selectReason(activeReason, center.skip + center.limit)"
+          >
+            下一页
+          </v-btn>
+        </nav>
       </v-card-text>
     </template>
   </v-card>
@@ -229,9 +250,14 @@ const props = defineProps({
   loading: Boolean,
   busyId: {type: String, default: ""},
 });
-defineEmits(["refresh", "certify", "edit", "restore", "history"]);
+const emit = defineEmits(["refresh", "certify", "edit", "restore", "history", "page"]);
 
-const activeReason = ref("");
+const localReason = ref("");
+const activeReason = computed(() => props.center.view === "teacher" ? props.center.filters.reason || "" : localReason.value);
+function selectReason(reason, skip = 0) {
+  if (props.center.view === "teacher") emit("page", {reason, skip, initial: true});
+  else localReason.value = reason;
+}
 const summary = computed(() => props.center?.summary || {});
 const filters = computed(() => [
   {title: "全部", value: "", count: summary.value.total || 0, color: "primary", icon: "mdi-format-list-bulleted"},

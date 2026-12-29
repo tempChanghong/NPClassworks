@@ -743,12 +743,18 @@ export const classworksV2Api = {
       input,
     ));
   },
-  async feed(workspaceIds, boardDate, {isCurrent = () => true, signal} = {}) {
+  async feed(workspaceIds, boardDate, {isCurrent = () => true, signal, studentIndex = false} = {}) {
     const server = baseUrl();
     return splitPreparationFeed(await completePublicationFeed(async page => unwrap(await client.get("/api/v2/publications/feed", {
-      params: {workspaceIds: workspaceIds.join(","), boardDate, includePreparations: true, ...page},
+      params: {workspaceIds: workspaceIds.join(","), boardDate, includePreparations: true,
+        ...(studentIndex ? {studentView: "summary"} : {}), ...page},
       signal,
     })), {isCurrent: () => !signal?.aborted && isCurrent() && baseUrl() === server}), boardDate);
+  },
+  async studentFeedDetails(workspaceIds, boardDate, ids, signal) {
+    return unwrap(await client.get("/api/v2/publications/feed", {
+      params: {workspaceIds: workspaceIds.join(","), boardDate, detailIds: ids.join(",")}, signal,
+    }));
   },
   async publicationWeek(workspaceIds, params, {screen = false, signal} = {}) {
     return unwrap(await client.get(screen ? "/api/v2/classroom-screens/feed" : "/api/v2/publications/feed", {

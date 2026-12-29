@@ -14,6 +14,8 @@ import {
 } from "@/utils/screenOfflineCache";
 import {SELECTION_KEY, saveSelection} from "./studentSelection";
 import {isTransientScreenRequestError} from "./screenRequestError";
+import {organizePublicationFeed} from "@/utils/publicationFeed";
+import {resolveStudentPage, STUDENT_PAGE_SIZE, studentPageItems} from "@/utils/studentFeedPage";
 
 import {activeReads, sharedRead, connectBeforeRead, joinBeforeRead, joinedAfterRead} from "./workspaceReads";
 
@@ -322,7 +324,7 @@ export const boardActions = {
       try {
         let result;
         try {
-          result = await classworksV2Api.feed(this.selectedWorkspaceIds, boardDate, {isCurrent: current});
+          result = await classworksV2Api.feed(this.selectedWorkspaceIds, boardDate, {isCurrent: current, studentIndex: true});
         } catch (error) {
           if (!current()) return;
           if (error.response?.data?.code !== "WORKSPACE_NOT_FOUND" || !this.selection.administrativeClassId) throw error;
@@ -350,9 +352,17 @@ export const boardActions = {
           await joinBeforeRead(this);
           if (!current()) return;
           // Retry once with the remaining valid spaces; never loop on catalog/feed disagreement.
-          result = await classworksV2Api.feed(this.selectedWorkspaceIds, boardDate, {isCurrent: current});
+          result = await classworksV2Api.feed(this.selectedWorkspaceIds, boardDate, {isCurrent: current, studentIndex: true});
         }
         if (!current()) return;
+        if (result.items?.some(row => row.summaryOnly)) {
+          const first = studentPageItems(organizePublicationFeed(result.items), STUDENT_PAGE_SIZE);
+          const details = await resolveStudentPage(first,
+            ids => classworksV2Api.studentFeedDetails(this.selectedWorkspaceIds, boardDate, ids), current);
+          if (!current()) return;
+          const byId = new Map(details.map(row => [row.id, row]));
+          result.items = result.items.map(row => byId.get(row.id) || row);
+        }
         this.studentFeedScope = scope;
         this.studentFeedReadAt = Date.now();
         this.feedLoadError = "";
@@ -370,6 +380,14 @@ export const boardActions = {
         if (requestId === feedRequest) this.feedLoading = false;
       }
     });
+  },
+
+  async loadStudentDetails(items, signal) {
+    const feed = this.feed;
+    const scope = this.studentFeedScope;
+    return resolveStudentPage(items,
+      ids => classworksV2Api.studentFeedDetails(this.selectedWorkspaceIds, this.boardDate, ids, signal),
+      () => !signal?.aborted && this.feed === feed && scope === studentFeedScope(this) && this.feedAudience === "student");
   },
 
   async loadScreenFeed({isCurrent = () => true} = {}) {

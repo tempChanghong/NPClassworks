@@ -47,6 +47,9 @@ export const useClassworksV2Store = defineStore("classworks-v2", {
     teacherSubjects: [],
     teacherHomeworkSettingsBySchool: {},
     teacherPublications: [],
+    teacherHistoryPage: null,
+    teacherHistoryQuery: {},
+    teacherActionQuery: {},
     teacherTrashEnabled: false,
     teacherActionCenter: {
       items: [],

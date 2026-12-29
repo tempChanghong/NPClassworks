@@ -402,7 +402,9 @@
           v-else-if="store.isFeedForCurrentDate && store.feed.length"
           :compact-controls="isCompactStudent"
           completion-enabled
+          :load-details="store.loadStudentDetails"
           :publications="store.feed"
+          @refresh="store.loadStudentFeed()"
         />
 
         <v-empty-state
@@ -709,6 +711,7 @@
           :busy-id="teacherActionBusyId"
           :center="todayTeacherActions"
           :loading="store.teacherActionCenterLoading"
+          @page="store.refreshTeacherActionCenter($event)"
           @certify="certifyActionItem"
           @edit="openTeacherEditor($event, {certifyAfterSave: true})"
           @history="openHistory($event, 'teacher')"
@@ -751,17 +754,20 @@
               </v-btn>
             </v-alert>
             <TeacherPublicationManager
-              v-if="!store.teacherHistoryError || store.teacherPublications.length"
+              v-if="!store.teacherHistoryError || store.teacherHistoryPage || store.teacherPublications.length"
               :active="showTeacherRecords"
+              :history="store.teacherHistoryPage"
+              :read-error="Boolean(store.teacherHistoryError)"
+              :load-page="store.refreshTeacherPublications"
               :trash-enabled="store.teacherTrashEnabled"
               :loading="store.teacherPublicationsLoading"
               :publications="store.teacherPublications"
-              @trash="openTrash"
+              @trash="withTeacherDetail($event, openTrash)"
               @certify="certifyPublication"
               @clone="clonePublication"
-              @edit="openTeacherEditor"
-              @history="openHistory($event, 'teacher')"
-              @delivery="openNotificationDelivery"
+              @edit="withTeacherDetail($event, openTeacherEditor)"
+              @history="withTeacherDetail($event, item => openHistory(item, 'teacher'))"
+              @delivery="withTeacherDetail($event, openNotificationDelivery)"
               @refresh="store.refreshTeacherPublications()"
               @withdraw="withdrawPublication"
             />
@@ -1491,6 +1497,33 @@ function openScreenComposer(publication = null) {
 function showScreenSavedMessage(publication, context = {}) {
   screenEditingPublication.value = null;
   showFeedback(screenHomeworkSaveFeedback(publication, context));
+}
+
+// A list preview is deliberately incomplete. Never seed an editor or an
+// operation dialog with truncated text or targets from another revision.
+let detailRequest = 0;
+watch([activeRole, teacherTask, () => store.teacherSessionVersion], () => { detailRequest++; });
+async function withTeacherDetail(row, open) {
+  const request = ++detailRequest;
+  if (!row || !store.teacherHistoryPage) return open(row);
+  const server = getServerUrl(), account = store.account?.id;
+  const current = () => !disposed && request === detailRequest && activeRole.value === "teacher" &&
+    server === getServerUrl() && store.account?.id === account &&
+    store.teacherPublications.some(item => item.id === row.id && item.revision === row.revision);
+  let detail;
+  try {
+    detail = await store.latestPublication(row.id);
+  } catch (error) {
+    if (current()) showFeedback({title: describeApiError(error, "读取发布详情失败，请重试"), color: "error"});
+    return;
+  }
+  if (!current()) return;
+  if (detail?.id !== row.id || detail.revision !== row.revision) {
+    showFeedback({title: "发布内容已变更，请核对最新记录后重试", color: "warning"});
+    void store.refreshTeacherLists();
+    return;
+  }
+  return open(detail);
 }
 
 function openHistory(publication, modeValue) {

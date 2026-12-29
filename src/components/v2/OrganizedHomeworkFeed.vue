@@ -100,7 +100,7 @@
     </component>
 
     <section
-      v-if="organized.notices.length"
+      v-if="page.notices.length"
       class="feed-section feed-notices mb-5"
     >
       <div class="feed-section-heading">
@@ -140,7 +140,7 @@
       >
         <HomeworkFeedGrid
           :can-edit="canEdit"
-          :publications="organized.notices"
+          :publications="page.notices"
           :screen-mode="screenMode"
           :settings="settings"
           :current-time="now"
@@ -190,12 +190,12 @@
 
     <template v-else>
       <section
-        v-for="group in organized.assignmentGroups"
+        v-for="group in page.assignmentGroups"
         :key="group.id"
         class="feed-section mb-5"
       >
         <div
-          v-if="!compactControls || group.publications.length > 1"
+          v-if="!compactControls || group.total > 1"
           class="feed-section-heading"
         >
           <v-icon
@@ -207,7 +207,7 @@
             size="x-small"
             variant="tonal"
           >
-            {{ group.publications.length }}
+            {{ group.total }}
           </v-chip>
         </div>
         <HomeworkFeedGrid
@@ -224,6 +224,43 @@
         />
       </section>
     </template>
+
+    <v-alert
+      v-if="pageError"
+      variant="tonal"
+      type="warning"
+    >
+      {{ pageError }}
+      <v-btn
+        variant="text"
+        @click="retry++"
+      >
+        重试
+      </v-btn>
+      <v-btn
+        variant="text"
+        @click="$emit('refresh')"
+      >
+        刷新作业
+      </v-btn>
+    </v-alert>
+    <v-progress-linear
+      v-else-if="loadingPage"
+      aria-label="正在加载作业"
+      indeterminate
+    />
+    <div
+      v-else-if="loadDetails && organized.visibleCount > limit"
+      class="d-flex justify-center mb-5"
+    >
+      <v-btn
+        variant="tonal"
+        append-icon="mdi-chevron-down"
+        @click="limit += STUDENT_PAGE_SIZE"
+      >
+        加载更多 · 已显示 {{ limit }}/{{ organized.visibleCount }}
+      </v-btn>
+    </div>
 
     <v-empty-state
       v-if="showEmptyState"
@@ -259,6 +296,7 @@ import {computed, onBeforeUnmount, onMounted, ref, useId, watch} from "vue";
 import HomeworkFeedGrid from "@/components/v2/HomeworkFeedGrid.vue";
 import {SCREEN_DISPLAY_DEFAULTS} from "@/utils/screenDisplaySettings";
 import {organizePublicationFeed, publicationFilterOptions} from "@/utils/publicationFeed";
+import {STUDENT_PAGE_SIZE, studentPageItems} from "@/utils/studentFeedPage";
 import {
   isStudentHomeworkCompleted,
   loadStudentHomeworkCompletions,
@@ -273,9 +311,10 @@ const props = defineProps({
   canEdit: {type: Function, default: () => false},
   excludeUrgentNotices: Boolean,
   completionEnabled: Boolean,
+  loadDetails: {type: Function, default: null},
   compactControls: Boolean,
 });
-defineEmits(["edit", "history", "focus"]);
+defineEmits(["edit", "history", "focus", "refresh"]);
 
 const subjectId = ref("");
 const workspaceId = ref("");
@@ -311,6 +350,40 @@ const organized = computed(() => organizePublicationFeed(visiblePublications.val
 }));
 const screenAssignments = computed(() => organized.value.assignmentGroups
   .flatMap((group) => group.publications));
+const limit = ref(STUDENT_PAGE_SIZE);
+const bodies = ref(new Map());
+const loadingPage = ref(false);
+const pageError = ref("");
+const retry = ref(0);
+watch([subjectId, workspaceId, sortMode, hideCompleted], () => { limit.value = STUDENT_PAGE_SIZE; });
+watch(() => props.publications, () => { bodies.value = new Map(); }, {flush: "sync"});
+const selected = computed(() => props.loadDetails ? studentPageItems(organized.value, limit.value) : []);
+watch([selected, retry], async ([items], _, onCleanup) => {
+  const missing = items.filter(item => item.summaryOnly && !bodies.value.has(item.id));
+  pageError.value = "";
+  loadingPage.value = missing.length > 0;
+  if (!missing.length) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  try {
+    const rows = await props.loadDetails(missing, controller.signal);
+    if (!controller.signal.aborted) rows.forEach(row => bodies.value.set(row.id, row));
+  } catch (error) {
+    if (!controller.signal.aborted) pageError.value = error.response ? "加载作业失败，请重试" : error.message;
+  } finally {
+    if (!controller.signal.aborted) loadingPage.value = false;
+  }
+}, {immediate: true});
+const page = computed(() => {
+  const rows = new Map(selected.value.map(row => [row.id, row.summaryOnly ? bodies.value.get(row.id) : row]));
+  const loaded = items => props.loadDetails ? items.map(item => rows.get(item.id)).filter(Boolean) : items;
+  return {
+    notices: loaded(organized.value.notices),
+    assignmentGroups: organized.value.assignmentGroups.map(group => ({
+      ...group, total: group.publications.length, publications: loaded(group.publications),
+    })).filter(group => group.publications.length),
+  };
+});
 const completionStats = computed(() => studentHomeworkCompletionStats(props.publications, completionRecords.value));
 const hasFilters = computed(() => Boolean(subjectId.value || workspaceId.value || sortMode.value !== "smart"));
 const showControls = computed(() => props.completionEnabled
