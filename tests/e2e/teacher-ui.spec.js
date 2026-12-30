@@ -164,7 +164,7 @@ test.describe("bounded publication rendering", () => {
       const params = new URL(route.request().url()).searchParams;
       const skip = Number(params.get("skip")), limit = Number(params.get("limit"));
       return route.fulfill({json: {data: {
-        items: items.slice(skip, skip + limit), total: items.length, publicationTrash: true,
+        items: items.slice(skip, skip + limit), total: items.length,
       }}});
     });
     await page.goto(origin);
@@ -303,6 +303,7 @@ test.describe("bounded publication rendering", () => {
       {id: "notice", type: "NOTICE", status: "PUBLISHED", title: "短通知",
         isCertified: true, expiresAt: new Date(start + 180000).toISOString()},
     ]);
+    await expect(manager.getByRole("button", {name: "作业回收站"})).toBeVisible();
     const assignment = manager.locator('[data-record-id="scheduled"]');
     const notice = manager.locator('[data-record-id="notice"]');
     await expect(assignment).toContainText("定时发布");

@@ -382,14 +382,13 @@ export const teacherActions = {
         this.teacherHistoryPage = result.view === "teacher" ? metadata : null;
         this.teacherHistoryQuery = this.teacherHistoryPage ? {filters: result.filters, skip: result.skip} : {};
         this.teacherPublications = items;
-        this.teacherTrashEnabled = result.publicationTrash === true;
         if (this.teacherError === this.teacherHistoryError) this.teacherError = "";
         this.teacherHistoryError = "";
       } catch (error) {
         if (!isCurrent()) return;
         if (teacherSessionExpired(this, error)) return;
         if (!isTransientScreenRequestError(error)) {
-          this.teacherPublications = []; this.teacherTrashEnabled = false;
+          this.teacherPublications = [];
           this.teacherHistoryPage = null;
           this.teacherHistoryQuery = {};
         }
@@ -474,7 +473,6 @@ export const teacherActions = {
     this.teacherHistoryPage = null;
     this.teacherHistoryQuery = {};
     this.teacherActionQuery = {};
-    this.teacherTrashEnabled = false;
     this.teacherActionCenter = {
       items: [],
       total: 0,

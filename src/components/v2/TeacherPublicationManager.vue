@@ -17,7 +17,6 @@
       </v-chip>
       <v-spacer />
       <v-btn
-        v-if="trashEnabled"
         prepend-icon="mdi-delete-restore"
         variant="tonal"
         @click="$emit('trash')"
@@ -272,7 +271,7 @@
                     @click="$emit('edit', publication)"
                   />
                   <v-list-item
-                    v-if="trashEnabled && publication.type === 'ASSIGNMENT' && publication.status === 'PUBLISHED' && Date.parse(publication.publishAt) <= now"
+                    v-if="publication.type === 'ASSIGNMENT' && publication.status === 'PUBLISHED' && Date.parse(publication.publishAt) <= now"
                     class="text-error"
                     prepend-icon="mdi-trash-can-outline"
                     title="删除作业"
@@ -414,7 +413,6 @@ import {PUBLICATION_STATUS, PUBLICATION_STATUS_TABLE} from "@/utils/publicationS
 
 const props = defineProps({
   active: {type: Boolean, default: true},
-  trashEnabled: Boolean,
   publications: {type: Array, default: () => []},
   history: {type: Object, default: null},
   loadPage: {type: Function, required: true},

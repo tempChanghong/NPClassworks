@@ -1,16 +1,20 @@
 import {test, expect} from "./fixture.js";
 import {api} from "../e2e/environment.js";
 
-const enabled = process.env.HOMEWORK_TRASH_ENABLED === "true";
-test("feature stays hidden on servers without trash support", async ({classroom}) => {
-  test.skip(enabled);
-  const teacher = await classroom.open("teacher");
-  await expect(button(teacher.page, "复用历史作业")).toBeVisible();
-  await expect(button(teacher.page, "作业回收站")).toHaveCount(0);
-});
-
 const button = (page, name) => page.getByRole("button", {name, exact: true});
 const dialog = page => page.locator(".trash");
+test("empty teacher lists always offer trash and advertise support to older clients", async ({classroom, request}) => {
+  const response = await request.get(api + "/api/v2/publications", {
+    headers: {Authorization: "Bearer " + classroom.credentials.accessToken},
+  });
+  expect(response.ok()).toBeTruthy();
+  expect((await response.json()).data).toMatchObject({items: [], publicationTrash: true});
+  const {page, errors} = await classroom.open("teacher");
+  await button(page, "作业回收站").click();
+  await expect(dialog(page)).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 async function student(request, classroom, date) {
   const response = await request.get(api + "/api/v2/publications/feed", {
     params: {workspaceIds: classroom.workspace.id, boardDate: date, includePreparations: true},
@@ -30,7 +34,6 @@ async function publish(request, classroom, content) {
 }
 
 test("teacher deletes a single target, student feed reflects deletion and explicit undo", async ({classroom, request}) => {
-  test.skip(!enabled);
   await publish(request, classroom, "核对练习册");
   const {page, errors} = await classroom.open("teacher");
   const modal = dialog(page);
@@ -53,7 +56,6 @@ test("teacher deletes a single target, student feed reflects deletion and explic
 });
 
 test("a multi-class publication requires an explicit target and leaves the other copy intact", async ({classroom, request}) => {
-  test.skip(!enabled);
   const {page, errors} = await classroom.open("teacher");
   const second = await classroom.prisma.workspace.create({data: {
     termId: classroom.workspace.termId, gradeId: classroom.workspace.gradeId, code: "C2", name: "高一二班", type: "ADMIN_CLASS",
@@ -88,7 +90,6 @@ test("a multi-class publication requires an explicit target and leaves the other
 });
 
 for (const lost of [false, true]) test("teacher trash reviews a replacement before restoring" + (lost ? " after a lost receipt" : ""), async ({classroom, request}) => {
-  test.skip(!enabled);
   await publish(request, classroom, "原作业背诵第三段");
   const {page, errors} = await classroom.open("teacher", {serviceWorkers: "block"});
   const modal = dialog(page);
@@ -120,7 +121,6 @@ for (const lost of [false, true]) test("teacher trash reviews a replacement befo
 });
 
 test("a missing receipt needs explicit review and never retries deletion", async ({classroom, request}) => {
-  test.skip(!enabled);
   await publish(request, classroom, "请求未到达");
   const {page, errors} = await classroom.open("teacher", {serviceWorkers: "block"});
   let writes = 0;

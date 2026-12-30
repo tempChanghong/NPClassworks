@@ -222,7 +222,7 @@ const emit = defineEmits(["visibility", "deleted"]);
 const store = useClassworksV2Store();
 const screen = computed(() => props.mode === "screen");
 const enabled = computed(() => screen.value ? store.screenSession?.publicationTrash === true
-  : props.mode === "teacher" && store.teacherTrashEnabled);
+  : props.mode === "teacher" && store.isTeacherSignedIn);
 const spaces = computed(() => screen.value ? store.screenWorkspaces.filter(independentSpace)
   : store.teacherWorkspaces);
 const scope = () => trashScope(getServerUrl(), props.mode, store.account, store.screenSession?.binding);

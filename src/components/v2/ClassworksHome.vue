@@ -732,7 +732,6 @@
               :history="store.teacherHistoryPage"
               :read-error="Boolean(store.teacherHistoryError)"
               :load-page="store.refreshTeacherPublications"
-              :trash-enabled="store.teacherTrashEnabled"
               :loading="store.teacherPublicationsLoading"
               :publications="store.teacherPublications"
               @trash="withTeacherDetail($event, openTrash)"
